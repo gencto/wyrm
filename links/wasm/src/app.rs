@@ -140,6 +140,10 @@ impl Engine for WasmEngine {
         Ok(r)
     }
 
+    fn max_values(&self) -> usize {
+        self.runner.max_values()
+    }
+
     fn reset(&mut self) {
         self.runner.reset();
     }
@@ -188,18 +192,34 @@ impl WasmEngine {
                     Err(e) => Err(e),
                 }
             }
-            // world 0.3.0 has no check call: a component's checks end at the action's meta,
-            // which the SDK has checked already
-            Event::Check { .. } => Ok(None),
+            Event::Check {
+                path,
+                action,
+                args,
+                who,
+            } => {
+                let args = match cbor(&args) {
+                    Ok(a) => a,
+                    Err(e) => return Ok(Err(e)),
+                };
+                r.on_check(host, &path, &action, &args, &who.to_cbor())?
+                    .map(|()| None)
+            }
             Event::Timer(t) => {
                 r.on_timer(host, t.0)?;
                 Ok(None)
             }
-            Event::Value(sub, key, sample) => {
+            Event::Values(values) => {
                 // a sample always encodes; one that does not is not delivered
-                if let Ok(s) = cbor(&sample) {
-                    r.on_value(host, sub.0, &key, &s)?;
-                }
+                let values: Vec<_> = values
+                    .into_iter()
+                    .filter_map(|(sub, key, sample)| Some((sub.0, key, cbor(&sample).ok()?)))
+                    .collect();
+                r.on_values(host, &values)?;
+                Ok(None)
+            }
+            Event::Ready(h) => {
+                r.on_ready(host, h)?;
                 Ok(None)
             }
             Event::Reply(req, result) => {

@@ -2389,26 +2389,13 @@ mod tests {
         assert_eq!(sig_url("https://h/i.json?v=1"), "https://h/i.json.sig?v=1");
     }
 
-    /// A package of store format `state` with the smallest driver component: an empty instance
-    /// under each name a driver exports, and the version `v` at its end.
+    /// A package of store format `state` with the smallest driver component.
     fn component(v: &str, state: u32) -> Vec<u8> {
         let m = serde_json::json!({
             "name": "modbus", "version": v, "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
             "kind": "wasm", "entry": "m.wasm", "state": state, "reads_state": [state],
         });
-        let text = |t: &str| [&[u8::try_from(t.len()).unwrap()], t.as_bytes()].concat();
-        let section =
-            |id: u8, of: Vec<u8>| [vec![id, u8::try_from(of.len()).unwrap()], of].concat();
-        let exports = ["init", "read", "write"]
-            .map(|e| [vec![0], text(e), vec![5, 0, 0]].concat())
-            .concat();
-        let wasm = [
-            b"\0asm\x0d\0\x01\0".to_vec(),
-            section(5, vec![1, 1, 0]),
-            section(11, [vec![3], exports].concat()),
-            section(0, [text("v"), v.into()].concat()),
-        ]
-        .concat();
+        let wasm = super::super::tests::driver_component(v);
         zip_of(&[
             (packages::MANIFEST, m.to_string().as_bytes(), 0o644),
             ("m.wasm", &wasm, 0o644),
@@ -2428,6 +2415,24 @@ mod tests {
             ctl.apply(Op::Install(stored(id, "pkg:modbus"))).unwrap();
         }
         ctl
+    }
+
+    /// Whatever wrote the record of a package, only a file of the package runs.
+    #[test]
+    fn an_entry_outside_its_package_does_not_start() {
+        let ctl = with_old("provide-entry", &["old"]);
+        let mut l = ctl.registry().links["old"].clone();
+        l.mode = Mode::Process;
+        ctl.proc_spec(&l).unwrap();
+        for entry in ["/bin/sh", "../../../../bin/sh", "bin/../../x", ""] {
+            let mut p = ctl.registry().packages["modbus"].clone();
+            p.entry = entry.into();
+            ctl.apply(Op::PutPackage(p)).unwrap();
+            let Err(e) = ctl.proc_spec(&l) else {
+                panic!("{entry}: a process");
+            };
+            assert!(e.message.contains("not a file of the package"), "{e:?}");
+        }
     }
 
     /// Is the published component that of version `v`?

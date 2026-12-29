@@ -21,9 +21,10 @@ struct NameAllow {
 
 impl NameAllow {
     fn matches(&self, host: &str, port: u16) -> bool {
-        if self.port != port {
-            return false;
-        }
+        self.port == port && self.matches_name(host)
+    }
+
+    fn matches_name(&self, host: &str) -> bool {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
         if self.wildcard {
             // `name` keeps its leading dot: `a.example.com`, never `example.com`
@@ -37,12 +38,31 @@ impl NameAllow {
 
 /// Where a `driver` instance may connect: `<ip>/<prefix>:<port>` entries
 /// (ADR 0012) and host names for TLS connections (`<name>:<port>`,
-/// `*.<domain>:<port>`, ADR 0026). Empty: no network.
+/// `*.<domain>:<port>`, ADR 0026). Entries that start with `udp:` are for
+/// datagrams (ADR 0086). Empty: no network.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NetPolicy {
     ips: Vec<Allow>,
     names: Vec<NameAllow>,
+    udp: UdpPolicy,
 }
+
+/// The `udp:` entries. They are apart from the TCP ones, so a TCP entry never opens UDP and a
+/// `udp:` entry never opens TCP.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct UdpPolicy {
+    ips: Vec<Allow>,
+    names: Vec<NameAllow>,
+    /// `udp:bind:<port>`.
+    bind: Vec<u16>,
+    /// `udp:broadcast:<port>`.
+    broadcast: Vec<u16>,
+}
+
+/// The mark of a datagram entry, and the two words that are no host names after it.
+const UDP: &str = "udp:";
+const BIND: &str = "bind";
+const BROADCAST: &str = "broadcast";
 
 /// A DNS name: labels of letters, digits and `-`, 1–63 bytes each, 253 in all.
 fn host_name(s: &str) -> bool {
@@ -124,6 +144,114 @@ fn bits(ip: IpAddr) -> (u128, u8) {
     }
 }
 
+/// `ip` (already [`plain`]) is inside the network of `e`, whatever the port. A special address
+/// only inside an entry of the same class that is no wider than the class.
+fn covers(e: &Allow, ip: IpAddr) -> bool {
+    let (a, n) = bits(ip);
+    let (b, m) = bits(e.net);
+    if n != m {
+        return false;
+    }
+    if let Some((c, len)) = class(ip) {
+        if class(e.net).map(|x| x.0) != Some(c) || e.prefix < len {
+            return false;
+        }
+    }
+    let shift = u32::from(n - e.prefix);
+    shift >= 128 || (a >> shift) == (b >> shift)
+}
+
+/// One `<address>:<port>` entry, either form.
+enum Entry {
+    Ip(Allow),
+    Name(NameAllow),
+}
+
+/// `udp`, `bind` or `broadcast` at the head of an entry, in another case than ours. A host name is
+/// read without regard to case and written in lower case, so such a "name" would come back from
+/// [`NetPolicy::text`] as a right that nobody gave.
+fn miswritten(e: &str, words: &[&str]) -> bool {
+    e.split_once(':')
+        .is_some_and(|(l, _)| words.iter().any(|w| l != *w && l.eq_ignore_ascii_case(w)))
+}
+
+/// `e` without its `udp:` mark; `whole` is what an error names.
+fn entry(e: &str, whole: &str) -> Result<Entry, NetError> {
+    let (addr, port) = e
+        .rsplit_once(':')
+        .ok_or_else(|| NetError::Form(whole.to_owned()))?;
+    let port = port_of(port, whole)?;
+    let (wildcard, name) = match addr.strip_prefix("*.") {
+        Some(n) => (true, n),
+        None => (false, addr),
+    };
+    if host_name(name) {
+        return Ok(Entry::Name(NameAllow {
+            name: if wildcard {
+                format!(".{}", name.to_ascii_lowercase())
+            } else {
+                name.to_ascii_lowercase()
+            },
+            wildcard,
+            port,
+        }));
+    }
+    if wildcard {
+        return Err(NetError::Wildcard(whole.to_owned()));
+    }
+    let (ip, prefix) = match addr.split_once('/') {
+        Some((ip, p)) => (ip, Some(p)),
+        None => (addr, None),
+    };
+    let ip: IpAddr = ip
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse()
+        .map_err(|_: std::net::AddrParseError| NetError::Address(whole.to_owned()))?;
+    let ip = plain(ip);
+    let max = bits(ip).1;
+    let prefix = match prefix {
+        Some(p) => p
+            .trim_end_matches(']')
+            .parse::<u8>()
+            .ok()
+            .filter(|p| *p <= max)
+            .ok_or_else(|| NetError::Prefix(whole.to_owned()))?,
+        None => max,
+    };
+    Ok(Entry::Ip(Allow {
+        net: ip,
+        prefix,
+        port,
+    }))
+}
+
+fn port_of(text: &str, whole: &str) -> Result<u16, NetError> {
+    text.parse()
+        .map_err(|_: std::num::ParseIntError| NetError::Port(whole.to_owned()))
+}
+
+/// The entries of a network list, as [`NetPolicy::parse`] takes them apart.
+pub fn entries(text: &str) -> impl Iterator<Item = &str> {
+    text.split([',', ' ', '\n', '\r', '\t'])
+        .filter(|e| !e.is_empty())
+}
+
+fn entry_text(ips: &[Allow], names: &[NameAllow], mark: &str) -> Vec<String> {
+    let ips = ips.iter().map(|a| match a.net {
+        IpAddr::V4(ip) => format!("{mark}{ip}/{}:{}", a.prefix, a.port),
+        IpAddr::V6(ip) => format!("{mark}[{ip}]/{}:{}", a.prefix, a.port),
+    });
+    let names = names.iter().map(|n| {
+        if n.wildcard {
+            format!("{mark}*{}:{}", n.name, n.port)
+        } else {
+            format!("{mark}{}:{}", n.name, n.port)
+        }
+    });
+    ips.chain(names).collect()
+}
+
 /// Why an entry of an allowlist does not parse ([`NetPolicy::parse`]); each names the entry.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NetError {
@@ -135,6 +263,8 @@ pub enum NetError {
     Wildcard(String),
     #[error("{0}: an IP literal or a host name")]
     Address(String),
+    #[error("{0}: udp, bind and broadcast are written in lower case")]
+    Word(String),
     #[error("{0}: bad prefix")]
     Prefix(String),
 }
@@ -149,87 +279,126 @@ impl NetPolicy {
     /// Entries separated by commas, spaces or new lines:
     /// `10.0.5.0/24:502`, `192.168.1.20:502` (one address), `[fd00::]/64:502`,
     /// and host names for TLS: `db.example.com:5432`, `*.example.com:443`.
+    ///
+    /// For datagrams the same with the mark `udp:` (`udp:10.0.5.0/24:161`,
+    /// `udp:224.0.23.12:3671`), `udp:bind:<port>` to bind a local port and
+    /// `udp:broadcast:<port>` to send broadcasts to a port (ADR 0086).
     pub fn parse(text: &str) -> Result<Self, NetError> {
-        let mut out = Vec::new();
-        let mut names = Vec::new();
-        for e in text
-            .split([',', ' ', '\n', '\r', '\t'])
-            .filter(|e| !e.is_empty())
-        {
-            let (addr, port) = e
-                .rsplit_once(':')
-                .ok_or_else(|| NetError::Form(e.to_owned()))?;
-            let port: u16 = port
-                .parse()
-                .map_err(|_: std::num::ParseIntError| NetError::Port(e.to_owned()))?;
-            let (wildcard, name) = match addr.strip_prefix("*.") {
-                Some(n) => (true, n),
-                None => (false, addr),
-            };
-            if host_name(name) {
-                names.push(NameAllow {
-                    name: if wildcard {
-                        format!(".{}", name.to_ascii_lowercase())
-                    } else {
-                        name.to_ascii_lowercase()
-                    },
-                    wildcard,
-                    port,
-                });
+        let mut out = Self::default();
+        for e in entries(text) {
+            let Some(udp) = e.strip_prefix(UDP) else {
+                if miswritten(e, &[UDP.trim_end_matches(':')]) {
+                    return Err(NetError::Word(e.to_owned()));
+                }
+                match entry(e, e)? {
+                    Entry::Ip(a) => out.ips.push(a),
+                    Entry::Name(n) => out.names.push(n),
+                }
                 continue;
-            }
-            if wildcard {
-                return Err(NetError::Wildcard(e.to_owned()));
-            }
-            let (ip, prefix) = match addr.split_once('/') {
-                Some((ip, p)) => (ip, Some(p)),
-                None => (addr, None),
             };
-            let ip: IpAddr = ip
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .parse()
-                .map_err(|_: std::net::AddrParseError| NetError::Address(e.to_owned()))?;
-            let ip = plain(ip);
-            let max = bits(ip).1;
-            let prefix = match prefix {
-                Some(p) => p
-                    .trim_end_matches(']')
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|p| *p <= max)
-                    .ok_or_else(|| NetError::Prefix(e.to_owned()))?,
-                None => max,
+            let word = |w: &str| -> Result<Option<u16>, NetError> {
+                match udp.split_once(':') {
+                    Some((l, port)) if l == w => port_of(port, e).map(Some),
+                    _ => Ok(None),
+                }
             };
-            out.push(Allow {
-                net: ip,
-                prefix,
-                port,
-            });
+            if let Some(port) = word(BIND)? {
+                out.udp.bind.push(port);
+            } else if let Some(port) = word(BROADCAST)? {
+                out.udp.broadcast.push(port);
+            } else if miswritten(udp, &[BIND, BROADCAST]) {
+                return Err(NetError::Word(e.to_owned()));
+            } else {
+                match entry(udp, e)? {
+                    Entry::Ip(a) => out.udp.ips.push(a),
+                    Entry::Name(n) => out.udp.names.push(n),
+                }
+            }
         }
-        Ok(Self { ips: out, names })
+        Ok(out)
     }
 
+    /// No entry at all, for TCP or for datagrams.
     pub fn is_empty(&self) -> bool {
-        self.ips.is_empty() && self.names.is_empty()
+        *self == Self::default()
     }
 
     /// The policy as text [`Self::parse`] reads back to the same policy: one entry per
     /// address or name, joined by `,`. For an app that is told its allowlist
     /// ([`crate::App::PLACE`]).
     pub fn text(&self) -> String {
-        let ips = self.ips.iter().map(|a| match a.net {
-            IpAddr::V4(ip) => format!("{ip}/{}:{}", a.prefix, a.port),
-            IpAddr::V6(ip) => format!("[{ip}]/{}:{}", a.prefix, a.port),
-        });
-        let names = self.names.iter().map(|n| {
-            if n.wildcard {
-                format!("*{}:{}", n.name, n.port)
-            } else {
-                format!("{}:{}", n.name, n.port)
-            }
-        });
-        ips.chain(names).collect::<Vec<_>>().join(",")
+        let mut out = entry_text(&self.ips, &self.names, "");
+        out.extend(entry_text(&self.udp.ips, &self.udp.names, UDP));
+        out.extend(self.udp.bind.iter().map(|p| format!("{UDP}{BIND}:{p}")));
+        out.extend(
+            self.udp
+                .broadcast
+                .iter()
+                .map(|p| format!("{UDP}{BROADCAST}:{p}")),
+        );
+        out.join(",")
+    }
+
+    /// A `udp:` entry of any kind is there.
+    pub fn has_udp(&self) -> bool {
+        self.udp != UdpPolicy::default()
+    }
+
+    /// A datagram may go to `ip:port`: it is inside a `udp:` address entry with this port, under
+    /// the class rule of [`Self::allows`]. `255.255.255.255` needs [`Self::udp_broadcast`].
+    pub fn udp_send(&self, ip: IpAddr, port: u16) -> bool {
+        let ip = plain(ip);
+        self.udp.ips.iter().any(|e| e.port == port && covers(e, ip))
+    }
+
+    /// A datagram from `ip` may be received: a `udp:` address entry covers it. The port of the
+    /// sender is not looked at, because servers answer from other ports. The members of a
+    /// multicast group send from their own addresses, so the group's entry does not cover them.
+    pub fn udp_from(&self, ip: IpAddr) -> bool {
+        let ip = plain(ip);
+        self.udp.ips.iter().any(|e| covers(e, ip))
+    }
+
+    /// The local port `port` may be bound: `udp:bind:<port>`, or 0 (any free port).
+    pub fn udp_bind(&self, port: u16) -> bool {
+        port == 0 || self.udp.bind.contains(&port)
+    }
+
+    /// Broadcasts may go to `port` (`udp:broadcast:<port>`); `None`: to any port at all, which is
+    /// what the `broadcast` option of a socket needs.
+    pub fn udp_broadcast(&self, port: Option<u16>) -> bool {
+        match port {
+            Some(p) => self.udp.broadcast.contains(&p),
+            None => !self.udp.broadcast.is_empty(),
+        }
+    }
+
+    /// The multicast group `ip` may be joined: an entry names exactly this group. A network of
+    /// groups (`udp:224.0.0.0/4:<port>`) allows sending to them, not joining one.
+    pub fn udp_group(&self, ip: IpAddr) -> bool {
+        let ip = plain(ip);
+        ip.is_multicast()
+            && self
+                .udp
+                .ips
+                .iter()
+                .any(|e| e.net == ip && e.prefix == bits(ip).1)
+    }
+
+    /// The ports that `udp:` name entries give for `host`; empty: the name may not be resolved.
+    pub fn udp_name_ports(&self, host: &str) -> Vec<u16> {
+        self.udp
+            .names
+            .iter()
+            .filter(|n| n.matches_name(host))
+            .map(|n| n.port)
+            .collect()
+    }
+
+    /// An address that a name entry may open: public, as for TCP ([`Self::allows_named`]).
+    pub fn public(ip: IpAddr) -> bool {
+        let ip = plain(ip);
+        class(ip).is_none() && !private(ip)
     }
 
     /// `host` (a name the link asked for), resolved to `ip`, may be reached
@@ -240,11 +409,8 @@ impl NetPolicy {
     /// needs an IP entry for that address, so whoever answers for the name in
     /// DNS cannot point a link at the host or its LAN (security review NET-1).
     pub fn allows_named(&self, host: &str, ip: IpAddr, port: u16) -> bool {
-        let ip = plain(ip);
         self.allows(ip, port)
-            || (class(ip).is_none()
-                && !private(ip)
-                && self.names.iter().any(|n| n.matches(host, port)))
+            || (Self::public(ip) && self.names.iter().any(|n| n.matches(host, port)))
     }
 
     /// `ip:port` is inside an entry. A special address (loopback,
@@ -252,21 +418,7 @@ impl NetPolicy {
     /// wider than the class: `0.0.0.0/0` does not reach `127.0.0.1`.
     pub fn allows(&self, ip: IpAddr, port: u16) -> bool {
         let ip = plain(ip);
-        let (a, n) = bits(ip);
-        let cls = class(ip);
-        self.ips.iter().any(|e| {
-            let (b, m) = bits(e.net);
-            if n != m || e.port != port {
-                return false;
-            }
-            if let Some((c, len)) = cls {
-                if class(e.net).map(|x| x.0) != Some(c) || e.prefix < len {
-                    return false;
-                }
-            }
-            let shift = u32::from(n - e.prefix);
-            shift >= 128 || (a >> shift) == (b >> shift)
-        })
+        self.ips.iter().any(|e| e.port == port && covers(e, ip))
     }
 }
 
@@ -274,12 +426,37 @@ impl NetPolicy {
 mod tests {
     use super::*;
 
+    /// Review of PR 301: what `text` writes gives no right that `parse` did not read.
+    #[test]
+    fn a_reserved_word_in_another_case_is_no_host_name() {
+        for bad in [
+            "udp:BIND:47808",
+            "udp:Broadcast:47808",
+            "UDP:5353",
+            "Udp:bind:5353",
+        ] {
+            assert_eq!(
+                NetPolicy::parse(bad),
+                Err(NetError::Word(bad.to_owned())),
+                "{bad}"
+            );
+        }
+        // a name that only begins so, and the same words for TCP
+        for ok in ["udp:bind.example.com:53", "BIND:80", "udp:binder:53"] {
+            let p = NetPolicy::parse(ok).unwrap();
+            assert_eq!(NetPolicy::parse(&p.text()).unwrap(), p, "{ok}");
+            assert!(!p.udp_bind(53) && !p.udp_bind(80), "{ok}");
+        }
+    }
+
     #[test]
     fn the_text_of_a_policy_reads_back() {
         for text in [
             "",
             "10.0.5.0/24:502, 192.168.1.20:1502\n[fd00::]/64:502 127.0.0.1:9",
             "db.Example.com:5432,*.azure-devices.net:8883,[::1]:1883",
+            "udp:10.0.5.0/24:161,udp:[fd00::]/64:161,udp:Agent.example.com:161,udp:*.x.org:53",
+            "udp:bind:47808,udp:broadcast:47808,10.0.5.0/24:502,udp:224.0.23.12:3671",
         ] {
             let p = NetPolicy::parse(text).unwrap();
             assert_eq!(
@@ -388,5 +565,76 @@ mod tests {
         assert!(by_ip.allows_named("anything.example", ip("203.0.113.9"), 443));
         // a name entry is no IP entry: the address alone, without the name, is not allowed
         assert!(!p.allows(ip("203.0.113.7"), 5432));
+    }
+
+    #[test]
+    fn datagram_entries_are_apart_from_tcp() {
+        let ip = |s: &str| s.parse::<core::net::IpAddr>().unwrap();
+        let tcp = NetPolicy::parse("10.0.5.0/24:161, agent.example.com:161").unwrap();
+        assert!(tcp.allows(ip("10.0.5.1"), 161));
+        assert!(!tcp.has_udp());
+        assert!(!tcp.udp_send(ip("10.0.5.1"), 161), "TCP never opens UDP");
+        assert!(!tcp.udp_from(ip("10.0.5.1")));
+        assert!(tcp.udp_name_ports("agent.example.com").is_empty());
+        let udp = NetPolicy::parse("udp:10.0.5.0/24:161 udp:agent.example.com:161").unwrap();
+        assert!(udp.has_udp() && !udp.is_empty());
+        assert!(!udp.allows(ip("10.0.5.1"), 161), "UDP never opens TCP");
+        assert!(!udp.allows_named("agent.example.com", ip("203.0.113.7"), 161));
+        assert!(udp.udp_send(ip("10.0.5.1"), 161));
+        assert!(udp.udp_send(ip("::ffff:10.0.5.1"), 161), "v4-mapped is v4");
+        assert!(!udp.udp_send(ip("10.0.5.1"), 162));
+        assert!(!udp.udp_send(ip("10.0.6.1"), 161));
+        assert!(udp.udp_from(ip("10.0.5.9")) && !udp.udp_from(ip("10.0.6.9")));
+        assert_eq!(udp.udp_name_ports("Agent.example.com."), [161]);
+        assert!(udp.udp_name_ports("other.example.com").is_empty());
+        // no bind, broadcast or group by itself
+        assert!(udp.udp_bind(0) && !udp.udp_bind(161));
+        assert!(!udp.udp_broadcast(None) && !udp.udp_broadcast(Some(161)));
+        for bad in [
+            "udp:502",
+            "udp:bind",
+            "udp:bind:x",
+            "udp:bind:70000",
+            "udp:broadcast:",
+            "udp:10.0.0.0/33:161",
+            "udp:udp:10.0.0.1:161",
+        ] {
+            assert!(NetPolicy::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn special_datagram_addresses_need_their_own_entry() {
+        let ip = |s: &str| s.parse::<core::net::IpAddr>().unwrap();
+        let any = NetPolicy::parse("udp:0.0.0.0/0:161 udp:[::]/0:161").unwrap();
+        assert!(any.udp_send(ip("8.8.8.8"), 161));
+        for special in [
+            "127.0.0.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "224.0.23.12",
+            "255.255.255.255",
+            "::1",
+            "fe80::1",
+            "ff02::1",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(!any.udp_send(ip(special), 161), "{special}");
+            assert!(!any.udp_from(ip(special)), "{special}");
+            assert!(!any.udp_group(ip(special)), "{special}");
+        }
+        let p = NetPolicy::parse(
+            "udp:224.0.0.0/4:3671 udp:224.0.23.12:3671 udp:10.0.0.1:1 udp:broadcast:47808 \
+             udp:bind:47808",
+        )
+        .unwrap();
+        assert!(p.udp_send(ip("239.1.2.3"), 3671));
+        assert!(p.udp_group(ip("224.0.23.12")));
+        assert!(!p.udp_group(ip("239.1.2.3")), "a network of groups");
+        assert!(!p.udp_group(ip("10.0.0.1")), "no group");
+        assert!(p.udp_broadcast(None) && p.udp_broadcast(Some(47808)));
+        assert!(!p.udp_broadcast(Some(161)));
+        assert!(p.udp_bind(47808) && !p.udp_bind(47809));
+        assert!(!p.udp_send(ip("255.255.255.255"), 47808));
     }
 }

@@ -1090,6 +1090,9 @@ pub(super) fn package_asks(p: &packages::Unpacked) -> Vec<String> {
             c.net.join(", ")
         ));
     }
+    if let Some(s) = p.app.as_ref().and_then(|c| c.serial_ask()) {
+        asks.push(format!("package {}: {s}", p.def.name));
+    }
     for g in &p.def.requester {
         asks.push(format!(
             "package {}: {} on {}",
@@ -1120,13 +1123,16 @@ fn history_row(path: String, v: Value) -> Result<(String, u64, Value, Quality), 
 /// link's requester grants and network allowlist and, for a package this
 /// install brings (`package`), the grants and the network its manifest
 /// asks for, as `install_*` shows them. What it asks of the host is in `host` ([`Admin::host_of_backup`]).
-fn asks_of(def: &LinkDef, package: Option<&packages::Unpacked>) -> Vec<String> {
+fn asks_of(def: &LinkDef, package: Option<&packages::Unpacked>, drivers: &[&str]) -> Vec<String> {
     let mut asks = package.map(package_asks).unwrap_or_default();
-    match StoredParams::read(&def.params) {
-        Ok(StoredParams { net: Some(net), .. }) if !net.is_empty() => {
-            asks.push(format!("network {net}"));
+    match ParamsReach::of(def, drivers) {
+        Ok(r) => {
+            for (what, list) in [("network", r.net), ("serial port", r.serial)] {
+                if !list.is_empty() {
+                    asks.push(format!("{what} {}", list.join(", ")));
+                }
+            }
         }
-        Ok(_) => {}
         // shown, so the installer does not accept a link whose network it
         // could not read
         Err(e) => asks.push(format!("network: {e}")),
@@ -1232,7 +1238,10 @@ impl Admin {
             .package
             .as_ref()
             .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
-        let mut asks = asks_of(&r.def, brings);
+        let mut asks = asks_of(&r.def, brings, &ctl.host.drivers());
+        if !r.files.is_empty() {
+            asks.push(params_reach::DATA_ASK.to_owned());
+        }
         asks.extend(self.take_host(&mut r, existing.as_ref()).await?);
         if !asks.is_empty() && !accept {
             return Err(RestoreError::Asks {
@@ -2096,10 +2105,10 @@ mod tests {
 
     #[test]
     fn a_backup_says_what_its_link_asks_for() {
-        let params = Value::Map(BTreeMap::from([(
-            "net".to_owned(),
-            Value::from("plc.example:502"),
-        )]));
+        let params = Value::Map(BTreeMap::from([
+            ("net".to_owned(), Value::from("plc.example:502")),
+            ("serial".to_owned(), Value::from("bus=/dev/ttyUSB0")),
+        ]));
         let def = LinkDef {
             id: "a".into(),
             driver: "pkg:demo".into(),
@@ -2119,9 +2128,10 @@ mod tests {
             )],
         };
         assert_eq!(
-            asks_of(&def, None),
+            asks_of(&def, None, &[]),
             [
                 "network plc.example:502",
+                "serial port bus=/dev/ttyUSB0",
                 "write on wy/{site}/downstream/plc"
             ]
         );
@@ -2131,7 +2141,7 @@ mod tests {
             host: None,
             ..def
         };
-        assert!(asks_of(&plain, None).is_empty());
+        assert!(asks_of(&plain, None, &[]).is_empty());
     }
 
     /// A package directory as a backup carries it: its manifest and files.
@@ -2194,7 +2204,7 @@ mod tests {
             host: None,
         };
         assert_eq!(
-            asks_of(&def, Some(&p)),
+            asks_of(&def, Some(&p), &[]),
             ["package demo: write on wy/{site}/downstream/plc"]
         );
         // the same files give the same SHA-256, other files another
@@ -2342,12 +2352,13 @@ mod tests {
             },
         )
         .await;
-        let install = |id: &'static str| {
+        let install = |id: &'static str, accept: bool| {
             let (h, bytes) = (&h, bytes.clone());
             async move {
                 let args = Value::Map(BTreeMap::from([
                     ("file".to_owned(), Value::Bytes(bytes)),
                     ("id".to_owned(), Value::Str(id.to_owned())),
+                    ("accept".to_owned(), Value::Bool(accept)),
                 ]));
                 let r = h
                     .invoke("links", "install_backup", args, Some(h.ptok(Perm::Config)))
@@ -2362,7 +2373,10 @@ mod tests {
             }
         };
 
-        let (ok, first) = install("l2").await;
+        // the stored connections are not listed, and that is said
+        let (ok, said) = install("l2", false).await;
+        assert!(!ok && said.contains(params_reach::DATA_ASK), "{said}");
+        let (ok, first) = install("l2", true).await;
         assert!(!ok, "{first}");
         assert!(
             first.starts_with("the framework tree of the backup: "),
@@ -2379,10 +2393,10 @@ mod tests {
         assert!(ctl.secrets.for_link("l2").is_empty());
         assert!(h.meta("links/l2").await.1.is_none(), "no node of it");
         // so the same restore answers the same again, never "exists"
-        let (ok, second) = install("l2").await;
+        let (ok, second) = install("l2", true).await;
         assert!(!ok && second == first, "{second}");
         // an existing link behaves as before: nothing of it is removed
-        let (ok, m) = install("l1").await;
+        let (ok, m) = install("l1", true).await;
         assert!(ok, "{m}");
         assert!(ctl.registry().links.contains_key("l1"));
         h.stop().await;

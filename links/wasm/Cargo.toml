@@ -29,6 +29,8 @@ wit-component.workspace = true
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { workspace = true, features = ["std"] }
 rcgen.workspace = true
+# a pseudo-terminal as the serial device (ADR 0086)
+serialport = { version = "4.10", default-features = false }
 
 [lints]
 workspace = true

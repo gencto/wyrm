@@ -1,0 +1,820 @@
+# ADR 0086: UDP and serial ports for portable links, and drivers as components
+
+- Status: accepted 2026-12-28; step 1 is built ("Step 1 as built"), steps 2 to 8 are not
+- Asked by: the owner, after ADR 0083 made every link a package
+- Touches: ADR 0004 (driver framework), 0010 and 0012 (WASM host, `net`; 0012 and 0023 left UDP and
+  serial out as "another explicit import"), 0023 and 0030 (portable
+  links), 0043 and 0083 (packages), 0082 (where shared code lives)
+
+**How to read the evidence.** Line numbers are of main `1d947bf8`, from before ADR 0084 moved the
+package code to `crates/wyrm-packages`. "Measured" means counted or read in the code or in a document
+of the repository. "Estimate" and "assumption" are marked. Outside step 1 nothing was compiled:
+every statement that other code will build for wasm32 is an assumption until its step proves it.
+Code lines are lines without comments, blank lines, unit tests and simulators.
+
+## Context
+
+### The cost today
+
+A process package of a hardware protocol is about 6 MB zipped (figure of the request), about 14 MB
+on disk and 3.9 MB of private memory when idle (ADR 0083, Cost). A component is 0.2 to 0.9 MB and
+runs in the broker. Hardware protocols are processes. Two things keep them there, and UDP and
+serial are only the first:
+
+1. The portable API has TCP and TLS only.
+2. Every hardware protocol is written on the driver framework (ADR 0004), which is async Rust on
+   tokio inside `wyrm-link-sdk`. The portable API has no driver framework.
+
+S7 and EtherNet/IP use nothing but a TCP client. They are processes only because of the second
+reason. An ADR that adds the two imports and stops there moves **no** protocol.
+
+### What the portable API is
+
+**Worlds.** `crates/wyrm-wasm-host/wit/` holds `app` (`wyrm:app@0.1.0`), `app2` (0.2.0: `list`,
+`on-list`), `app3` (0.3.0: `tls-connect`, `tls-upgrade`, `random-bytes`), and `link/point.wit`
+(`wyrm:link@0.1.0`: worlds `point` and `driver`, the second with a `tcp` interface). An app world
+has one interface, `host`. There is no WASI.
+
+**Imports.** The host knows a closed set of import names (`Import`,
+`wyrm-wasm-host/src/lib.rs:422` for 0.3.0). A component that imports anything else is refused when it is
+loaded, before it runs. The host tells 0.3.0 by its import name and 0.2.0 by its `on-list` export
+(`pre`, `lib.rs:986`; `app_version`, `:1579`).
+
+**How `tcp` is granted.** `capabilities.net` in the package manifest (`wyrm-link-sdk/src/package.rs:274`)
+is a list of `<ip>[/<prefix>]:<port>` and `<host>:<port>`. A person with `config` installs the
+package. The link gets the list as its param `net`, and that person can edit it. The install result
+and the audit record name the list. Studio shows it before the install
+(`studio/business/lib/wyrm/decode/requested_rights.dart`). `NetPolicy`
+(`wyrm-link-api/src/net.rs`) decides per call. A special address (loopback, link-local, multicast,
+broadcast, metadata) passes only through an entry of the same class that is no wider than the class.
+
+**How it is bounded.**
+
+| Bound | Value | Where |
+|---|---|---|
+| Open connections of an app | 4 | `wyrm-link-portable/src/services.rs:20` |
+| One send, one receive | 64 KiB each | `services.rs:22,24` |
+| Time of one call | `call_ms` 2 000, at most 10 000; time waited in host calls counts | `wyrm-wasm-host/src/lib.rs:183,186` |
+| A wait in a call | cut to the time left in the call | `services.rs:182` (`budget`) |
+| Fuel | 1 000 000 per ms of `call_ms` | `lib.rs`, `arm` |
+| Memory | 64 MiB, at most 512 (app); 16 MiB, at most 64 (`wyrm:link`) | `lib.rs:169–186` |
+| Events waiting | 256, one engine thread, one event at a time | `wyrm-link-portable/src/runtime.rs:46` |
+| Nodes, timers, commands per event | 10 000, 1 000, 1 000 | `wyrm-link-api/src/buffer.rs:158` |
+| Component file | 16 MiB | `lib.rs:131` |
+
+**One code, two forms.** An `App` talks to a `Host` trait. `BufferHost` over `Services` implements it
+for both forms, and `RuntimeServices` (`services.rs`) does the I/O of both. An API function with a
+default body `not_supported` (as `random_bytes`) does not break existing apps.
+
+**Tests that hold it.** `wyrm-wasm-host/tests/app_versions.rs` (every world loads, an unknown one is
+refused, built packages load); `tests/host.rs` (only listed addresses, I/O ends with the call, no
+other imports); `links/wasm/tests/app.rs` (TLS and random, native against WASM);
+`wyrm-link-portable/tests/native.rs`; the unit tests of `services.rs`; e2e `one_app_three_modes` and
+`wasm_app_world_0_3_0_has_tls_and_random`.
+
+**How a new import joins.** `wit-component` leaves an interface out when the guest never calls it;
+`app_version` (`wyrm-wasm-host/src/lib.rs`) is built on that already. A released world is never edited. A new directory gets the new version,
+the host gets a new binding module beside the old ones, and the old modules stay. An installed
+component imports the old name and still finds it. This held for 0.2.0 and 0.3.0, and this ADR does
+the same.
+
+### What the protocols need
+
+Measured in the source of each link. "Pump" means that the link must do something between two calls
+of the framework: it answers the peer, sends keep-alives or collects values that nobody asked for.
+Such a link has a background task in the native form (`tokio::spawn`); no other link starts one. The
+only blocking threads are `spawn_blocking` in opcua, dlms (its counter file) and prometheus. What a
+2 s call cannot hold is in the table "Time" below.
+
+| Link | Code lines (in files with async) | Client I/O | Server I/O | TLS beyond a CA | Does not build for wasm32 | Pump |
+|---|---|---|---|---|---|---|
+| modbus | 6 202 (2 864) | TCP, RTU over TCP, serial | TCP and serial slave | – | tokio-modbus `tcp`, tokio-serial | no (slave: yes) |
+| opcua | 5 538 (4 565) | TCP | TCP | own security, PKI files | async-opcua, wyrm-client | yes |
+| bacnet | 3 776 (2 303) | UDP unicast, broadcast, BBMD | binds port 47808 | – | tokio `net` only | no |
+| snmp | 3 038 (1 892) | UDP unicast, ephemeral port | – | – | tokio `net` only | no |
+| s7 | 2 497 (1 082) | TCP | – | – | tokio `net` only | no |
+| enip | 5 792 (3 325) | TCP (no UDP in the code) | – | – | tokio `net` only | no |
+| lorawan | 4 383 (3 176) | TCP (MQTT, WebSocket, HTTP) | – | client certificate | rumqttc, tokio-tungstenite, hyper | yes |
+| knx | 3 389 (1 833) | UDP unicast (tunnel), multicast 224.0.23.12 (routing) | binds port 3671 | – | socket2, tokio `net` | yes |
+| dnp3 | 7 559 (4 819) | TCP, serial | TCP dial-in, outstation | client certificate, server name; server side too | tokio-rustls, tokio-serial | yes |
+| iec104 | 6 941 (4 922) | TCP, serial (IEC 101) | TCP controlled station | as dnp3 | tokio-rustls, tokio-serial | yes |
+| dlms | 8 116 (4 257) | TCP, serial | TCP dial-in | – | tokio-serial; a counter file with fsync | no (dial-in: yes) |
+| mbus | 3 153 (1 709) | TCP, serial | – | – | tokio-serial | no |
+| wmbus | 2 439 (1 359) | serial stick, TCP | – | – | tokio-serial, socket2 | yes |
+| can | 7 049 (3 989) | SocketCAN; or UDP to a bridge | binds the bridge port | – | socketcan | yes |
+| http | 2 475 (2 083) | TCP | – | client certificate, no check | hyper, wyrm-net | no |
+| prometheus | 1 895 (1 258) | TCP | – | client certificate, no check | hyper, wyrm-net, `spawn_blocking` | no |
+| mikrotik | 1 904 (1 464) | TCP | – | certificate fingerprint, no check | tokio-rustls | no |
+| mqtt | 1 588 (913) | TCP | – | client certificate | rumqttc | yes |
+
+Raw sockets: only `can` (SocketCAN). No link needs a raw IP socket. `fn listens` in the code of
+mbus, wmbus, can and lorawan does **not** mean a TCP listener: it says that devices announce
+themselves.
+
+**Serial settings in use.**
+
+| Link | Settings |
+|---|---|
+| modbus RTU | baud, 5–8 data bits, parity, stop bits; silence of 3.5 characters, at least 50 ms, before a request; input cleared (`links/modbus/src/lib.rs:758–796`) |
+| mbus | 2400 8E1 as default, 7 or 8 data bits; RS-485 with RTS direction, time before and after, echo dropped (`links/mbus/src/bus.rs:66`, `:483–520`) |
+| dlms | 8N1; optical head starts at 300 7E1 and changes the settings of the **open** port (`links/dlms/src/optical.rs:80–102`) |
+| dnp3, iec104 (IEC 101) | baud, parity, stop bits; polled master |
+| wmbus | 8N1 to a USB stick |
+
+No link uses a break or DTR today.
+
+**Time.** A 2 s call does not fit a driver, and neither does the 10 s maximum:
+
+| Operation | Bound in the code |
+|---|---|
+| Poll of modbus, bacnet, snmp, mbus, dlms | timeout × (1 + retries) × requests + about 1 s: it grows with the plan |
+| Actions `scan` and `list` of modbus and bacnet | 170 s |
+| SNMP `walk`; `book` of dlms, enip, dnp3, iec104 | 60 s; 120 s |
+| M-Bus `scan` of a line | 3 600 s (`links/mbus/src/lib.rs:80`) |
+
+**tokio in a component.** tokio 1.54.1 refuses to compile for wasm32 with `net`
+(`tokio-1.54.1/src/lib.rs:505–516`): only `sync`, `macros`, `io-util`, `rt` and `time` pass. Its
+timers and `std::time::Instant` do not work on `wasm32-unknown-unknown`. `tokio::sync`,
+`tokio::select!` and the `AsyncRead` traits do.
+
+## The question under the question: the driver framework
+
+A hardware link is two parts. The driver part speaks the protocol. The framework part owns the tree,
+the `add_*`, `edit`, `copy`, `import` and folder actions, the stored tree and its sealed secrets, the
+poll schedule, the quality ladder, reconnects, read-back after a write, and diagnostics.
+
+Measured: `crates/wyrm-link-sdk/src/driver` has **5 896** code lines. The largest parts are `owner`
+901, `nodes` 819, `branch_ops` 796, `erased` 448, `actions` 353. Its own tests are about 5 900 lines.
+
+Three ways were compared.
+
+**A. A portable framework inside each component, on the `App` API.**
+Of the 5 896 lines about 900 move as they are (`Params`, branch types, errors). The other 5 000 are
+tied to async tasks, the SDK context and files, and must be written again as an event machine. The
+tests must be ported too. Then:
+
+- Each component carries its own copy, and a fix of the framework needs a release of every link.
+- One engine thread serves all connections, so one silent device stops the others for a whole call.
+- A link is held to 10 000 nodes and 1 000 commands per event.
+- Two frameworks exist for years: ADR 0004's for native links and this one.
+
+**B. A port of each link onto `App`.**
+No framework work. Each port writes its own tree, actions, storage and quality rules. For the 17
+links without `opcua` that repeats a part of 5 900 lines 17 times, on top of the 43 248 lines in
+their files with async code. The behaviour of links drifts apart, which ADR 0004 was made to stop.
+
+**C. The framework stays in the broker; only the driver becomes a component.**
+The released broker already contains the framework: `wyrm-link-wasm` is a fixed dependency of
+`wyrmd` (`crates/wyrmd/Cargo.toml:87`) and is itself a driver on it. That link is also the small
+precedent: its component does `init`, `read` and `write`, one OS thread per connection runs it
+(`links/wasm/src/lib.rs:243–258`), and the framework does the rest. The framework core already works
+on one object trait, `Erased`, with a shim per driver type
+(`driver/framework/erased.rs:143`, `:250`). A component can be one more implementation of it.
+
+| | A | B | C |
+|---|---|---|---|
+| Framework code written again | about 5 000 lines | part of 5 900, per link | 0 |
+| New shared code (estimate) | 6 000–7 000 with an I/O shim | 700 (I/O) | 3 500–4 500 |
+| Tests to write or port (estimate) | about 6 000 lines | 1 000–2 000 per link | about 1 200, and the link's own tests run on both forms |
+| Change per link | I/O and clocks, and the new framework | whole link | I/O and clocks |
+| Stored tree, actions, paths | must be made equal | differ | the same code |
+| A slow device stops | the whole link | the whole link | its own connection |
+
+## Decision
+
+1. **C.** The framework stays native in the broker. A component implements the `Driver` surface only.
+2. UDP, serial, clock and wait are **separate interfaces of one package `wyrm:io@0.1.0`**. Two worlds
+   import them: a new `wyrm:app@0.4.0`, and a new `wyrm:driver@0.1.0` for drivers on the framework.
+3. One host implementation of the I/O serves native apps, WASM apps and WASM drivers.
+4. Listening for TCP is out of scope.
+5. A protocol moves only after it passes measured gates on two boards. Its process package stays
+   published.
+
+### 1. The interfaces
+
+Errors are canonical CBOR `{status, msg}`, as in `wyrm:app`. Handles are of one table per instance.
+An address is an IP literal. The host gives no other names than those below.
+
+The text of the package is `crates/wyrm-wasm-host/wit/app4/deps/io/io.wit`: the interfaces `clock`,
+`random`, `log`, `poll`, `tcp`, `udp` and `serial`. The world of step 1 is `wit/app4/app.wit`.
+
+The app world. `host` is the interface of 0.3.0, unchanged but for its version, with `watch` added:
+
+```wit
+package wyrm:app@0.4.0;
+
+interface host {
+  // ... every function of wyrm:app/host@0.3.0, word for word, and:
+  // one `on-ready(handle)` when data, a datagram, the end or an error is there
+  watch: func(handle: u32) -> result<_, list<u8>>;
+  unwatch: func(handle: u32);
+}
+
+world app {
+  import host;
+  import wyrm:io/clock@0.1.0;
+  import wyrm:io/udp@0.1.0;
+  import wyrm:io/serial@0.1.0;
+  export start: func(config: list<u8>) -> result<_, list<u8>>;
+  export on-set: func(path: string, value: list<u8>, who: list<u8>) -> result<_, list<u8>>;
+  export on-invoke: func(path: string, action: string, args: list<u8>, who: list<u8>)
+      -> result<list<u8>, list<u8>>;
+  export on-check: func(path: string, action: string, args: list<u8>, who: list<u8>)
+      -> result<_, list<u8>>;                                                    // question 8
+  export on-timer: func(id: u64);
+  export on-values: func(values: list<tuple<u64, string, list<u8>>>);            // question 8
+  export on-reply: func(req: u64, %result: result<list<u8>, list<u8>>);
+  export on-list: func(sub: u64, key: string, change: list<u8>);
+  export on-ready: func(handle: u32);
+  export stop: func();
+}
+```
+
+`on-values` takes the place of `on-value`: (subscription, key, sample) for each value that waits, at
+most 256. The `App` trait gets `on_values` with a default that calls `on_value` for each, so an app's
+source does not change. If the owner says no to question 8, `on-check` goes and `on-value` stays as
+in 0.3.0. An app gets no `poll`, because a wait would hold its only engine thread. The host takes a
+component for 0.4.0 when it imports `wyrm:app/host@0.4.0` or exports `on-ready`.
+
+An interface of `wyrm:io` is frozen when a release has it. A later need is a **new interface**, for
+example `tls`. That breaks no installed component.
+
+Since an unused interface is left out, the real imports of a file say what it asks for. The install refuses a component that imports
+`serial` when its manifest does not ask for a serial port, and says which. `udp` without a `udp:`
+entry is only noted, because a driver gets its addresses later.
+
+### 2. What the functions mean
+
+**Datagrams.** `send` takes at most 65 507 bytes of data. `recv` returns one datagram, never a part
+of the next. A longer one than `max` sets `truncated`: a driver must treat it as an error, never
+parse it. An empty datagram is a datagram. An ICMP "port unreachable" of an earlier send is not an
+error of the socket: the host drops it, because one dead peer must not break a socket that serves
+many.
+
+**Who may send to us.** The host drops a datagram whose sender address is neither in a `udp`
+entry nor granted by a typed address (section 5). The port of the sender is not checked, because
+servers answer from other ports. Dropped datagrams are counted, and the count is on the link's
+status. The driver still checks address and request id by itself.
+
+**Receive: event or poll.** Both, by world:
+
+- An app calls `watch(handle)`. One `on-ready(handle)` follows when something is there. The app
+  reads with `timeout-ms` 0 until `none`, then calls `watch` again. A flood gives one event, not one
+  per datagram, so it cannot fill the queue of 256 events. The system's receive buffer is the queue,
+  and what does not fit is lost, as UDP allows.
+- A driver calls `poll.wait` with all its handles.
+
+**Broadcast.** `broadcast: true` sets the socket option, and needs a grant of its own. Without the
+option the kernel refuses a send to a broadcast address of its own interfaces. This matters because
+the host cannot always tell a subnet's broadcast address from its number: `NetPolicy` knows only `255.255.255.255`
+as broadcast.
+
+**Names.** `resolve` answers only for a name that the grants hold: a `udp:<host>:<port>` entry or a
+typed name. The host remembers the answer, and `send` to one of those addresses passes. The answer
+follows rule 5 of section 5 for a typed name, and NET-1 (public addresses only) for an entry.
+
+**Multicast.** `join` needs an entry for exactly that group. `multicast` sets TTL (default 1) and
+loopback (default off). `reuse` lets several links of one host share port 3671.
+
+**Serial timing is the host's.** At 9 600 baud one character takes about 1 ms, and an RS-485 line
+must turn within a few characters. A guest is stopped only on 10 ms ticks, and on 32-bit ARM it runs in an
+interpreter. So the silence before a write, the turn of RTS, the drop of the echo and the end of a
+frame by silence are fields of `settings` and `recv`. The guest says what, the host does it. The
+code for it exists in `links/mbus/src/bus.rs:483–520` and `links/modbus/src/lib.rs:758–796` and moves
+into the host.
+
+A USB adapter delays characters by milliseconds, so `gap-us` is a lower bound. A driver that can
+compute the length of an answer must do so and use the gap only as the end of a bad frame.
+
+**Serial open.** `name` is the granted name for an app, and the typed path for a driver. The host
+opens the port exclusively (serialport does by default). A second connection on it
+gets `busy`. The host checks the path with the rule of `serial_path_ok` (`links/modbus/src/lib.rs:528`) before and after
+symbolic links are followed. The rule moves to `wyrm-link-api`, and modbus uses it from there.
+
+**Errors.** As TCP today: `permission_denied` (not granted), `busy` (the port is open
+already), `resource_exhausted` (over a bound), `timeout`, `disconnected` (the adapter was pulled out, the peer closed), `not_found` (unknown
+handle), `invalid_parameter` (settings the port does not take).
+
+**Bounds.**
+
+| Bound | App | Driver (one instance = one connection) |
+|---|---|---|
+| Open handles of all kinds | 4 | 4 |
+| Serial ports | 2, within the 4 | 1 |
+| Groups joined per socket | 4 | 4 |
+| One send or receive | 64 KiB for TCP and serial, 65 507 bytes for UDP | the same |
+| Unread serial input held by the host | 64 KiB; more closes the port with an error | the same |
+| Wait | time left in the call | time left in the operation |
+
+### 3. The world for drivers
+
+```wit
+package wyrm:driver@0.1.0;
+
+world framework-driver {
+  import wyrm:io/clock@0.1.0;
+  import wyrm:io/random@0.1.0;
+  import wyrm:io/log@0.1.0;
+  import wyrm:io/poll@0.1.0;
+  import wyrm:io/tcp@0.1.0;
+  import wyrm:io/udp@0.1.0;
+  import wyrm:io/serial@0.1.0;
+
+  // Pure: no I/O is granted while one of these runs.
+  export describe: func() -> list<u8>;                                   // CBOR, see below
+  export check: func(level: u8, configs: list<u8>) -> result<list<u8>, list<u8>>;
+  export convert: func(action: string, args: list<u8>, folder: bool) -> result<list<u8>, list<u8>>;
+
+  // On the instance of one connection. Every reply is CBOR
+  // {result, cut, outcomes, changed, came, note}: what `take_outcomes`, `take_changed`,
+  // `arrivals` and `status_note` give a native driver; `cut`: its own bound ended it.
+  export open: func(conn: list<u8>) -> result<list<u8>, list<u8>>;
+  export set-plan: func(id: u32, dev: list<u8>, points: list<u8>) -> result<_, list<u8>>;
+  export drop-plan: func(id: u32);
+  export ping: func(dev: list<u8>) -> result<list<u8>, list<u8>>;
+  export poll: func(plan: u32) -> result<list<u8>, list<u8>>;            // all readings at once
+  export write: func(dev: list<u8>, id: string, point: list<u8>, value: list<u8>)
+      -> result<list<u8>, list<u8>>;
+  export invoke: func(target: list<u8>, action: string, args: list<u8>)
+      -> result<list<u8>, list<u8>>;
+  export idle: func(timeout-ms: u32) -> result<list<u8>, list<u8>>;      // the pump
+  export close: func();
+}
+```
+
+The name is not `driver`: `wyrm:link` has a world of that name (`PackageWorld::Driver`).
+
+**Which part of `Erased` goes where.**
+
+| `Erased` (every method) | In the component form |
+|---|---|
+| `name`, `rescan`, `diagnostics`, `diag_extra`, `folders`, `stale_while_waiting`, `stale_misses` | constants in `describe`, asked once per loaded component |
+| `conn`, `dev`, `point` (kinds, schemas, secret names) | `describe` |
+| `actions(level, kind)`, `root_imports`, `device_imports`, `reads_folder(action)` | tables in `describe`: the level, kind and action are closed sets |
+| `parse` | the host applies the schema (`normalize`), then `check` for the rules between fields |
+| `kind`, `to_value`, `public_map`, `same` of a config | the host, from the schema (secrets are marked there) |
+| for a point: `point_meta`, `poll_period`, `point_actions` | the answer of `check` for that point, kept beside its config |
+| for a device: `ping_period`, `read_back_on_error`, `republish` | the same, for a device |
+| for a connection: `io_timeout`, `listens`, `max_devices` | the same, for a connection |
+| `poll_timeout(conn, plan)`, `write_timeout(conn, point)` | they depend on two things, so the guest applies them itself around its future and answers `cut`. The shim gives the framework the host's cap |
+| `convert`, `convert_folder` | `convert` |
+| `plan` | host side: an id and its points. The instance gets it by `set-plan` before its first poll, and again after a trap |
+| `open`, `ping`, `poll_readings`, `write`, `invoke` | the export of that name |
+| `remote`, `arrivals`, `apply_remote` | `idle`; what a scan found (mbus) comes as `came` in the reply of `invoke`, without a pump |
+| `take_outcomes`, `take_changed`, `status_note` | fields of each reply |
+| `choices` | the host: for a serial field it lists the ports of the machine |
+| `invoke_later` | not in 0.1.0: the action runs in turn. can, dnp3, iec104, knx and lorawan use it, and they come late |
+| `serve`, `is_server`, `server_actions` | never (`false`, empty): server kinds stay in the process form |
+| `Driver::keep_in` (data directory) | never; only dlms needs it, see step 6 |
+
+`check` takes at most 256 configs per call. `Lvl` gets `prepare(&[(kind, value)])`, a no-op for native
+drivers, and `load.rs` calls it before it parses a device's points one by one.
+
+**Instances and threads.**
+
+- One **connection instance** and one OS thread per running connection, as `links/wasm` has now. A
+  silent device holds only its own thread.
+- One **config instance** per link for `check` and `convert`. It has no I/O. So `add_*` or `edit`
+  never waits for a device.
+- An instance lives as long as its connection runs, **across reconnects**. This matters: SNMP keeps
+  the clocks of agents and the times of rediscovery, and BACnet the next invoke id, in statics so
+  that a reconnect goes on from them (`links/snmp/src/client.rs:94`, `:133`;
+  `links/bacnet/src/lib.rs:1297`). In a component a static is per instance. After a trap or an edit
+  it is empty. SNMP then learns the clock again. BACnet must start from a random id.
+- **DLMS is different.** Its counter book is one per process because a counter used twice with one
+  key repeats an AES-GCM IV (`links/dlms/src/counters.rs:83`). Two instances must never keep their own
+  book. DLMS does not move before the host owns the counters (step 6).
+
+**Time and cancel.** The operation and the guest's own running time get separate bounds:
+
+- The *operation* has the bound the framework already uses: the driver's `io_timeout`, the
+  `timeout_ms` of the action, and the driver's own poll and write bounds in the guest. The host caps
+  it at 3 600 s for an action and at 600 s for the rest.
+- The *guest* may run at most `call_ms` between two host calls. After a host call the host arms the
+  epoch deadline again (`StoreContextMut::set_epoch_deadline`, wasmtime 51.0.2 `store.rs:1378`; it
+  exists where 64-bit atomics do, so on ARMv7, not on ARMv6).
+- Fuel is filled for `call_ms` in the same place. So a guest cannot compute for longer than `call_ms`
+  without a host call. A guest that makes empty host calls in a loop is stopped by the operation.
+- When the framework drops the call (timeout, `stop`, `edit`), the host sets `cut`. The running wait
+  ends at once, and every further I/O call fails. The guest's executor drops the driver's future, as
+  tokio does natively, and returns. A guest that has not returned after `call_ms` is interrupted, and
+  its instance is made again. A normal stop makes no trap.
+
+**The pump.** The owner task of a connection already waits on requests, `remote` and `arrivals` in
+one `select`. The shim turns that wait into `idle`. The guest runs its background tasks there. When a
+request comes, the host raises `asked`, `idle` returns, and the request follows. A driver whose
+`describe` says it has no background work gets no `idle` calls.
+
+**Names at run time.** The framework uses `&'static str` for kinds, params and actions
+(`ParamSpec`, `driver/params.rs`). The shim interns the names of `describe`: each different text is
+kept once for the life of the process. The bound is 256 KiB for one component. This is a small,
+bounded leak, and it avoids changing about 15 places and every native driver. The shim object itself
+is kept too, one for each different component file, because `Drv` is `&'static dyn Erased`.
+
+**How the framework starts on it.** `Framework<D>` calls `Core::start(erased::<D>(), tree, ctx)`
+(`driver/framework/link.rs:17`), and `Core` is not generic. So the SDK gets a second, small `Link`
+beside `Framework<D>`: driver name `driver`, config = the host keys `component`, `net`, `serial`,
+`memory_mb`, `call_ms` and the tree. It takes the host keys out, loads the component, builds the shim
+and calls the same `Core::start`. The trait of the shim gets a public name in the SDK, because the
+shim lives in `links/wasm`.
+
+**From the package to the running driver.**
+
+| Place | Change |
+|---|---|
+| `wyrm-link-sdk/src/package.rs` | `PackageWorld::FrameworkDriver010` = `wyrm:driver@0.1.0`; capabilities allowed for it |
+| `wyrm-wasm-host/src/lib.rs`, `component_world` | `ComponentWorld::FrameworkDriver`, told by its exports `describe` and `set-plan` |
+| `wyrm-packages/src/packages.rs`, `wasm_world` | returns the capabilities for it (today it refuses them for all but apps) |
+| the same, `link_params` | the host keys, and no `connections`. Today a component that is no app gets one connection `main` of the driver `wasm` |
+| `wyrm-admin`, where a `wasm` package picks its link driver | `driver` for this world, beside `app` and `wasm` |
+| `links/wasm`, `reload_component` | an update makes new instances, connection by connection |
+
+### 4. One source for both forms
+
+Three crates carry it. All sizes are estimates except the first.
+
+| Crate | Content | Code lines |
+|---|---|---|
+| `wyrm-driver-api` | `Driver`, `Params`, branch types, `LinkError`, moved out of `wyrm-link-sdk`; it re-exports them, so native links change nothing | about 900, moved (measured) |
+| `wyrm-link-io` | what drivers use in place of tokio: `TcpStream`, `UdpSocket`, `SerialPort`, `Instant`, `sleep`, `timeout`, `spawn`. Native: re-exports of tokio. wasm32: a small executor over `poll.wait` | 600–700 |
+| `wyrm-link-guest` | `export_driver!(SnmpDriver)` beside `export!` | 400–500 |
+
+`TcpStream` and `SerialPort` implement tokio's `AsyncRead` and `AsyncWrite` in both forms, so a codec
+over a generic stream does not change. The `Driver` trait stays async and stays as it is.
+
+Known obstacles of the split, all checked in code: `impl From<zenoh::Error> for LinkError`
+(`wyrm-link-sdk/src/error.rs:84`) cannot stay when the type moves (a function replaces it);
+`apply_remote` takes a `tokio::time::Instant` (`driver/mod.rs:611`); the derive macros write
+`::wyrm_link_sdk::driver::params` in six places (`wyrm-link-sdk-derive/src/lib.rs`).
+
+The host side:
+
+- `crates/wyrm-link-portable/src/io.rs`: the handle table with UDP, serial, wait and the checks,
+  about 700 lines (estimate). `RuntimeServices` uses it for native and WASM apps, and the driver
+  shim uses it too.
+- The sockets are tokio's, driven from the engine thread with `Handle::block_on`, so that `wait` can
+  watch several handles. The TCP code of `services.rs` stays as it is for apps. The driver world uses
+  the new table. The second TCP copy in `wyrm-wasm-host` (`Net`, for `wyrm:link`) is not extended.
+- `Host` and `Services` get `udp_*`, `serial_*` and `watch` with the default `not_supported`.
+
+### 5. Grants
+
+**In the manifest.** UDP goes into the existing `net` list with a mark:
+
+| Entry | Allows |
+|---|---|
+| `10.0.5.0/24:502` | TCP, as today. It never opens UDP |
+| `udp:10.0.5.0/24:161` | send to these addresses and this port; receive from these addresses |
+| `udp:224.0.23.12:3671` | the same for a group, and `join`. The class rule of `NetPolicy` holds |
+| `udp:bind:47808` | bind this local port. Port 0 needs no entry |
+| `udp:broadcast:47808` | the `broadcast` option, and sends to `255.255.255.255` or a broadcast address inside a granted network, on this port |
+
+`bind` and `broadcast` are reserved words there, not host names. The mark is inside `net` for two
+reasons. The install result, the audit record, the link param and Studio show the list already. And
+an older broker refuses the entry: `NetPolicy::parse` takes neither `udp:bind` nor `udp:10.0.5.0/24` as
+a host name or an IP address.
+
+Serial is a new field: `"serial": 1`, the number of ports that the package asks for. A package never
+names a path, because it cannot know one. An older broker refuses the unknown field
+(`deny_unknown_fields`, `package.rs:273`).
+
+**Caution for the implementer:** Studio's `requested_rights.dart` reads the fields it knows. It would
+not show `serial` to the person who confirms. The Studio change ships in the same step, or the field
+is not accepted.
+
+**Confirmed by a person.**
+
+- *App:* the person with `config` sees the list at the install and may edit the params `net` and
+  `serial`. `serial` is `<name>=<path>` pairs, for example `meter=/dev/serial/by-id/usb-…`. The app
+  knows only the name. An asked port without a path is not granted.
+- *Driver:* a general SNMP package cannot know the agents of a site. So the address that a person
+  with `config` types into a connection or device **is** the grant for that address and port. The
+  same holds for a serial path. This is what such a person can do with a native link today.
+
+Rules for the second case, so that the component cannot grant itself anything:
+
+1. The schema marks the field. Two forms are needed: address and port in two fields
+   (`#[param(reach = "udp", port = "port")]`), and both in one text as BACnet has it
+   (`#[param(reach = "udp", default_port = 47808)]` for `ip[:port]`). `"tcp"` and `"serial"` are the
+   other values. The install result lists the marked fields.
+2. The **host** reads the value from the stored params. It never takes an address from the guest.
+3. An address that is **equal to its schema default** grants nothing. The host cannot tell a typed
+   default from a filled one, because `normalize` (`driver/params.rs:252`) fills defaults before the
+   tree is stored. A port counts with its default: who types an agent's address and leaves port 161
+   gets that address on port 161.
+4. A typed address of a special class, a broadcast and a bind port need an entry in the link's
+   `net` as well. So a simulator on `127.0.0.1` needs one too.
+5. A typed DNS name is resolved by the host. It may lead to a private address, not to a special one.
+6. A device that a driver finds by itself (`arrivals`, Who-Is) is reached, and heard, only inside a
+   `net` entry. BACnet over Who-Is needs `udp:<subnet>:47808`, `udp:bind:47808` and
+   `udp:broadcast:47808`.
+7. Arguments of actions grant nothing.
+
+**What the grant does not give.** Access to the port needs rights of the operating system: the
+broker's user must be able to open the device (on many Linux systems the group `dialout`), and a
+container must get the device. `docs/links.md` says so, and the error names the path and the reason.
+
+### 6. Listening for TCP: out
+
+It is needed for the Modbus slave, the DNP3 outstation and dial-in, the IEC 104 controlled station,
+DLMS dial-in and the OPC UA server. It is left out for these reasons:
+
+- It needs a grant of another kind: who may connect to the broker's host.
+- It needs an accept queue, many sessions per instance and, for DNP3 and IEC 104, TLS with a server
+  key.
+- It gains little: a server kind is rare on a small board, and such a site can keep the process
+  package.
+
+A UDP port is different: one bound socket, no sessions, and the sender filter above.
+
+The component form of these protocols therefore has the client kinds only.
+
+**Two forms of one protocol.** The name `snmp` belongs to the process package in the official
+manifest. The component is the package `snmp-wasm`, and the manifest entry gets `forms.wasm:
+"snmp-wasm"`. ADR 0083 takes the component whenever the manifest names one (`package_named` in
+`control/providers.rs`), for each link of that driver. That would move a stored Modbus slave to a
+component that has no slave. So the manifest gets two more fields and the broker these rules:
+
+- `prefer` (`process` or `wasm`, may differ by host). Without the field the component comes first, as
+  in ADR 0083, so the platform links do not change. Each protocol entry starts with `process`, and
+  turns to `wasm` when the gates are passed. For these entries the field decides for a **new** link
+  only.
+- `wasm_lacks`: the connection kinds that the component does not have. Studio shows them before an
+  install.
+- A stored link keeps the package it is on. A broker that updates from a release before ADR 0083
+  gives the links of an entry with `prefer` or `wasm_lacks` the process form. Nobody has to read a stored tree for the choice.
+- A person moves one link with a new action `use_package {package}` on `sys/links/<id>`. It uses the
+  operation ADR 0083 has (`SetLinkPackage`), so id, params, data and grants stay. The way back is the
+  same.
+- A connection of a kind that the component lacks is kept in the tree with a configuration error that
+  names the process package, and it does not run. Nothing is deleted.
+  A `Slot` keeps the raw params beside such an error today (`driver/framework/config.rs:129–160`).
+  `describe` therefore names the lacking kinds too. Without them a level with one kind left (`can`)
+  would no longer read `kind` as a structural field, and the stored tree would mean something else.
+
+### 7. Which links move
+
+| Link | Verdict | What it needs, or why not |
+|---|---|---|
+| snmp | component | UDP unicast. **Pilot** |
+| mbus | component | serial with RS-485, or TCP. **Serial pilot**: its bus is already generic over a `Wire` trait (`bus.rs:30`) |
+| bacnet | component | UDP broadcast, bind 47808, random invoke ids at start; `net` entries for the subnet, bind and broadcast |
+| s7, enip | component | the driver world only |
+| modbus | component, client kinds | serial; an own Modbus TCP frame codec, because tokio-modbus' `tcp` feature needs tokio `net`. Slave kinds: process |
+| dlms | needs more | the counter book in the host; dial-in: process |
+| knx | needs more | `idle`; UDP multicast and `route` |
+| wmbus | needs more | `idle`; serial |
+| can | needs more, in part | the UDP bridge kind with `idle`. SocketCAN: process for good |
+| http, prometheus, mikrotik | needs more | a `tls` interface with client certificate, fingerprint and "no check"; the HTTP client of `wyrm-link-net` in place of hyper |
+| mqtt, lorawan | needs more | the same `tls`, `idle`, an MQTT client without tokio `net` (`crates/wyrm-uplink/src/mqtt.rs` has a portable one for uplinks; whether it does QoS and subscriptions as rumqttc does was not checked); lorawan also WebSocket |
+| dnp3, iec104 | needs more, last | the same `tls`, `idle`, later answers; server and dial-in kinds: process |
+| opcua | process | async-opcua is client and server on tokio `net`, with PKI files and `spawn_blocking`; the link is also a requester of the tree |
+
+## Performance
+
+### What is known
+
+| Figure | Value | Source |
+|---|---|---|
+| One event through an app, native / WASM, M4 Max | 0.1 µs / 1.4 µs | `docs/links.md` |
+| Restart of an instance after a trap | 20–30 µs | `docs/links.md` |
+| Resident memory of an idle instance | about 70 KiB | `docs/links.md` |
+| Framework, per polled sample, M4 Max | 2.4–2.9 µs CPU, 32 allocations | ADR 0004, amendment |
+| Speed on 32-bit ARM | wasmtime's interpreter, about 10 times slower than compiled | `docs/operations.md:104` |
+| Compile at the start | "some seconds of one core on a small board" | `docs/operations.md:1003` |
+| SNMP, 500 points at 500 ms, Pi 4B, inside the broker | 5 % of one core | `docs/backlog.md` §14 |
+| Modbus, 2 000 points at 100 ms, Pi 4B, inside the broker | 16 % of one core | `docs/backlog.md` §14 |
+| DQL, one value per event, Pi 4B | its engine thread is full at 10 000 values/s | `docs/backlog.md` §14 |
+
+The last row is why `poll` returns all readings of a group in one reply. Then the cost of the
+boundary is per poll: about three host calls per request on the wire, one call, one reply. What stays
+per value is one CBOR encode in the guest and one decode in the host. **That cost was never measured,
+and this draft gives no figure for it.**
+
+A component also saves something a process pays: in the process form each value crosses a TLS session
+to the broker's router.
+
+The memory saving is not proven either. Native private memory of 3.9 MB is replaced by compiled code,
+one thread and one instance per connection, and allocator arenas: `docs/operations.md:1003–1013`
+reports 90 MB saved with `MALLOC_ARENA_MAX=2` for ten WASM links on a Pi 4.
+
+### What must be measured before a protocol moves
+
+On the Raspberry Pi 4B (aarch64, compiled) and the BPI-M2U (ARMv7, interpreter), release build,
+simulators on another host, the three forms (in the broker, process, component), with
+`tool/stand/max_load.py`:
+
+1. CPU per value and per poll at 500 and 2 000 points, and at the protocol's hardest settings.
+2. Private memory of the whole system per link: 1, 4 and 10 connections. The threads are the risk.
+3. Time and peak memory of the compile at a start, and the time until the first value.
+4. Time to load a stored tree of 10 000 points (`check` in batches).
+5. p99 of a poll and of a `~set` with its read-back.
+6. Serial: the turn of RTS and the gap at 9 600 and 115 200 baud, with a logic analyser or a second
+   adapter. A pty has no timing.
+7. SNMPv3: opening a session. Making a key hashes 1 MB per password (`links/snmp/src/lib.rs`,
+   `KEY_MS` = 3 000 for slow boards). In the interpreter this is the step most likely to break
+   `call_ms`.
+
+### Gates (proposed; the owner sets them)
+
+| Gate | Pi 4B | BPI-M2U |
+|---|---|---|
+| CPU against the process form | at most 1.5 times | at most 3 times, and under 25 % of a core at 500 points per second |
+| Private memory per link with one connection | at most 1.5 MB | at most 1.5 MB |
+| First value after a start | at most 5 s later than the process form | at most 15 s later |
+| Polls missed at the settings of the stand | none | none |
+
+A protocol that passes on the Pi only gets `prefer: wasm` for 64-bit hosts only. The process package
+stays for ARMv7.
+
+## Build plan
+
+Each step is merged, tested and useful alone. New sizes are estimates.
+
+**Step 1. The interfaces, for apps.** Useful alone: a third party can write a UDP or serial app.
+- Files: `crates/wyrm-wasm-host/wit/io/io.wit`, `wit/app4/app.wit`, `src/lib.rs` (`Import`,
+  `AppWorld::V4`, `pre`); `crates/wyrm-link-api/src/{lib,buffer,net}.rs`, new `serial.rs` (path
+  rule); `crates/wyrm-link-portable/src/{io,services,runtime,engine,native}.rs`;
+  `crates/wyrm-link-guest/src/lib.rs`; `crates/wyrm-link-sdk/src/package.rs` (`App040`, `serial`);
+  after ADR 0083 `crates/wyrm-packages/src/packages.rs` (`link_params`, `wasm_world`, `check_net`) and
+  `crates/wyrm-admin/src/control/install.rs`; `studio/models/lib/{requested_right,package_manifest}.dart`,
+  `studio/business/lib/wyrm/decode/requested_rights.dart`; `docs/links.md` §8 and §9.
+- Tests: a test app that echoes over UDP and over a pty pair, native against WASM with one log of
+  events; grants (TCP entry does not open UDP, a foreign sender is dropped, no broadcast without its
+  entry, group and bind entries, a path outside the rule, a symbolic link that leaves it);
+  truncation; `watch` under a flood; a wait ends with the call; components of 0.1.0 to 0.3.0 still
+  load; a component that does not use `serial` does not import it; Studio shows both requests.
+
+**Step 2. The driver world, with `mockdev`.** No protocol and no I/O, so it measures the boundary.
+- Files: new `crates/wyrm-driver-api` and `crates/wyrm-link-io`; `wyrm-link-sdk` (re-exports, `Lvl`
+  gets a batch `prepare`, `load.rs` uses it, `Erased` becomes reachable for the shim);
+  `wyrm-link-sdk-derive`; `wyrm-wasm-host/wit/driver/driver.wit` and its world;
+  `wyrm-link-guest` (`export_driver!`); the shim in `links/wasm/src/driver.rs`, about 900 lines; the
+  package files of the table "From the package to the running driver".
+- Tests: the framework's `driver_*` tests that use `mockdev`, run with the native and the component
+  form; a trap in a poll; `stop` during a long action; a
+  request that comes during a long poll does not make its waits spin; a slow connection beside a fast one; `edit`
+  while a poll waits; a tree of 10 000 points loads.
+- Measure: figures 1 to 5 on both boards. **Stop here if the boundary alone fails the gates.** Step 1
+  stays useful.
+
+**Step 3. Pilot: SNMP.** Why SNMP: only unicast UDP on a free port, no background task, no listener,
+its I/O is in one file (`client.rs`), its codec and crypto are pure Rust, and it has a simulator.
+Its v3 crypto is the hardest load for the interpreter. An answer from it is an answer for
+most of the others.
+- Files: `links/snmp` (I/O and clocks through `wyrm-link-io`, a wasm32 build), `links/official.json`
+  (`forms.wasm`, `prefer: process`), `crates/wyrm-packages/src/official.rs`,
+  `package_named` and the action `use_package` in `crates/wyrm-admin`, CI build and package.
+- Tests: the 1 771 lines of `links/snmp/tests` against both forms (the component needs
+  `udp:127.0.0.1:<port>` entries for the simulator); one link moved from process to
+  component and back keeps tree, ids, grants **and its sealed passwords** (that secrets open in both
+  forms was not checked); the gates.
+
+**Step 4. Serial pilot: M-Bus.** Half duplex, RTS, echo, a one-hour scan with arrivals.
+- Files: `links/mbus`; its RS-485 code moves to the host.
+- Tests: its own tests over a pty (which the path rule must admit in tests) and over TCP with a
+  loopback entry; timing on a board with a real adapter; `stop` in the scan.
+
+**Step 5. The rest without new interfaces:** s7, enip, bacnet, modbus client kinds, one at a time,
+each through the gates. **Then review.** These six protocols are the likely needs of a small board.
+Steps 6 to 8 start only if the measured saving is worth them.
+
+**Step 6. The pump and the counter book:** `idle` in use for wmbus, knx and the UDP kind of can. Then
+a `counter` interface (`reserve(key-id, count)`, on disk before it returns, one book per broker) for
+dlms.
+
+**Step 7. `wyrm:io/tls`:** client certificate, fingerprint, server name, no check. Then http,
+prometheus, mikrotik, then mqtt and lorawan.
+
+**Step 8. dnp3 and iec104,** client kinds.
+
+**Process for good:** opcua, SocketCAN, every TCP server and dial-in kind, and on ARMv7 every protocol
+that fails the gates there.
+
+## Cost
+
+| | Lines |
+|---|---|
+| Step 1 (estimate) | 1 500–2 000 with tests, plus Studio |
+| Step 2 (estimate) | 900 moved, 2 500–3 000 new, 1 200 of tests |
+| A protocol of step 3 to 5 (estimate) | 150–400 changed; modbus more, for its TCP codec |
+
+- The broker keeps the framework and gets the I/O table. It gets no protocol, so ADR 0083 holds. A
+  serial library comes back into the broker binary. Its size was not measured.
+- A fault of a component stops its instance. A fault in the new host I/O code is a fault in the
+  broker. That code is small and shared, and gets the tests of step 1.
+- One OS thread per connection. A site with 200 connections of one protocol should keep the process.
+- Two forms of one protocol must be tested until the process form is dropped, if ever.
+
+## Not done here
+
+- Listening for TCP, and TLS as a server.
+- SocketCAN, raw sockets, USB and Bluetooth as imports.
+- The kernel's RS-485 mode (`TIOCSRS485`). RTS from user space is what mbus does today.
+- Several connections in one instance. It would save threads, and it would let one device stop
+  another.
+- WASI sockets. They have no serial ports, and their grants are not ours.
+- Removing process packages.
+- A cache of compiled components on disk: ADR 0010 rejected it, and that holds. So each start compiles.
+
+## If wrong
+
+- *The boundary is too slow:* step 2 shows it with `mockdev`, before any protocol was changed. Apps
+  keep UDP and serial. The new crates are used by native drivers through re-exports and can stay.
+- *It is too slow on ARMv7 only:* `prefer` stays `process` for that host.
+- *A protocol misbehaves as a component:* its `prefer` goes back to `process`. The tree and the
+  params are the same, so the link moves back as in ADR 0083.
+- *An interface is wrong:* 0.1.0 stays frozen and served, and a new version comes beside it.
+- *The memory saving is small:* the disk saving stays (about 14 MB against less than 1 MB per
+  protocol). Then stop after step 5.
+
+## Decided
+
+The owner accepted the design with each recommended answer (2026-12-28):
+
+1. The framework stays in the broker; only the driver becomes a component (C).
+2. An address or serial path that a person with `config` types into a connection is the grant for it,
+   with the seven rules of section 5. DNS names that lead to private addresses are included.
+3. The process package is the default until a protocol has passed the gates (`prefer`).
+4. The gates hold for step 2 and are set again with its figures.
+5. SNMP is the pilot, then M-Bus.
+6. Listening for TCP is out. Server kinds stay in the process packages.
+7. Stop after step 5 and review.
+8. `wyrm:app@0.4.0` also gets `on-check` and several values in one event, in step 1.
+
+## Step 1 as built
+
+What a portable app has now: `Host::udp_*`, `Host::serial_*`, `watch` and `unwatch`, `monotonic_us`,
+the events `App::on_ready` and `App::on_values`, and a check (`~act/<a>?check`) in all three modes. The
+native engine, the process form and the WASM engine use one table of sockets and ports
+(`crates/wyrm-link-portable/src/io.rs`).
+
+**Where it differs from the design above, and why:**
+
+| Design | Built | Why |
+|---|---|---|
+| Sockets are tokio's, driven with `block_on` | Sockets of `std` on the engine thread, as TCP has them; tokio only says that one is ready, and reads the serial port in a task | One way of waiting for all I/O of an app. The driver world of step 2 may need the other |
+| `wit-component` drops an interface that the code never calls | True, but a `dyn Host` holds every function. So an app says `const UDP` and `const SERIAL` (default `false`), and the guest crate calls nothing else | Without it each app would import `serial`, and the install would refuse it. The native form keeps to the same two constants |
+| `watch` for UDP | Also for TCP and TLS connections | The same call, and an app with a protocol over TCP needs it more |
+| `wit/io/io.wit` beside the worlds | `wit/app4/deps/io/io.wit` | The place where the WIT tools look for a package that a world names |
+| The error of `serial.open` names the path | The app's error names the port, the log of the broker names the path | The app is not told the path |
+| `join` needs an entry for the group | Yes, and the entry does not cover the senders: members of a group send from their own addresses, so an app also needs the subnet, as `udp:10.0.5.0/24:3671` | A group entry that lets everyone send would undo the sender filter |
+| `recv` of a serial port waits `timeout-ms` | It is the wait for the first character. A line that is not silent when the call ends gives `timeout`, and what came stays | A frame at 300 baud is longer than any useful wait for its start |
+| Several values in one event | The app says how many it takes: `App::VALUES`, export `max-values`, 1 by default, at most 256. One event has at most 64 KiB of values | All values of a call share its `call_ms` and are lost with it, so an app that waits for the network for each value must get one at a time. The host cannot tell such an app from one that answers many values with one request; the app can |
+| `on-check` | All I/O is refused in it (`not_supported`), and its effects are dropped | A check does nothing |
+| Counted drops are on the link's status | The attribute `udp_dropped` on the root of the link, written at most each 10 s | A flood must not become a flood of writes |
+| A broker backup | What its links may do and what their params open beyond the links here is shown and needs `accept`: grants, and the network entries and serial ports in their params. A link counts as the same only with the same package and the same files of it | The backup says it itself |
+
+**The number in `serial`.** It is what the package asks for: the install shows it, an update that
+raises it asks again, and a component that imports `serial` without it is refused on every way in. The
+grant is the param `serial` of the link, `<name>=<path>` pairs that a person with `config` writes, at
+most 2. The broker does not compare their number with the manifest: a person who names a port has
+decided it, and a manifest cannot name one.
+
+**Bounds on what an app says.** A name of a host or a port has at most 255 bytes, an address of a
+component 64, a line of the log 4 096 (the rest is cut); an error repeats at most 256 bytes of a key.
+The commands of one event hold at most 32 MiB in memory beside one store's worth of writes, whatever
+number of values it carries. One notice of readiness is under way for all of a link; a handle waits
+for its turn once, and not after it is closed. So `watch` in a loop costs the host nothing.
+
+**Echo.** `echo` says that the adapter echoes. The host holds our own bytes back until all came and
+then drops them. A part of them that nothing follows for 50 ms, or that something else follows, was an
+answer and goes to the app. An answer that repeats the whole request (Modbus function 5 or 6) cannot be
+told from an echo, so `echo` is wrong for an adapter without one.
+
+**What breaks.**
+
+- An app built with this `wyrm-link-guest` is a component of `wyrm:app@0.4.0`. A broker up to 0.4.3
+  refuses it. Packages that are installed or published stay as they are, and this broker runs them.
+- `serial` is a param of the host now, as `net` is: an app does not see it.
+- `udp:<port>` in `net` was a host with the name `udp`. It is refused.
+- `Event::Value` of an engine is `Event::Values`, and `GuestHost` has a type parameter.
+- `install_backup` and `restore_apply` ask for `accept` in more cases (the last row above).
+
+**Process packages** (ADR 0085). A portable app that runs as a process opens its ports in its own
+process, so its package needs `host.serial_ports` beside `capabilities.serial`: the first opens `/dev` to
+the process, the second says how many named ports the app has. The broker opens the ports of a component,
+which needs no `host`.
+
+**What a restore shows.** `Control::new_reach_of` compares the registry that is in place after a broker
+restore with the one here and shows what is new: other code of a link, the host (ADR 0085), grants,
+network and serial ports. It reads the registry only: the definitions of the links with their params, and
+the records of the packages. A right counts as had only by the same link with the same driver, package
+version and files; a link that waits for the package of its driver is judged by that package. It does
+**not** read the connections that a driver keeps in the link's own directory (`framework.tree`, sealed),
+which come with `links` and with a link backup. A restore that brings such files says so and needs
+`accept`; listing their entries is open.
+
+**Packages of a restore.** They must be the versions of the registry that is in place after it, with the
+same files when that is the one here, or the restore is refused. The program, its arguments and what a
+package asks for are taken from the manifest of the checked files, never from the record in the backup:
+the files of the backup, or those here. A package without files refuses the restore; a kept previous
+version without them is dropped from the record. A component is put in place for links only with its
+record. At a start, a record whose entry is not a file below the package's directory does not run.
+
+**Known limits.** Values of a subscription that the app ends inside `on_values` are still in that call.
+Closing a watched handle waits until its copy is closed: microseconds, at most 1 s when the runtime
+hangs.
+
+**Not measured:** the size of the serial library in the broker, real adapters (a pseudo-terminal has no
+timing), the turn of RTS on a line, and Windows.

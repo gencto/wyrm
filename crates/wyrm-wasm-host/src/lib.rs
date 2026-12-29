@@ -60,7 +60,7 @@ use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, WasmFeatures};
 /// characters, `wyrm_core::hex::is_lower_hex(id, 32)`).
 use wyrm_core::hex::sha256_hex;
 use wyrm_link_api::buffer::{BufferHost, Counts, Services};
-use wyrm_link_api::{AppError, ConnId};
+use wyrm_link_api::{AppError, ConnId, Handle};
 
 mod flow_world {
     wasmtime::component::bindgen!({ path: "wit/flow", world: "node" });
@@ -97,6 +97,16 @@ mod app3_world {
     wasmtime::component::bindgen!({
         path: "wit/app3",
         world: "app",
+        imports: { default: trappable },
+    });
+}
+
+/// `wyrm:app@0.4.0` (ADR 0086): 0.3.0 plus datagrams and serial ports (`wyrm:io`), `watch`,
+/// `on-check` and `on-values`.
+mod app4_world {
+    wasmtime::component::bindgen!({
+        path: "wit/app4",
+        world: "wyrm:app/app",
         imports: { default: trappable },
     });
 }
@@ -219,7 +229,7 @@ impl Limits {
 pub enum Error {
     #[error("invalid component: {0}")]
     Invalid(String),
-    #[error("import {0} denied: only wyrm:link/tcp for link drivers, wyrm:app/host for apps")]
+    #[error("import {0} denied: only wyrm:link/tcp for link drivers, wyrm:app/host and wyrm:io/clock, udp and serial for apps")]
     Denied(String),
     #[error("fuel limit of {0} exhausted")]
     Fuel(u64),
@@ -420,6 +430,10 @@ wyrm_core::name_enum! {
         AppHost1 => "wyrm:app/host@0.1.0",
         AppHost2 => "wyrm:app/host@0.2.0",
         AppHost3 => "wyrm:app/host@0.3.0",
+        AppHost4 => "wyrm:app/host@0.4.0",
+        IoClock => "wyrm:io/clock@0.1.0",
+        IoUdp => "wyrm:io/udp@0.1.0",
+        IoSerial => "wyrm:io/serial@0.1.0",
     }
 }
 
@@ -642,6 +656,7 @@ impl Artifact<AppWorld> {
             AppPre::V1(_) => "0.1.0",
             AppPre::V2(_) => "0.2.0",
             AppPre::V3(_) => "0.3.0",
+            AppPre::V4(_) => "0.4.0",
         }
     }
 }
@@ -933,13 +948,14 @@ impl LinkDriver {
 
 // ---------- world `wyrm:app/app` (ADR 0023) ----------
 
-/// `wyrm:app/app`: a portable link, of world `wyrm:app@0.1.0`, `@0.2.0` (ADR 0025) or `@0.3.0`
-/// (ADR 0030). Its import `wyrm:app/host` delegates to the [`BufferHost`] the caller lends the
+/// `wyrm:app/app`: a portable link, of world `wyrm:app@0.1.0`, `@0.2.0` (ADR 0025), `@0.3.0`
+/// (ADR 0030) or `@0.4.0` (ADR 0086). Its imports delegate to the [`BufferHost`] the caller lends the
 /// instance for a call.
 pub enum AppWorld {
     V1(app_world::App),
     V2(app2_world::App),
     V3(app3_world::App),
+    V4(app4_world::App),
 }
 
 #[doc(hidden)]
@@ -948,6 +964,7 @@ pub enum AppPre {
     V1(app_world::AppPre<Ctx>),
     V2(app2_world::AppPre<Ctx>),
     V3(app3_world::AppPre<Ctx>),
+    V4(app4_world::AppPre<Ctx>),
 }
 
 /// The same call on any world version (the generated types differ, the calls do not).
@@ -957,13 +974,22 @@ macro_rules! on_world {
             AppWorld::V1($x) => $call,
             AppWorld::V2($x) => $call,
             AppWorld::V3($x) => $call,
+            AppWorld::V4($x) => $call,
         }
     };
 }
 
 impl World for AppWorld {
     type Pre = AppPre;
-    const IMPORTS: &'static [Import] = &[Import::AppHost1, Import::AppHost2, Import::AppHost3];
+    const IMPORTS: &'static [Import] = &[
+        Import::AppHost1,
+        Import::AppHost2,
+        Import::AppHost3,
+        Import::AppHost4,
+        Import::IoClock,
+        Import::IoUdp,
+        Import::IoSerial,
+    ];
     fn linker(engine: &Engine) -> wasmtime::Result<Linker<Ctx>> {
         let mut l = Linker::new(engine);
         app_world::wyrm::app::host::add_to_linker::<Ctx, wasmtime::component::HasSelf<Ctx>>(
@@ -978,9 +1004,11 @@ impl World for AppWorld {
             &mut l,
             |c| c,
         )?;
+        app4_world::App::add_to_linker::<Ctx, wasmtime::component::HasSelf<Ctx>>(&mut l, |c| c)?;
         Ok(l)
     }
-    /// 0.3.0 has the exports of 0.2.0, so the imports come first: a component that imports
+    /// 0.4.0 is told by its `on-ready` or its host import. 0.3.0 has the exports of 0.2.0, so
+    /// the imports come first: a component that imports
     /// `wyrm:app/host@0.3.0` is a 0.3.0 one; else one that exports `on-list` is 0.2.0; anything
     /// else must be 0.1.0 (the rule of [`app_version`]).
     fn pre(linker: &Linker<Ctx>, c: &Component) -> wasmtime::Result<Self::Pre> {
@@ -988,7 +1016,17 @@ impl World for AppWorld {
             .component_type()
             .imports(linker.engine())
             .any(|(name, _)| Import::from_name(name) == Some(Import::AppHost3));
+        let ty = c.component_type();
+        let v4 = ty
+            .imports(linker.engine())
+            .any(|(name, _)| Import::from_name(name) == Some(Import::AppHost4))
+            || ty
+                .exports(linker.engine())
+                .any(|(name, _)| name == ON_READY);
         let ipre = linker.instantiate_pre(c)?;
+        if v4 {
+            return app4_world::AppPre::new(ipre).map(AppPre::V4);
+        }
         if v3 {
             return app3_world::AppPre::new(ipre).map(AppPre::V3);
         }
@@ -1002,6 +1040,7 @@ impl World for AppWorld {
             AppPre::V1(p) => p.instantiate(store).map(AppWorld::V1),
             AppPre::V2(p) => p.instantiate(store).map(AppWorld::V2),
             AppPre::V3(p) => p.instantiate(store).map(AppWorld::V3),
+            AppPre::V4(p) => p.instantiate(store).map(AppWorld::V4),
         }
     }
     /// Apps start through [`AppRunner::start`], with a buffer for their effects.
@@ -1179,7 +1218,9 @@ app_host_impl!(app2_world::wyrm::app::host::Host, {
 });
 // 0.3.0 (ADR 0030): TLS and random bytes go to the same services as the native host, so the
 // `net` allowlist, the call's time budget and the bound on `n` are the same in every mode.
-app_host_impl!(app3_world::wyrm::app::host::Host, {
+macro_rules! app_host_tls_impl {
+    ($tr:path, { $($extra:tt)* }) => {
+app_host_impl!($tr, {
     fn list(&mut self, key: String, full: bool) -> wasmtime::Result<Result<u64, Vec<u8>>> {
         Ok(wyrm_link_api::Host::list(self.app()?, &key, full)
             .map(|s| s.0)
@@ -1224,7 +1265,24 @@ app_host_impl!(app3_world::wyrm::app::host::Host, {
     fn random_bytes(&mut self, n: u32) -> wasmtime::Result<Result<Vec<u8>, Vec<u8>>> {
         Ok(wyrm_link_api::Host::random_bytes(self.app()?, n).map_err(|e| e.to_cbor()))
     }
+    $($extra)*
 });
+    };
+}
+
+app_host_tls_impl!(app3_world::wyrm::app::host::Host, {});
+app_host_tls_impl!(app4_world::wyrm::app::host::Host, {
+    fn watch(&mut self, handle: u32) -> wasmtime::Result<Result<(), Vec<u8>>> {
+        Ok(wyrm_link_api::Host::watch(self.app()?, Handle(handle)).map_err(|e| e.to_cbor()))
+    }
+
+    fn unwatch(&mut self, handle: u32) -> wasmtime::Result<()> {
+        wyrm_link_api::Host::unwatch(self.app()?, Handle(handle));
+        Ok(())
+    }
+});
+
+mod io;
 
 /// What a placeholder buffer serves: nothing. It only holds the place of the caller's buffer
 /// in a store between calls.
@@ -1288,6 +1346,7 @@ pub struct AppRunner {
     slot: Slot<AppWorld>,
     limits: Limits,
     live: Option<Live<AppWorld>>,
+    max_values: usize,
     live_sha: Option<String>,
     fuel_used: u64,
 }
@@ -1301,6 +1360,7 @@ impl AppRunner {
             slot,
             limits,
             live: None,
+            max_values: 1,
             live_sha: None,
             fuel_used: 0,
         }
@@ -1368,6 +1428,16 @@ impl AppRunner {
             generation,
         });
         self.live_sha = Some(art.sha.clone());
+        self.max_values = 1;
+        if self.is_v4() {
+            let n = self.call(host, |w, s| match w {
+                AppWorld::V4(x) => x.call_max_values(s),
+                _ => Ok(1),
+            })?;
+            self.max_values = usize::try_from(n)
+                .unwrap_or(usize::MAX)
+                .clamp(1, wyrm_link_api::MAX_VALUES);
+        }
         let r = self.call(host, |w, s| on_world!(w, s, |x| x.call_start(s, config)))?;
         Ok(r.map_err(|e| AppError::from_cbor(&e)))
     }
@@ -1404,16 +1474,68 @@ impl AppRunner {
         self.call(host, |w, s| on_world!(w, s, |x| x.call_on_timer(s, id)))
     }
 
-    pub fn on_value(
+    /// `~act/<a>?check`: refuses as `on_invoke` would. A component older than 0.4.0 has no such
+    /// call: its checks end at the action's meta, which the caller has checked.
+    pub fn on_check(
         &mut self,
         host: &mut BufferHost,
-        sub: u64,
-        key: &str,
-        sample: &[u8],
+        path: &str,
+        action: &str,
+        args: &[u8],
+        who: &[u8],
+    ) -> Result<AppResult<()>, Error> {
+        if !self.is_v4() {
+            return Ok(Ok(()));
+        }
+        let r = self.call(host, |w, s| match w {
+            AppWorld::V4(x) => x.call_on_check(s, path, action, args, who),
+            _ => Ok(Ok(())),
+        })?;
+        Ok(r.map_err(|e| AppError::from_cbor(&e)))
+    }
+
+    /// Values: subscription, key, sample. A component older than 0.4.0 gets one call for each,
+    /// with the limits of a call for each.
+    pub fn on_values(
+        &mut self,
+        host: &mut BufferHost,
+        values: &[(u64, String, Vec<u8>)],
     ) -> Result<(), Error> {
-        self.call(host, |w, s| {
-            on_world!(w, s, |x| x.call_on_value(s, sub, key, sample))
+        if self.is_v4() {
+            return self.call(host, |w, s| match w {
+                AppWorld::V4(x) => x.call_on_values(s, values),
+                _ => Ok(()),
+            });
+        }
+        for (sub, key, sample) in values {
+            self.call(host, |w, s| match w {
+                AppWorld::V1(x) => x.call_on_value(s, *sub, key, sample),
+                AppWorld::V2(x) => x.call_on_value(s, *sub, key, sample),
+                AppWorld::V3(x) => x.call_on_value(s, *sub, key, sample),
+                AppWorld::V4(_) => Ok(()),
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Something is there on a watched handle. Only 0.4.0 can watch one.
+    pub fn on_ready(&mut self, host: &mut BufferHost, handle: Handle) -> Result<(), Error> {
+        if !self.is_v4() {
+            return Ok(());
+        }
+        self.call(host, |w, s| match w {
+            AppWorld::V4(x) => x.call_on_ready(s, handle.0),
+            _ => Ok(()),
         })
+    }
+
+    /// Values one call takes, as the instance said: 1 before 0.4.0.
+    pub fn max_values(&self) -> usize {
+        self.max_values
+    }
+
+    fn is_v4(&self) -> bool {
+        matches!(self.live.as_ref().map(|l| &l.world), Some(AppWorld::V4(_)))
     }
 
     /// `change`: the CBOR of a `ListChange`. A 0.1.0 component has no lists (it cannot make
@@ -1431,16 +1553,19 @@ impl AppRunner {
         self.call(host, |w, s| match w {
             AppWorld::V2(x) => x.call_on_list(s, sub, key, change),
             AppWorld::V3(x) => x.call_on_list(s, sub, key, change),
+            AppWorld::V4(x) => x.call_on_list(s, sub, key, change),
             AppWorld::V1(_) => Ok(()),
         })
     }
 
-    /// The world version of the live instance: `"0.1.0"`, `"0.2.0"` or `"0.3.0"`.
+    /// The world version of the live instance: `"0.1.0"`, `"0.2.0"`, `"0.3.0"` or
+    /// `"0.4.0"`.
     pub fn world_version(&self) -> Option<&'static str> {
         self.live.as_ref().map(|l| match l.world {
             AppWorld::V1(_) => "0.1.0",
             AppWorld::V2(_) => "0.2.0",
             AppWorld::V3(_) => "0.3.0",
+            AppWorld::V4(_) => "0.4.0",
         })
     }
 
@@ -1532,17 +1657,23 @@ impl ComponentWorld {
 }
 
 wyrm_core::name_enum! {
-    /// The functions every app component exports (`wyrm:app/app`).
+    /// The functions every app component exports (`wyrm:app/app`), beside [`ON_VALUE`] or
+    /// [`ON_VALUES`].
     enum AppExport as "app export" without codec {
         Start => "start",
         OnSet => "on-set",
         OnInvoke => "on-invoke",
         OnTimer => "on-timer",
-        OnValue => "on-value",
         OnReply => "on-reply",
         Stop => "stop",
     }
 }
+
+/// What an app before 0.4.0 exports for values, and what 0.4.0 has in its place.
+const ON_VALUE: &str = "on-value";
+const ON_VALUES: &str = "on-values";
+/// Tells an app of 0.4.0 that imports no host function.
+const ON_READY: &str = "on-ready";
 
 wyrm_core::name_enum! {
     /// The functions every point driver exports (`wyrm:link/point`).
@@ -1554,16 +1685,17 @@ wyrm_core::name_enum! {
 }
 
 wyrm_core::name_enum! {
-    /// The `wyrm:app` versions this host runs (ADR 0023, 0025, 0030).
+    /// The `wyrm:app` versions this host runs (ADR 0023, 0025, 0030, 0086).
     pub enum AppVersion as "wyrm:app version" without codec {
         V1 => "0.1.0",
         V2 => "0.2.0",
         V3 => "0.3.0",
+        V4 => "0.4.0",
     }
 }
 
 /// Reads the component's top-level exports and imports (no compilation): an `app` exports
-/// `start`, `on-set`, `on-invoke`, `on-timer`, `on-value`, `on-reply` and `stop`; a `point`
+/// `start`, `on-set`, `on-invoke`, `on-timer`, `on-reply`, `stop` and `on-value` (or `on-values`); a `point`
 /// `init`, `read` and `write`; a `driver` is a `point` that imports `wyrm:link/tcp@0.1.0`.
 /// Anything else is [`Error::Invalid`].
 pub fn component_world(bytes: &[u8]) -> Result<ComponentWorld, Error> {
@@ -1573,8 +1705,8 @@ pub fn component_world(bytes: &[u8]) -> Result<ComponentWorld, Error> {
 
 /// The `wyrm:app` version of an app component, by the rule the host loads it with: one that
 /// imports `wyrm:app/host@<v>` is of `<v>`; one that imports no host function (wit-component
-/// leaves out an interface the module never calls) is `0.2.0` when it exports `on-list`, else
-/// `0.1.0` (it runs the same either way). A `wyrm:app/host` version this host does not run, and
+/// leaves out an interface the module never calls) is `0.4.0` when it exports `on-ready`, `0.2.0`
+/// when it exports `on-list`, else `0.1.0` (it runs the same either way). A `wyrm:app/host` version this host does not run, and
 /// a component that is not an app, are [`Error::Invalid`].
 pub fn app_version(bytes: &[u8]) -> Result<&'static str, Error> {
     let (exports, imports) = top_level(bytes)?;
@@ -1596,9 +1728,20 @@ pub fn app_version(bytes: &[u8]) -> Result<&'static str, Error> {
         (Some(_), Some(_)) => Err(Error::Invalid(
             "imports more than one wyrm:app/host version".into(),
         )),
+        (None, _) if exports.contains(ON_READY) => Ok(AppVersion::V4.name()),
         (None, _) if exports.contains("on-list") => Ok(AppVersion::V2.name()),
         (None, _) => Ok(AppVersion::V1.name()),
     }
+}
+
+/// Interfaces of the host that the component imports. An app shows by them what its package has
+/// to ask for: a toolchain leaves out an interface that the code never calls.
+pub fn component_imports(bytes: &[u8]) -> Result<Vec<Import>, Error> {
+    let (_, imports) = top_level(bytes)?;
+    Ok(imports
+        .iter()
+        .filter_map(|i| Import::from_name(i))
+        .collect())
 }
 
 /// The component's top-level export and import names.
@@ -1642,7 +1785,7 @@ fn top_level(bytes: &[u8]) -> Result<(HashSet<String>, HashSet<String>), Error> 
 
 fn world_of(exports: &HashSet<String>, imports: &HashSet<String>) -> Result<ComponentWorld, Error> {
     let has = |names: &[&str]| names.iter().all(|n| exports.contains(*n));
-    if has(AppExport::NAMES) {
+    if has(AppExport::NAMES) && (has(&[ON_VALUE]) || has(&[ON_VALUES])) {
         Ok(ComponentWorld::App)
     } else if has(PointExport::NAMES) {
         Ok(if imports.contains(Import::Tcp.name()) {

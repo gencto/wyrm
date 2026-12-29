@@ -13,7 +13,8 @@ mod v2 {
 
     use crate::echo::Echo;
 
-    /// `Echo` plus a node `v2`.
+    /// `Echo` plus a node `v2`. It does not say that it uses UDP or serial ports, so the
+    /// component does not import them.
     pub struct V2(Echo);
 
     impl App for V2 {

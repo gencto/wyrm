@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 pub mod engine;
+pub mod io;
 pub mod native;
 pub mod runtime;
 pub mod services;
@@ -30,6 +31,7 @@ pub use runtime::Runtime;
 use wyrm_core::decode::Record;
 use wyrm_core::Value;
 use wyrm_link_api::net::NetPolicy;
+use wyrm_link_api::serial::SerialPorts;
 use wyrm_link_sdk::params::FromParams;
 use wyrm_link_sdk::LinkError;
 
@@ -49,15 +51,19 @@ pub const DEFAULT_MEMORY_MB: u32 = 64;
 /// Largest `memory_mb`.
 pub const MAX_MEMORY_MB: u32 = 512;
 
-/// The settings of a portable link, from its params. The keys `net`, `store_mb`, `call_ms`,
-/// `memory_mb` and `component` belong to the host; everything else goes to the app's `start` as
+/// The settings of a portable link, from its params. The keys `net`, `serial`, `store_mb`,
+/// `call_ms`, `memory_mb`, `component` and `place` belong to the host; everything else goes to the app's `start` as
 /// `params`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PortableConfig {
     /// The app's params.
     pub params: std::collections::BTreeMap<String, Value>,
-    /// TCP allowlist (ADR 0012 syntax). Empty: no network.
+    /// The network allowlist (ADR 0012 syntax; `udp:` entries: ADR 0086). Empty: no network.
     pub net: NetPolicy,
+    /// The serial ports granted to the link, `<name>=<path>` (ADR 0086). Empty: none.
+    pub serial: SerialPorts,
+    /// How a granted port is opened. No param sets it.
+    pub serial_opener: io::SerialOpener,
     /// Store size in MiB; 0 refuses every write.
     pub store_mb: u32,
     /// Time of one call in milliseconds (TCP waits; WASM epoch limit).
@@ -77,6 +83,8 @@ impl Default for PortableConfig {
         Self {
             params: Default::default(),
             net: NetPolicy::default(),
+            serial: SerialPorts::default(),
+            serial_opener: io::SerialOpener::default(),
             store_mb: DEFAULT_STORE_MB,
             call_ms: DEFAULT_CALL_MS,
             memory_mb: DEFAULT_MEMORY_MB,
@@ -117,6 +125,16 @@ impl FromParams for PortableConfig {
                 ))
             }
         };
+        let serial = match r.opt::<String>("serial") {
+            Ok(None) => SerialPorts::default(),
+            Ok(Some(s)) => SerialPorts::parse(&s)
+                .map_err(|e| LinkError::invalid_parameter(format!("params.serial: {e}")))?,
+            Err(_not_text) => {
+                return Err(LinkError::invalid_parameter(
+                    "params.serial: a string of <name>=<device path> pairs",
+                ))
+            }
+        };
         let component = match r.opt::<String>("component") {
             Ok(None) => None,
             Ok(Some(c)) if !c.is_empty() => Some(c),
@@ -138,6 +156,8 @@ impl FromParams for PortableConfig {
         Ok(Self {
             params: m,
             net,
+            serial,
+            serial_opener: io::SerialOpener::default(),
             store_mb,
             call_ms,
             memory_mb,
@@ -179,6 +199,7 @@ mod tests {
         m.insert("call_ms".to_owned(), Value::UInt(500));
         m.insert("memory_mb".to_owned(), Value::UInt(128));
         m.insert("component".to_owned(), Value::Str("echo".into()));
+        m.insert("serial".to_owned(), Value::Str("meter=/dev/ttyUSB0".into()));
         m.insert("rate".to_owned(), Value::UInt(5));
         let c = PortableConfig::from_params(&Value::Map(m)).unwrap();
         assert_eq!(c.store_mb, 0);
@@ -186,6 +207,7 @@ mod tests {
         assert_eq!(c.memory_mb, 128);
         assert_eq!(c.component.as_deref(), Some("echo"));
         assert!(!c.net.is_empty());
+        assert_eq!(c.serial.path("meter"), Some("/dev/ttyUSB0"));
         assert_eq!(c.params.keys().collect::<Vec<_>>(), ["rate"]);
 
         let d = PortableConfig::from_params(&Value::Null).unwrap();
@@ -200,6 +222,9 @@ mod tests {
             ("component", Value::UInt(1)),
             ("net", Value::Str("example.com".into())),
             ("net", Value::UInt(1)),
+            ("serial", Value::Str("meter=/etc/passwd".into())),
+            ("serial", Value::Str("/dev/ttyUSB0".into())),
+            ("serial", Value::UInt(1)),
         ] {
             let mut m = BTreeMap::new();
             m.insert(k.to_owned(), v);

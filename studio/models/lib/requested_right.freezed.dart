@@ -120,6 +120,148 @@ as List<String>,
 /// @nodoc
 
 
+class RightDatagrams implements RequestedRight {
+  const RightDatagrams( List<String> places): _places = places;
+  
+
+ final  List<String> _places;
+ List<String> get places {
+  if (_places is EqualUnmodifiableListView) return _places;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_places);
+}
+
+
+/// Create a copy of RequestedRight
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$RightDatagramsCopyWith<RightDatagrams> get copyWith => _$RightDatagramsCopyWithImpl<RightDatagrams>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RightDatagrams&&const DeepCollectionEquality().equals(other.places, _places));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_places));
+}
+
+@override
+String toString() {
+    return 'RequestedRight.datagrams(places: $places)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $RightDatagramsCopyWith<$Res> implements $RequestedRightCopyWith<$Res> {
+  factory $RightDatagramsCopyWith(RightDatagrams value, $Res Function(RightDatagrams) _then) = _$RightDatagramsCopyWithImpl;
+@useResult
+$Res call({
+ List<String> places
+});
+
+
+
+
+}
+/// @nodoc
+class _$RightDatagramsCopyWithImpl<$Res>
+    implements $RightDatagramsCopyWith<$Res> {
+  _$RightDatagramsCopyWithImpl(this._self, this._then);
+
+  final RightDatagrams _self;
+  final $Res Function(RightDatagrams) _then;
+
+/// Create a copy of RequestedRight
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? places = null,}) {
+  return _then(RightDatagrams(
+null == places ? _self._places : places // ignore: cast_nullable_to_non_nullable
+as List<String>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class RightSerial implements RequestedRight {
+  const RightSerial(this.ports);
+  
+
+ final  int ports;
+
+/// Create a copy of RequestedRight
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$RightSerialCopyWith<RightSerial> get copyWith => _$RightSerialCopyWithImpl<RightSerial>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RightSerial&&(identical(other.ports, ports) || other.ports == ports));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,ports);
+}
+
+@override
+String toString() {
+    return 'RequestedRight.serial(ports: $ports)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $RightSerialCopyWith<$Res> implements $RequestedRightCopyWith<$Res> {
+  factory $RightSerialCopyWith(RightSerial value, $Res Function(RightSerial) _then) = _$RightSerialCopyWithImpl;
+@useResult
+$Res call({
+ int ports
+});
+
+
+
+
+}
+/// @nodoc
+class _$RightSerialCopyWithImpl<$Res>
+    implements $RightSerialCopyWith<$Res> {
+  _$RightSerialCopyWithImpl(this._self, this._then);
+
+  final RightSerial _self;
+  final $Res Function(RightSerial) _then;
+
+/// Create a copy of RequestedRight
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? ports = null,}) {
+  return _then(RightSerial(
+null == ports ? _self.ports : ports // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
 class RightStore implements RequestedRight {
   const RightStore(this.mib);
   

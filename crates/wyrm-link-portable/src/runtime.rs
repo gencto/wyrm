@@ -21,6 +21,7 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -31,13 +32,16 @@ use tracing::{debug, error, info, warn, Instrument};
 use wyrm_client::{ClientError, ListEvent, SigningTokens, ValEvent, WyrmClient};
 use wyrm_core::ptok::Grant;
 use wyrm_core::status::StatusCode;
-use wyrm_core::{keyspace, NodeMeta, Quality, Status, Value};
-use wyrm_link_api::buffer::{BufferHost, Command, Counts, Limits};
-use wyrm_link_api::{AppError, Level, ListChange, ReqId, SubId, TimerId, Who};
+use wyrm_core::{keyspace, NodeMeta, Quality, Sample, Status, Value};
+use wyrm_link_api::buffer::{BufferHost, Command, Counts, Limits, MAX_COMMAND_BYTES};
+use wyrm_link_api::{
+    AppError, Handle, Level, ListChange, ReqId, SubId, TimerId, Who, MAX_VALUES, MAX_VALUES_BYTES,
+};
 use wyrm_link_sdk::driver::persist::STORE_KEY;
 use wyrm_link_sdk::{Caller, Link, LinkCtx, LinkError, ReplySink};
 
 use crate::engine::{Engine, Event, Fault, MakeEngine};
+use crate::io::IoSetup;
 use crate::services::{lock, CallState, RuntimeServices, SharedCall, SharedStore};
 use crate::store::Store;
 use crate::PortableConfig;
@@ -58,6 +62,8 @@ pub const ENGINE_STACK: usize = 8 << 20;
 pub const SWEEP_AFTER: Duration = Duration::from_secs(10);
 /// No event completed for this long: the link is `stuck`.
 pub const STUCK_AFTER: Duration = Duration::from_secs(30);
+/// The root shows a new count of dropped datagrams at most this often.
+const UDP_DROPPED_EVERY: Duration = Duration::from_secs(10);
 const BACKOFF_FIRST: Duration = Duration::from_secs(1);
 const BACKOFF_CAP: Duration = Duration::from_secs(60);
 /// Bound on the app's `stop` (and on the call in flight before it).
@@ -98,6 +104,7 @@ enum Internal {
     Value(u64, String, wyrm_core::Sample),
     Reply(u64, Result<Value, AppError>),
     List(u64, String, Box<ListChange>),
+    Ready(Handle),
 }
 
 /// `Start` and `Event` carry a sequence number: the store remembers the last one whose writes it
@@ -120,6 +127,18 @@ enum Failure {
 struct Outcome {
     result: Result<Result<Option<Value>, AppError>, Failure>,
     cmds: Vec<Command>,
+    /// Values the engine's code takes in one call ([`Engine::max_values`]).
+    max_values: usize,
+}
+
+impl Outcome {
+    fn of(result: Result<Result<Option<Value>, AppError>, Failure>) -> Self {
+        Self {
+            result,
+            cmds: Vec::new(),
+            max_values: 1,
+        }
+    }
 }
 
 fn busy(msg: &str) -> AppError {
@@ -238,40 +257,53 @@ fn engine_thread<E: Engine>(
                     call_time
                 };
                 let check = matches!(ev, Event::Check { .. });
+                let stop = matches!(ev, Event::Stop);
                 begin(counts, &mut host, time);
+                if let Event::Ready(h) = ev {
+                    // closed, or not watched any more, since it was told
+                    if !host.services_mut().take_ready(h) {
+                        lock(&call).deadline = None;
+                        let mut o = Outcome::of(Ok(Ok(None)));
+                        o.max_values = engine.max_values();
+                        if out.send(o).is_err() {
+                            return;
+                        }
+                        continue;
+                    }
+                }
+                host.set_values(match &ev {
+                    Event::Values(v) => v.len(),
+                    _ => 1,
+                });
+                lock(&call).check = check;
                 let r = engine.event(&mut host, ev);
+                lock(&call).check = false;
                 if check {
                     // a check acts on nothing: what the app did through the host is dropped
                     lock(&call).deadline = None;
                     let _ = host.finish();
-                    let outcome = match r {
-                        Err(Fault::Crash(m)) => Outcome {
-                            result: Err(Failure::Fault(m)),
-                            cmds: Vec::new(),
-                        },
-                        Err(Fault::Replaced) => Outcome {
-                            result: Err(Failure::Replaced),
-                            cmds: Vec::new(),
-                        },
-                        Ok(r) => Outcome {
-                            result: Ok(r),
-                            cmds: Vec::new(),
-                        },
-                    };
-                    let _ = seq;
-                    if out.send(outcome).is_err() {
+                    let mut o = Outcome::of(match r {
+                        Err(Fault::Crash(m)) => Err(Failure::Fault(m)),
+                        Err(Fault::Replaced) => Err(Failure::Replaced),
+                        Ok(r) => Ok(r),
+                    });
+                    o.max_values = engine.max_values();
+                    if out.send(o).is_err() {
                         return;
                     }
                     continue;
+                }
+                if stop {
+                    // the next instance of this link, or another link, may open the same port
+                    host.services_mut().close_all();
                 }
                 (false, seq, r)
             }
         };
         lock(&call).deadline = None;
-        if out
-            .send(conclude(start, seq, r, &mut host, &store))
-            .is_err()
-        {
+        let mut o = conclude(start, seq, r, &mut host, &store);
+        o.max_values = engine.max_values();
+        if out.send(o).is_err() {
             return;
         }
     }
@@ -288,18 +320,12 @@ fn conclude(
     store: &SharedStore,
 ) -> Outcome {
     let cmds = host.finish();
-    let fail = |f| Outcome {
-        result: Err(f),
-        cmds: Vec::new(),
-    };
+    let fail = |f| Outcome::of(Err(f));
     let r = match r {
         Err(Fault::Crash(m)) => return fail(Failure::Fault(m)),
         Err(Fault::Replaced) => return fail(Failure::Replaced),
         Ok(Err(e)) if start => {
-            return Outcome {
-                result: Ok(Err(e)),
-                cmds: Vec::new(),
-            }
+            return Outcome::of(Ok(Err(e)));
         }
         Ok(r) => r,
     };
@@ -333,8 +359,8 @@ fn conclude(
     }
     st.commit(seq);
     Outcome {
-        result: Ok(r),
         cmds: rest,
+        ..Outcome::of(Ok(r))
     }
 }
 
@@ -368,6 +394,46 @@ struct InFlight {
     start: bool,
     /// The old instance's `stop` before a hot start.
     swap: bool,
+}
+
+/// About the bytes of a value as the engine passes it.
+fn weight(v: &Value) -> usize {
+    8 + match v {
+        Value::Str(s) => s.len(),
+        Value::Bytes(b) => b.len(),
+        Value::Array(a) => a.iter().map(weight).sum(),
+        Value::Map(m) => m.iter().map(|(k, v)| 8 + k.len() + weight(v)).sum(),
+        _ => 8,
+    }
+}
+
+/// [`weight`] of what one values event carries.
+fn weight_of(values: &[(SubId, String, Sample)]) -> usize {
+    values
+        .iter()
+        .map(|(_, key, s)| 32 + key.len() + weight(&s.v))
+        .sum()
+}
+
+/// The values right behind `v` in `queue` go along, up to `size` of them and
+/// [`MAX_VALUES_BYTES`] in all; another event keeps its place.
+fn take_along(v: &mut Vec<(SubId, String, Sample)>, queue: &mut VecDeque<Pending>, size: usize) {
+    let mut bytes = weight_of(v);
+    while v.len() < size {
+        let Some(Pending {
+            ev: Event::Values(more),
+            ..
+        }) = queue.front_mut()
+        else {
+            return;
+        };
+        bytes += weight_of(more);
+        if bytes > MAX_VALUES_BYTES {
+            return;
+        }
+        v.append(more);
+        queue.pop_front();
+    }
 }
 
 struct Pending {
@@ -405,6 +471,12 @@ struct Actor {
     /// Values dropped because `overflow` was full, since start.
     overflow_dropped: u64,
     inflight: Option<InFlight>,
+    /// Values the engine's code takes in one call.
+    max_values: usize,
+    /// Datagrams of strangers, dropped by the engine thread; what the root shows of them, and
+    /// when it was written.
+    udp_dropped: Arc<AtomicU64>,
+    udp_dropped_shown: (u64, Option<Instant>),
     timers: HashMap<u64, AbortHandle>,
     /// Subscriptions: the task and the key.
     subs: HashMap<u64, (AbortHandle, String)>,
@@ -603,7 +675,10 @@ impl Actor {
                 _ = tokio::time::sleep_until(sweep_at.unwrap_or_else(far)), if sweep_at.is_some() => {
                     self.sweep_now().await;
                 }
-                _ = tick.tick() => self.check_stuck().await,
+                _ = tick.tick() => {
+                    self.check_stuck().await;
+                    self.show_udp_dropped().await;
+                }
             }
         }
     }
@@ -644,6 +719,8 @@ impl Actor {
                     self.push(Event::Reply(ReqId(id), r));
                 }
             }
+            // one at a time (`Notices`): always queued
+            Internal::Ready(h) => self.push(Event::Ready(h)),
             Internal::Value(id, key, sample) => {
                 if !self.subs.contains_key(&id) {
                     return;
@@ -665,7 +742,7 @@ impl Actor {
                     }
                     return;
                 }
-                self.push(Event::Value(SubId(id), key, sample));
+                self.push(Event::Values(vec![(SubId(id), key, sample)]));
             }
             Internal::List(id, key, change) => {
                 if !self.lists.contains_key(&id) {
@@ -764,7 +841,7 @@ impl Actor {
             };
             if let Some(sample) = self.overflow.remove(&k) {
                 if self.subs.contains_key(&k.0) {
-                    self.push(Event::Value(SubId(k.0), k.1, sample));
+                    self.push(Event::Values(vec![(SubId(k.0), k.1, sample)]));
                 }
             }
         }
@@ -835,6 +912,10 @@ impl Actor {
             }
             break p;
         };
+        let mut p = p;
+        if let Event::Values(v) = &mut p.ev {
+            take_along(v, &mut self.queue, self.max_values);
+        }
         self.seq += 1;
         if self
             .jobs
@@ -894,6 +975,7 @@ impl Actor {
             return false;
         };
         let was_stuck = std::mem::take(&mut self.stuck);
+        self.max_values = o.max_values.clamp(1, MAX_VALUES);
         if f.swap {
             // as on a link stop: its store writes are in, its tree commands no longer apply
             if let Err(Failure::Fault(m) | Failure::Apply(AppError { msg: m, .. })) = &o.result {
@@ -1049,6 +1131,26 @@ impl Actor {
         }
     }
 
+    /// Root attribute `udp_dropped`: at most one write in ten seconds.
+    async fn show_udp_dropped(&mut self) {
+        let n = self.udp_dropped.load(Ordering::Relaxed);
+        let (shown, at) = self.udp_dropped_shown;
+        if n == shown || at.is_some_and(|t| t.elapsed() < UDP_DROPPED_EVERY) {
+            return;
+        }
+        let Some(mut m) = self.ctx.meta("") else {
+            return;
+        };
+        m.attr
+            .get_or_insert_with(Default::default)
+            .insert("udp_dropped".into(), Value::UInt(n));
+        if let Err(e) = self.ctx.declare_node("", m).await {
+            debug!("root udp_dropped: {e}");
+            return;
+        }
+        self.udp_dropped_shown = (n, Some(Instant::now()));
+    }
+
     /// Root attributes `status` and `error`.
     async fn set_status(&mut self, status: &'static str, error: Option<String>) {
         let want = (status, error);
@@ -1160,8 +1262,10 @@ impl Actor {
                     }
                     self.queue
                         .retain(|q| !matches!(q.ev, Event::List(SubId(s), ..) if s == id));
-                    self.queue
-                        .retain(|q| !matches!(q.ev, Event::Value(SubId(s), ..) if s == id));
+                    // a queued event holds one value: they are put together when they leave
+                    self.queue.retain(
+                        |q| !matches!(&q.ev, Event::Values(v) if v.iter().any(|(s, ..)| s.0 == id)),
+                    );
                 }
                 Command::Set(ReqId(id), key, v) => {
                     let (client, tx) = (self.client.clone(), self.internal.clone());
@@ -1423,14 +1527,34 @@ where
             ctx.secrets().get(STORE_KEY).map(|s| s.expose()),
         )));
         let call: SharedCall = Arc::new(Mutex::new(CallState::default()));
+        let (internal_tx, internal_rx) = mpsc::unbounded_channel();
+        let udp_dropped = Arc::new(AtomicU64::new(0));
         let services = RuntimeServices::new(
             store.clone(),
             ctx.grants().to_vec(),
             cfg.net.clone(),
             call.clone(),
-        );
+        )
+        .with_io(IoSetup {
+            policy: cfg.net.clone(),
+            serial: cfg.serial.clone(),
+            opener: cfg.serial_opener.clone(),
+            uses: <E as MakeEngine>::USES,
+            dropped: udp_dropped.clone(),
+            ready: Some({
+                let tx = internal_tx.clone();
+                Arc::new(move |h| {
+                    if tx.send(Internal::Ready(h)).is_err() {
+                        debug!("ready after the link ended");
+                    }
+                })
+            }),
+        });
         let limits = Limits {
             store_bytes: u64::from(cfg.store_mb) * MIB,
+            // room for one store's worth of writes beside the rest
+            max_command_bytes: MAX_COMMAND_BYTES
+                .saturating_add(usize::try_from(cfg.store_mb).unwrap_or(0) << 20),
             ..Limits::default()
         };
         let host = BufferHost::new(
@@ -1452,7 +1576,6 @@ where
             .spawn(move || engine_thread(engine, host, store, call, call_time, jobs_rx, out_tx))
             .map_err(|e| LinkError::internal(format!("engine thread: {e}")))?;
 
-        let (internal_tx, internal_rx) = mpsc::unbounded_channel();
         let call_bound_ms = u32::try_from(call_bound(&cfg).as_millis()).unwrap_or(u32::MAX);
         let queue_slack = ctx
             .driver_timeout()
@@ -1469,6 +1592,9 @@ where
             overflow: HashMap::new(),
             overflow_dropped: 0,
             inflight: None,
+            max_values: 1,
+            udp_dropped,
+            udp_dropped_shown: (0, None),
             timers: HashMap::new(),
             subs: HashMap::new(),
             lossy: BTreeSet::new(),
@@ -1571,6 +1697,58 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Security review of PR 301: a batch is bounded by its bytes too, so that it never fills
+    /// the memory of an instance.
+    #[test]
+    fn a_batch_is_bounded_by_count_and_by_bytes() {
+        let waiting = |v: Value| Pending {
+            ev: Event::Values(vec![(
+                SubId(1),
+                "wy/s/x".into(),
+                Sample {
+                    v,
+                    q: Quality::Good,
+                    t: 1,
+                },
+            )]),
+            answer: None,
+            since: None,
+            sink: None,
+        };
+        let batch = |v: Value, queued: usize, size: usize| {
+            let mut queue: VecDeque<Pending> = (0..queued).map(|_| waiting(v.clone())).collect();
+            let mut first = Vec::new();
+            if let Event::Values(v) = waiting(v).ev {
+                first = v;
+            }
+            take_along(&mut first, &mut queue, size);
+            assert_eq!(first.len() + queue.len(), queued + 1, "none is lost");
+            first.len()
+        };
+        assert_eq!(batch(Value::UInt(1), 300, 1), 1);
+        assert_eq!(batch(Value::UInt(1), 300, MAX_VALUES), MAX_VALUES);
+        assert_eq!(batch(Value::UInt(1), 3, MAX_VALUES), 4);
+        // 20 KiB each: three of them
+        let big = |n: usize| Value::Str("x".repeat(n));
+        assert_eq!(batch(big(20 << 10), 300, MAX_VALUES), 3);
+        let nested = Value::Array(vec![Value::Bytes(vec![0; 10 << 10]); 2]);
+        assert_eq!(batch(nested, 300, MAX_VALUES), 3);
+        // more than the bound: alone
+        assert_eq!(batch(big(1 << 20), 300, MAX_VALUES), 1);
+        // another event ends it
+        let mut queue = VecDeque::from([
+            Pending {
+                ev: Event::Timer(TimerId(1)),
+                answer: None,
+                since: None,
+                sink: None,
+            },
+            waiting(Value::Null),
+        ]);
+        take_along(&mut Vec::new(), &mut queue, MAX_VALUES);
+        assert_eq!(queue.len(), 2);
+    }
 
     #[test]
     fn jitter_stays_within_twenty_percent() {

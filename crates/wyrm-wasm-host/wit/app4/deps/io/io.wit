@@ -1,0 +1,102 @@
+// I/O of a component within its grants (ADR 0086): clocks, random bytes, log, waiting, TCP, UDP and
+// serial ports. A world imports the interfaces it needs; `wyrm:app@0.4.0` has clock, udp and serial,
+// and the host serves only those to an app. An interface is frozen when a release has it: a later
+// need is a new interface. Errors are canonical CBOR {status, msg}. An address is an IP literal.
+// Handles are of one table per instance, and a number is not used again.
+package wyrm:io@0.1.0;
+
+interface clock {
+  monotonic-us: func() -> u64;             // from an unspecified start, never goes back
+  now-us: func() -> u64;                   // wall clock, microseconds since the Unix epoch
+}
+
+interface random {
+  bytes: func(n: u32) -> result<list<u8>, list<u8>>;             // at most 1024 per call
+}
+
+interface log {
+  write: func(level: u8, msg: string);
+}
+
+interface poll {
+  record ready {
+    handles: list<u32>,                    // data, a datagram, the end or an error is there
+    asked: bool,                           // the host has a request: return from `idle` soon
+    cut: bool,                             // this call was cancelled or its time is over
+  }
+  // Wait until a handle is ready, `timeout-ms` passed, or a flag came up. `asked` comes up,
+  // and ends a wait, only during `idle`. `cut` does so in every call.
+  // With no handles it is a sleep. An empty `handles` with both flags false is a timeout.
+  wait: func(handles: list<u32>, timeout-ms: u32) -> ready;
+}
+
+interface tcp {
+  connect: func(host: string, port: u16, timeout-ms: u32) -> result<u32, list<u8>>;
+  send: func(conn: u32, data: list<u8>, timeout-ms: u32) -> result<_, list<u8>>;
+  recv: func(conn: u32, max: u32, timeout-ms: u32) -> result<list<u8>, list<u8>>;
+  close: func(conn: u32);
+}
+
+interface udp {
+  record options {
+    port: u16,                             // 0: any free port; another needs a `udp:bind` entry
+    addr: option<string>,                  // local address; none: all of the peer's family
+    ipv6: bool,
+    broadcast: bool,                       // needs a `udp:broadcast` entry
+    reuse: bool,                           // share the port (multicast groups)
+  }
+  record datagram {
+    addr: string,
+    port: u16,
+    data: list<u8>,
+    truncated: bool,                       // it was longer than `max`; the rest is lost
+  }
+  bind: func(o: options) -> result<u32, list<u8>>;
+  local-addr: func(sock: u32) -> result<tuple<string, u16>, list<u8>>;
+  // the local address the system would use towards `addr`
+  route: func(addr: string) -> result<string, list<u8>>;
+  resolve: func(host: string, timeout-ms: u32) -> result<list<string>, list<u8>>;
+  send: func(sock: u32, addr: string, port: u16, data: list<u8>) -> result<_, list<u8>>;
+  // none: nothing came in `timeout-ms`; 0 does not wait
+  recv: func(sock: u32, max: u32, timeout-ms: u32) -> result<option<datagram>, list<u8>>;
+  join: func(sock: u32, group: string, local: option<string>) -> result<_, list<u8>>;
+  leave: func(sock: u32, group: string, local: option<string>) -> result<_, list<u8>>;
+  multicast: func(sock: u32, ttl: u8, loopback: bool) -> result<_, list<u8>>;
+  close: func(sock: u32);
+}
+
+interface serial {
+  enum parity { none, even, odd }
+  enum flow { none, software, hardware }
+  record rs485 {
+    rts-when-sending: option<bool>,        // none: the adapter turns the line by itself
+    before-us: u32,                        // RTS set until the first character
+    after-us: u32,                         // last character until RTS is turned back
+    echo: bool,                            // the adapter echoes: the host drops our bytes once all came back
+  }
+  record settings {
+    baud: u32,
+    data-bits: u8,                         // 5 to 8
+    parity: parity,
+    stop-bits: u8,                         // 1 or 2
+    flow: flow,
+    quiet-us: u32,                         // silence on the line before each write
+    rs485: option<rs485>,
+  }
+  record modem { cts: bool, dsr: bool, ri: bool, cd: bool }
+  names: func() -> list<string>;           // the granted ports; no other port is named
+  open: func(name: string, s: settings) -> result<u32, list<u8>>;
+  configure: func(port: u32, s: settings) -> result<_, list<u8>>;       // on the open port
+  // returns when the last character has left the line and RTS was turned back
+  write: func(port: u32, data: list<u8>, timeout-ms: u32) -> result<_, list<u8>>;
+  // `gap-us` 0: what is there as soon as something is. Else: until the line was silent
+  // for `gap-us` after a character, or `max` bytes. `timeout-ms` is the wait for the first
+  // character. Empty: nothing came in it. A line not silent when the call ends is `timeout`,
+  // and what came stays for the next call.
+  recv: func(port: u32, max: u32, timeout-ms: u32, gap-us: u32) -> result<list<u8>, list<u8>>;
+  clear: func(port: u32, input: bool, output: bool) -> result<_, list<u8>>;
+  set-lines: func(port: u32, rts: option<bool>, dtr: option<bool>) -> result<_, list<u8>>;
+  lines: func(port: u32) -> result<modem, list<u8>>;
+  send-break: func(port: u32, ms: u32) -> result<_, list<u8>>;
+  close: func(port: u32);
+}

@@ -21,6 +21,8 @@ required-features = ["bin"]
 
 [dependencies]
 wyrm-core.workspace = true
+# the rule for serial device paths, shared with portable links (ADR 0086)
+wyrm-link-api.workspace = true
 wyrm-link-sdk.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net"] }
 # Slave mode (ADR 0024) serves Modbus TCP and RTU.

@@ -1401,3 +1401,20 @@ fn the_broker_certificate_names_the_link_endpoint() {
         ["127.0.0.1", "2001:db8::1"]
     );
 }
+
+/// The smallest driver component: an empty instance under each name a driver exports, and the
+/// version `v` at its end.
+pub(super) fn driver_component(v: &str) -> Vec<u8> {
+    let text = |t: &str| [&[u8::try_from(t.len()).unwrap()], t.as_bytes()].concat();
+    let section = |id: u8, of: Vec<u8>| [vec![id, u8::try_from(of.len()).unwrap()], of].concat();
+    let exports = ["init", "read", "write"]
+        .map(|e| [vec![0], text(e), vec![5, 0, 0]].concat())
+        .concat();
+    [
+        b"\0asm\x0d\0\x01\0".to_vec(),
+        section(5, vec![1, 1, 0]),
+        section(11, [vec![3], exports].concat()),
+        section(0, [text("v"), v.into()].concat()),
+    ]
+    .concat()
+}

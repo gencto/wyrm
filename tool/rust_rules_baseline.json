@@ -101,7 +101,6 @@
     "links/http/src/lib.rs": 2,
     "links/localfs/src/lib.rs": 2,
     "links/modbus/src/dsa.rs": 1,
-    "links/modbus/src/lib.rs": 3,
     "links/prometheus/src/expo.rs": 1,
     "links/prometheus/src/sim.rs": 1,
     "links/s3/src/sim.rs": 1,

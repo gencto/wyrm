@@ -178,6 +178,38 @@ sealed class InstallRightVm extends Equatable {
   String get line => '$kind $detail';
 }
 
+/// The places it may send datagrams to, and the ports it may bind.
+final class DatagramsRightVm extends InstallRightVm {
+  const DatagramsRightVm(this.places);
+
+  final List<String> places;
+
+  @override
+  String get kind => S.current.rightUdp;
+
+  @override
+  String get detail => places.join(', ');
+
+  @override
+  List<Object?> get props => [places];
+}
+
+/// How many serial ports it asks for; a person names each later.
+final class SerialRightVm extends InstallRightVm {
+  const SerialRightVm(this.ports);
+
+  final int ports;
+
+  @override
+  String get kind => S.current.rightSerial;
+
+  @override
+  String get detail => S.current.rightPorts(ports);
+
+  @override
+  List<Object?> get props => [ports];
+}
+
 /// The hosts and nets it may reach.
 final class NetworkRightVm extends InstallRightVm {
   const NetworkRightVm(this.hosts);

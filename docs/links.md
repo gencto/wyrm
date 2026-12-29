@@ -17,7 +17,8 @@ Decisions behind this page: ADR 0004 (driver framework), ADR 0006 (ACL and
 quarantine), ADR 0010 (WASM host), ADR 0011 (installing links at runtime),
 ADR 0012 (network for WASM links), ADR 0013 (links as requesters), ADR 0021
 (packaging with `wyr`), ADR 0023 (portable links), ADR 0030 (TLS and random
-bytes for WASM apps, world `wyrm:app@0.3.0`), ADR 0043 (the official links
+bytes for WASM apps), ADR 0086 (UDP and serial ports for portable links, world
+`wyrm:app@0.4.0`), ADR 0043 (the official links
 manifest and its index).
 
 ## 1. How a link runs
@@ -524,8 +525,8 @@ A package is a zip with `wyrm-link.json` at its root.
 | `args` | no | Arguments for the executable. |
 | `requester` | no | Grants the package asks for: `[{"path": "wy/{site}/downstream/mock", "level": "read"}]` (section 10). Name a link or flow: a whole `wy/{site}/downstream` or `wy/{site}/dataflows` is refused. |
 | `entry` | `wasm` | The component file. |
-| `world` | no | `wasm`: `app`, `driver` or `point`, or an app world with its version: `wyrm:app@0.1.0`, `wyrm:app@0.2.0` or `wyrm:app@0.3.0` (`wyr link pack` writes the version). Informational: the broker reads the world (and an app's version) from the component and refuses a package whose `world` says otherwise; plain `app` takes any version. |
-| `capabilities` | no | A portable app (`wasm` app component or `process`): `{"net": ["10.0.5.0/24:502"], "store_mb": 4, "memory_mb": 64, "call_ms": 2000}` (section 9). |
+| `world` | no | `wasm`: `app`, `driver` or `point`, or an app world with its version: `wyrm:app@0.1.0` to `wyrm:app@0.4.0` (`wyr link pack` writes the version). Informational: the broker reads the world (and an app's version) from the component and refuses a package whose `world` says otherwise; plain `app` takes any version. |
+| `capabilities` | no | A portable app (`wasm` app component or `process`): `{"net": ["10.0.5.0/24:502"], "store_mb": 4, "memory_mb": 64, "call_ms": 2000, "serial": 1}` (section 9). |
 | `host` | no | `process` only: what the link needs of the host (ADR 0085): `{"serial_ports": true, "listen": true, "paths_param": "allowed_roots"}`. `serial_ports`: the ports in `/dev`; `listen`: binding a TCP port; `paths_param`: the link parameter that lists directories to read and write, one absolute path a line. The installer sees it and accepts it. See "What the process reaches" in section 7. |
 | `state` | no | The format of the link's private data (its store, its saved tree) that this version writes: an integer from 1, default 1. Raise it when an older version could not read what this one writes. |
 | `reads_state` | no | The formats this version reads (and moves to `state`): 1 to 32 integers, default `[state]`. It must hold the package's own `state`. |
@@ -699,6 +700,7 @@ separated by commas or spaces: `10.0.5.0/24:502, 192.168.1.20:1502,
   `100.64/10`, `fc00::/7`) by itself. A database on the LAN needs its address or range as an
   IP entry too (`db.lan:5432, 10.0.5.0/24:5432`): whoever answers for a name in DNS could
   otherwise point the link at any host of the LAN (security review NET-1).
+- UDP has entries of its own, for a portable app only (below). A TCP entry never opens UDP.
 - `connect` passes when the address is inside an entry and the port is that
   entry's port.
 - Loopback, link-local (also `169.254.169.254`), multicast, broadcast,
@@ -708,6 +710,19 @@ separated by commas or spaces: `10.0.5.0/24:502, 192.168.1.20:1502,
   `172.16/12`, `192.168/16`, `fd00::/8`) are ordinary for IP entries; a host name
   entry does not reach them (above).
 - Only users with `config` can change the list.
+
+**UDP entries** (ADR 0086; a portable app, WASM components of world `wyrm:app@0.4.0`):
+
+| Entry | Allows |
+|---|---|
+| `udp:10.0.5.0/24:161` | send to these addresses on this port; receive from these addresses, from any port |
+| `udp:ntp.example.com:123` | the same for the public addresses of a name (`udp_resolve`) |
+| `udp:224.0.23.12:3671` | send to a group and join it. Its members send from their own addresses: add their subnet too |
+| `udp:bind:47808` | bind this local port. A free port (0) needs no entry |
+| `udp:broadcast:47808` | send to `255.255.255.255`, or to a broadcast address inside an entry, on this port |
+
+A datagram from an address that no entry holds is dropped, and `udp_dropped` on the root of the
+link counts it. The classes above (loopback, multicast, …) hold for UDP as well.
 
 **Limits per call:** the call time (`call_ms`, also caps every network wait),
 100 M fuel, 16 MiB memory, at most 4 open connections, 64 KiB per `send` and
@@ -741,22 +756,49 @@ The app declares its nodes and actions in `start`, answers `on_set` and
 `on_invoke`, and keeps its state in the host: the tree and a sealed store
 in the link's data directory. The host restarts a crashed instance with
 backoff; the store stays. `wyrm-link-guest` (`export!`) makes the WASM
-glue for the world `wyrm:app@0.3.0` (`crates/wyrm-wasm-host/wit/app3/app.wit`).
+glue for the world `wyrm:app@0.4.0` (`crates/wyrm-wasm-host/wit/app4/app.wit`).
 
-**What a WASM app may call** (the one import `wyrm:app/host`; no WASI):
+**What a WASM app may call** (the import `wyrm:app/host`, and from 0.4.0 the interfaces `clock`, `udp`
+and `serial` of `wyrm:io`; no WASI):
 
 | World | Adds |
 |---|---|
 | `wyrm:app@0.1.0` (`wit/app`, frozen) | the tree (`declare-node`, `declare-action`, `remove-node`, `update`), the clock, timers, the store, `subscribe`, `set`, `invoke`, plain TCP (`tcp-connect`, `tcp-send`, `tcp-recv`, `tcp-close`), `log` |
 | `wyrm:app@0.2.0` (`wit/app2`, frozen) | `list` and the export `on-list` (ADR 0025); `subscribe` of `<prefix>/**` |
-| `wyrm:app@0.3.0` (`wit/app3`) | `tls-connect`, `tls-upgrade` (TLS within `net`, the certificate verified against the system roots or a given CA; the keys stay in the host) and `random-bytes` (at most 1024 bytes per call, from the OS) (ADR 0030) |
+| `wyrm:app@0.3.0` (`wit/app3`, frozen) | `tls-connect`, `tls-upgrade` (TLS within `net`, the certificate verified against the system roots or a given CA; the keys stay in the host) and `random-bytes` (at most 1024 bytes per call, from the OS) (ADR 0030) |
+| `wyrm:app@0.4.0` (`wit/app4`) | datagrams (`wyrm:io/udp`), serial ports (`wyrm:io/serial`), a monotonic clock, `watch` with the export `on-ready`; `on-check` (`~act/<a>?check`); `on-values` in place of `on-value`, up to `max-values` in one call (ADR 0086) |
 
-A broker runs all three. The calls go to the same host code as the native
+A broker runs all four; one up to 0.4.3 does not run 0.4.0. The calls go to the same host code as the native
 and process forms, under the same `net` list, call time and bounds; a
 capability not granted fails with `permission_denied`. A package needs
 `wyrm:app@0.3.0` for TLS (a history sync link to a cloud database, for
 example): one built for 0.2.0 still runs, but answers `not_supported` to
 TLS and gets no random bytes. Rebuild it with `wyr link pack`.
+
+**Datagrams and serial ports** (ADR 0086). An app says that it uses them, else its component does not
+import them and each call answers `not_supported`:
+
+```rust
+impl App for Meter {
+    const UDP: bool = true;      // needs `udp:` entries in `net`
+    const SERIAL: bool = true;   // needs `serial` in the capabilities
+    …
+}
+```
+
+- `udp_bind`, `udp_send`, `udp_recv` (one datagram, `truncated` when it was longer than asked),
+  `udp_join`, `udp_multicast`, `udp_route`, `udp_resolve`.
+- `serial_open(name, settings)`: the name is the one a person gave to the port. The host keeps the times
+  of the line: the silence before a request (`quiet_us`), RTS of an RS-485 adapter with the time before
+  and after, the echo, and the end of a frame by silence (`gap_us` of `serial_recv`). A USB adapter
+  delays characters by milliseconds: compute the length of an answer where the protocol allows it.
+- `const VALUES: usize`: how many values one `on_values` takes (1 by default, at most 256). They share the
+  time of the call, so leave it at 1 when each value waits for the network.
+- `echo` in the settings: only for an adapter that echoes. A whole echo is dropped, a part is not.
+- `watch(handle)`: one `on_ready(handle)` when something is there. Read with a timeout of 0 until nothing
+  is left, then watch again.
+- At most 4 handles are open together (connections, sockets and ports), 2 of them serial ports.
+- A check (`on_check`) has no network and no port.
 
 **The reference link** is `examples/links/portable` (`wyrm-example-portable`,
 app `Echo`). `wyrmd` runs it embedded as the driver `portable-echo`;
@@ -810,7 +852,7 @@ For `kind = "wasm"`, `wyr link pack`:
 2. makes the module a component in-process (`wit-component`) and checks
    that its world is `app`;
 3. writes one zip for every host, `<name>-<version>.zip`, with
-   `world: "wyrm:app@0.3.0"` (the version the component was built for) and
+   `world: "wyrm:app@0.4.0"` (the version the component was built for) and
    the `capabilities` in `wyrm-link.json`.
 
 Add the target first: `rustup target add wasm32-unknown-unknown`.
@@ -826,6 +868,21 @@ become the link's params:
 | `store_mb` | 1 | 0–64 | Size of the store; 0 refuses every write. |
 | `memory_mb` | 64 | 1–512 | Linear memory of one instance (all its memories together). |
 | `call_ms` | 2000 | 1–10000 | Time of one call (also caps network waits). |
+| `serial` | 0 | 0–2 | How many serial ports the app asks for. A package cannot name one. |
+
+**Serial ports.** After the install the link has the param `serial`, empty. A person with `config` writes
+`<name>=<path>` pairs into it, for example `meter=/dev/serial/by-id/usb-FTDI_FT232R-if00-port0`. The app
+opens the port by the name (its documentation says which) and is not told the path. A port without a
+path is not granted. Only names of serial devices are taken (`/dev/ttyUSB*`, `/dev/ttyS*`, `/dev/cu.*`,
+`/dev/serial/by-id/*`, `/dev/serial/by-path/*`, `COMn`, …), also after symbolic links are followed. The
+operating system must allow it too: on many Linux systems the user of the broker must be in the group
+`dialout`, and a container must get the device. A component that uses serial ports is refused at the
+install when its manifest does not ask for one.
+
+A `process` package that uses serial ports asks twice: `capabilities.serial` is the number of ports the
+app may open by name, and `host.serial_ports` (section 7) lets its process reach `/dev` at all. With the
+first alone, `serial_open` fails on a broker that isolates process links. A component needs no `host`: the
+broker opens the port for it.
 
 The install result and the `package_install` audit record list the
 capabilities and the `requester` grants. A `process` package of the same

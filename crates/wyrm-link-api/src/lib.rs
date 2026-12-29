@@ -8,15 +8,19 @@
 
 pub mod args;
 pub mod buffer;
+pub mod io;
 pub mod net;
 mod rights;
+pub mod serial;
 
+pub use io::{Datagram, Handle, ModemLines, PortId, SerialSettings, SockId, UdpOptions};
 pub use rights::Rights;
 /// Typed action arguments: one struct declares the parameters and decodes
 /// them (`wyrm_core::args`, typing audit 2026-11-15 T3).
 pub use wyrm_core::args::{Args, Patch};
 pub use wyrm_link_sdk_derive::Args;
 
+use core::net::IpAddr;
 use minicbor::{Decoder, Encoder};
 use wyrm_core::ptok::Grant;
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Sample, Status, Value};
@@ -331,6 +335,17 @@ pub trait App: Sized {
     /// link's params say there. A WASM component gets none of it (the world has no such
     /// call): its link's params name them. ADR 0074.
     const PLACE: bool = false;
+    /// The app uses datagrams ([`Host::udp_bind`] and the calls after it). Without it they answer
+    /// `not_supported`, natively as in WASM, and the component does not import `wyrm:io/udp`:
+    /// what a component imports says what its package has to ask for (ADR 0086).
+    const UDP: bool = false;
+    /// The app uses serial ports ([`Host::serial_open`] and the calls after it), as
+    /// [`Self::UDP`]. A package whose component imports `wyrm:io/serial` must ask for ports.
+    const SERIAL: bool = false;
+    /// Most values of one [`Self::on_values`], at most [`MAX_VALUES`]. All values of a call share its
+    /// time and go with it when it fails, so an app that waits for the network for each value stays
+    /// at 1. An app that answers many with one piece of work says how many it takes.
+    const VALUES: usize = 1;
 
     fn start(host: &mut dyn Host, config: Value) -> Result<Self, AppError>;
     fn on_set(
@@ -349,9 +364,10 @@ pub trait App: Sized {
         who: &Who,
     ) -> Result<Value, AppError>;
     /// `~act/<a>?check` (spec 05 0.2.33): refuse what [`Self::on_invoke`] would refuse for
-    /// these arguments, and do nothing (the host drops what it is asked here). The default
-    /// accepts; the host has checked the arguments against the action's meta already. A WASM
-    /// component of world 0.3.0 has no such call: its checks end at the meta.
+    /// these arguments, and do nothing (the host drops what it is asked here, and refuses the
+    /// network and serial ports). The default accepts; the host has checked the arguments
+    /// against the action's meta already. A WASM component of world 0.3.0 or older has no such
+    /// call: its checks end at the meta.
     fn on_check(
         &mut self,
         _host: &mut dyn Host,
@@ -364,6 +380,18 @@ pub trait App: Sized {
     }
     fn on_timer(&mut self, _host: &mut dyn Host, _timer: TimerId) {}
     fn on_value(&mut self, _host: &mut dyn Host, _sub: SubId, _key: &str, _sample: Sample) {}
+    /// The values that wait, in the order they came, at most [`Self::VALUES`]: one call in place of
+    /// one [`Self::on_value`] each. An app that answers a burst with one piece of work
+    /// implements this one; the default calls `on_value` for each. Values of a subscription that
+    /// the app ends in this call are still among them.
+    fn on_values(&mut self, host: &mut dyn Host, values: Vec<(SubId, String, Sample)>) {
+        for (sub, key, sample) in values {
+            self.on_value(host, sub, &key, sample);
+        }
+    }
+    /// Something is there on a handle the app watches ([`Host::watch`]): a datagram, data, the
+    /// end or an error. Read with a time of 0 until nothing is left, then watch again.
+    fn on_ready(&mut self, _host: &mut dyn Host, _handle: Handle) {}
     fn on_reply(&mut self, _host: &mut dyn Host, _req: ReqId, _result: Result<Value, AppError>) {}
     /// A change of a list made with [`Host::list`] (`key`: the listed node).
     fn on_list(&mut self, _host: &mut dyn Host, _sub: SubId, _key: &str, _change: ListChange) {}
@@ -380,6 +408,10 @@ pub trait Host {
     // time
     /// Wall clock, UTC microseconds.
     fn now_us(&self) -> u64;
+    /// Monotonic clock, microseconds from an unspecified start: for measuring time.
+    fn monotonic_us(&self) -> u64 {
+        self.now_us()
+    }
     /// One-shot timer on the monotonic clock.
     fn set_timer(&mut self, after_ms: u64) -> Result<TimerId, AppError>;
     fn cancel_timer(&mut self, t: TimerId);
@@ -460,8 +492,154 @@ pub trait Host {
             "random_bytes: this host has no random source",
         ))
     }
+
+    // datagrams, within the `udp:` entries of the link's `net` list (ADR 0086); a handle counts
+    // with the connections and the ports: a few at a time
+    fn udp_bind(&mut self, _o: &UdpOptions) -> Result<SockId, AppError> {
+        Err(no_udp())
+    }
+    /// The address and port the socket is bound to.
+    fn udp_local_addr(&mut self, _s: SockId) -> Result<(IpAddr, u16), AppError> {
+        Err(no_udp())
+    }
+    /// The local address the system would use towards `addr` (a granted one).
+    fn udp_route(&mut self, _addr: IpAddr) -> Result<IpAddr, AppError> {
+        Err(no_udp())
+    }
+    /// The addresses of a name that a `udp:<host>:<port>` entry holds. The host remembers them:
+    /// [`Self::udp_send`] to one of them on that port passes, and its answers are received. As
+    /// for TCP, a name opens public addresses only.
+    fn udp_resolve(&mut self, _host: &str, _timeout_ms: u32) -> Result<Vec<IpAddr>, AppError> {
+        Err(no_udp())
+    }
+    /// One datagram of at most [`io::MAX_DATAGRAM`] bytes.
+    fn udp_send(
+        &mut self,
+        _s: SockId,
+        _addr: IpAddr,
+        _port: u16,
+        _data: &[u8],
+    ) -> Result<(), AppError> {
+        Err(no_udp())
+    }
+    /// One datagram, or `None` when nothing came in `timeout_ms` (0 does not wait). One from an
+    /// address outside the `udp:` entries is dropped by the host.
+    fn udp_recv(
+        &mut self,
+        _s: SockId,
+        _max: u32,
+        _timeout_ms: u32,
+    ) -> Result<Option<Datagram>, AppError> {
+        Err(no_udp())
+    }
+    /// Join a multicast group that an entry names; `local`: the address of the interface.
+    fn udp_join(
+        &mut self,
+        _s: SockId,
+        _group: IpAddr,
+        _local: Option<IpAddr>,
+    ) -> Result<(), AppError> {
+        Err(no_udp())
+    }
+    fn udp_leave(
+        &mut self,
+        _s: SockId,
+        _group: IpAddr,
+        _local: Option<IpAddr>,
+    ) -> Result<(), AppError> {
+        Err(no_udp())
+    }
+    /// Hop limit (default 1) and loopback (default off) of what the socket sends to groups.
+    fn udp_multicast(&mut self, _s: SockId, _ttl: u8, _loopback: bool) -> Result<(), AppError> {
+        Err(no_udp())
+    }
+    fn udp_close(&mut self, _s: SockId) {}
+
+    // serial ports, granted by name (the link param `serial`, ADR 0086)
+    /// The names of the granted ports. The app never learns a path.
+    fn serial_names(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Open the granted port `name`, for this app alone.
+    fn serial_open(&mut self, _name: &str, _s: &SerialSettings) -> Result<PortId, AppError> {
+        Err(no_serial())
+    }
+    /// Change the settings of the open port.
+    fn serial_configure(&mut self, _p: PortId, _s: &SerialSettings) -> Result<(), AppError> {
+        Err(no_serial())
+    }
+    /// Returns when the last character has left the line and RTS was turned back.
+    fn serial_write(&mut self, _p: PortId, _data: &[u8], _timeout_ms: u32) -> Result<(), AppError> {
+        Err(no_serial())
+    }
+    /// `gap_us` 0: what is there as soon as something is. Else: until the line was silent for
+    /// `gap_us` after a character, or `max` bytes. Empty: nothing came in `timeout_ms`.
+    fn serial_recv(
+        &mut self,
+        _p: PortId,
+        _max: u32,
+        _timeout_ms: u32,
+        _gap_us: u32,
+    ) -> Result<Vec<u8>, AppError> {
+        Err(no_serial())
+    }
+    /// Throw away what was received and not read, or written and not sent.
+    fn serial_clear(&mut self, _p: PortId, _input: bool, _output: bool) -> Result<(), AppError> {
+        Err(no_serial())
+    }
+    /// Set RTS and DTR; `None` leaves a line as it is.
+    fn serial_set_lines(
+        &mut self,
+        _p: PortId,
+        _rts: Option<bool>,
+        _dtr: Option<bool>,
+    ) -> Result<(), AppError> {
+        Err(no_serial())
+    }
+    fn serial_lines(&mut self, _p: PortId) -> Result<ModemLines, AppError> {
+        Err(no_serial())
+    }
+    /// Hold the line in break for `ms`, at most [`io::MAX_BREAK_MS`].
+    fn serial_break(&mut self, _p: PortId, _ms: u32) -> Result<(), AppError> {
+        Err(no_serial())
+    }
+    fn serial_close(&mut self, _p: PortId) {}
+
+    /// One [`App::on_ready`] when a datagram, data, the end or an error is there on `h` (a
+    /// connection, a socket or a port). It comes once: watch again after reading.
+    fn watch(&mut self, _h: Handle) -> Result<(), AppError> {
+        Err(AppError::new(
+            Status::NotSupported,
+            "watch: this host has none",
+        ))
+    }
+    /// Take a [`Self::watch`] back. Closing the handle does it too.
+    fn unwatch(&mut self, _h: Handle) {}
     fn log(&mut self, level: Level, msg: &str);
 }
+
+/// What a host without datagrams answers, and every host an app that did not say [`App::UDP`].
+pub fn no_udp() -> AppError {
+    AppError::new(
+        Status::NotSupported,
+        "udp: this host has none, or the app does not say it uses it (App::UDP)",
+    )
+}
+
+/// What a host without serial ports answers, and every host an app that did not say
+/// [`App::SERIAL`].
+pub fn no_serial() -> AppError {
+    AppError::new(
+        Status::NotSupported,
+        "serial: this host has none, or the app does not say it uses it (App::SERIAL)",
+    )
+}
+
+/// Most values of one [`App::on_values`], whatever [`App::VALUES`] says.
+pub const MAX_VALUES: usize = 256;
+/// Most bytes of values that wait for one [`App::on_values`]: a value more than that comes alone. An
+/// instance may have 1 MiB of memory for all it does.
+pub const MAX_VALUES_BYTES: usize = 64 << 10;
 
 /// Largest [`Host::random_bytes`] request.
 pub const MAX_RANDOM_BYTES: u32 = 1024;

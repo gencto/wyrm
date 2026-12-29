@@ -48,11 +48,12 @@
 //!   Folders deeper than [`MAX_FOLDER_DEPTH`] go into the deepest one.
 
 use crate::codec::DType;
-use crate::{serial_path_ok, Conn, Device, ModbusDriver, Point, Table};
+use crate::{Conn, Device, ModbusDriver, Point, Table};
 use serde_json::{Map as JsonMap, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
 use wyrm_core::meta::ActionResult;
 use wyrm_core::{ActionMeta, Perm, TypeCode, Value};
+use wyrm_link_api::serial::serial_path_ok;
 use wyrm_link_sdk::driver::branch::{self, Level, Node};
 use wyrm_link_sdk::driver::framework::{reserved_names, MAX_FOLDER_DEPTH};
 use wyrm_link_sdk::driver::{Converted, Params};

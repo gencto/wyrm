@@ -43,3 +43,7 @@ Undeclaring is dear: `Resource::clean` goes through the matches of every wildcar
 - Whatever makes a link of an id takes `Control::new_link(id)` before it looks the id up and writes into `links/<id>`, and keeps it until the entry is in the registry; a second one answers `busy`. It is not `claim_link`: a restore holds that one while it installs.
 - What a loop reads of the registry comes from `Control::snapshot` (one `Arc` until the next `apply`), never from `registry()`, which copies all of it.
 - The memory of the broker is not readable for its user (`cli::link_exec::keep_memory_private`, run path only): nothing here may read `/proc/self/environ`.
+
+## What the params of a link open
+
+`control/params_reach.rs` (ADR 0086) is the one reader of the network lists and serial ports in `LinkDef::params`, for `sys/links/<id>`, `install_backup` and the broker restore. A new place where a runtime reads such a list goes there. `Control::new_reach_of` is what a broker restore shows: `Replaced::opened` (other code, grants, network, serial ports) and the host grants of `host_grants::new_reach` (ADR 0085), over the registry of the backup when the files of its packages are checked, before its claims are taken out. It reads the registry only, not `links/<id>/data/framework.tree`, where a driver keeps its connections: a restore that brings files of a link asks with `DATA_ASK`. What a package record of a backup says comes from its files (`Staging::records`), never from the backup's registry.

@@ -2,9 +2,10 @@
 
 use wyrm_core::{Sample, Value};
 use wyrm_link_api::buffer::BufferHost;
-use wyrm_link_api::{AppError, ListChange, ReqId, SubId, TimerId, Who};
+use wyrm_link_api::{AppError, Handle, ListChange, ReqId, SubId, TimerId, Who};
 use wyrm_link_sdk::{LinkCtx, LinkError};
 
+use crate::io::IoUse;
 use crate::PortableConfig;
 
 /// One call into the app.
@@ -22,7 +23,7 @@ pub enum Event {
         who: Who,
     },
     /// `~act/<a>?check` (spec 05 0.2.33): the app checks the call as `Invoke` would take it;
-    /// whatever it does through the host is dropped.
+    /// whatever it does through the host is dropped, and it has no network and no port.
     Check {
         path: String,
         action: String,
@@ -30,8 +31,11 @@ pub enum Event {
         who: Who,
     },
     Timer(TimerId),
-    /// Subscription, node key (without `~val`), sample.
-    Value(SubId, String, Sample),
+    /// Values in the order they came, 1 to [`Engine::max_values`]: subscription, node key
+    /// (without `~val`), sample.
+    Values(Vec<(SubId, String, Sample)>),
+    /// Something is there on a watched handle (ADR 0086).
+    Ready(Handle),
     Reply(ReqId, Result<Value, AppError>),
     /// List, listed node key, change (ADR 0025).
     List(SubId, String, Box<ListChange>),
@@ -76,6 +80,11 @@ pub trait Engine: Send + 'static {
         host: &mut BufferHost,
         ev: Event,
     ) -> Result<Result<Option<Value>, AppError>, Fault>;
+    /// Values the code that runs now takes in one call (`App::VALUES`); the runtime keeps to 1 to
+    /// `wyrm_link_api::MAX_VALUES`.
+    fn max_values(&self) -> usize {
+        1
+    }
     /// Drop the instance (before a restart).
     fn reset(&mut self);
     /// Announces a new generation of the engine's code (a hot swap). The runtime then runs the
@@ -96,6 +105,8 @@ pub trait MakeEngine {
     const VERSION: &'static str;
     /// The app's params get its place (`wyrm_link_api::App::PLACE`).
     const PLACE: bool = false;
+    /// What the app uses of datagrams and serial ports; a component shows it by its imports.
+    const USES: IoUse = IoUse::ALL;
     type E: Engine;
     fn make(cfg: &PortableConfig, ctx: &LinkCtx) -> Result<Self::E, LinkError>;
 }

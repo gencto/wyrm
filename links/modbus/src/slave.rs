@@ -41,7 +41,7 @@
 //!   trail (no WYRM caller, ruling P4).
 
 use crate::codec::{self, DType};
-use crate::{serial_builder, serial_path_ok, Conn, Point, Table, NO_RTU_BROADCAST};
+use crate::{serial_builder, Conn, Point, Table, NO_RTU_BROADCAST};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::net::SocketAddr;
@@ -55,6 +55,7 @@ use tokio_modbus::server::Service;
 use tokio_modbus::{ExceptionCode, Request, Response, SlaveRequest};
 use tracing::{debug, info};
 use wyrm_core::Value;
+use wyrm_link_api::serial::serial_path_ok;
 use wyrm_link_sdk::driver::{Changed, DriverError, Outcome, PointId, Remote, Served};
 
 /// Master requests waiting for the owner task.

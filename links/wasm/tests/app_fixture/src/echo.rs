@@ -18,10 +18,18 @@
 //! `wyrm:app@0.3.0` (ADR 0030): `random` answers `n` random bytes; `tls` opens a TLS connection
 //! (`tls_connect`, or `tcp_connect` then `tls_upgrade` with `upgrade: true`), sends `hello` and
 //! answers the reply as text.
+//!
+//! With `io: true` it also has `wyrm:app@0.4.0` (ADR 0086): the node `log` with one line for each
+//! thing that happened, and the actions `udp {port}` (sends `hello` to `127.0.0.1:<port>`, answers
+//! what came back), `watch {port}` (sends, watches, and `on_ready` writes what came to `log`),
+//! `ask {}` (a request and its answer on the serial port `bus`), `other {}` (a port that was not
+//! given). A check of `udp` tries to bind and refuses with what the host said.
 
 use wyrm_core::meta::{ParamMeta, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Sample, Status, TypeCode, Value};
-use wyrm_link_api::{App, AppError, Host, ReqId, SubId, TimerId, Who};
+use wyrm_link_api::{
+    App, AppError, Handle, Host, ReqId, SerialSettings, SockId, SubId, TimerId, UdpOptions, Who,
+};
 
 fn sample(v: Value) -> Sample {
     Sample {
@@ -46,9 +54,37 @@ fn count(host: &dyn Host, key: &str) -> f64 {
 pub struct Echo {
     ticks: u64,
     gate: Option<u16>,
+    log: Vec<String>,
+    sock: Option<SockId>,
+}
+
+const LOOPBACK: std::net::IpAddr = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+
+fn port_of(args: &Value) -> Result<u16, AppError> {
+    let Value::Map(m) = args else {
+        return Err(AppError::new(Status::InvalidParameter, "args"));
+    };
+    m.get("port")
+        .and_then(|v| v.as_f64())
+        .and_then(|p| u16::try_from(p as u64).ok())
+        .ok_or_else(|| AppError::new(Status::InvalidParameter, "port"))
 }
 
 impl Echo {
+    fn note(&mut self, host: &mut dyn Host, line: String) {
+        self.log.push(line);
+        host.update("log", sample(Value::Str(self.log.join("\n"))));
+    }
+
+    fn say_hello(host: &mut dyn Host, port: u16) -> Result<SockId, AppError> {
+        let s = host.udp_bind(&UdpOptions::default())?;
+        if let Err(e) = host.udp_send(s, LOOPBACK, port, b"hello") {
+            host.udp_close(s);
+            return Err(e);
+        }
+        Ok(s)
+    }
+
     /// A slow call: 300 ms, or until the gate sends one byte (see the module docs).
     fn slow(&self, host: &mut dyn Host) -> Result<(), AppError> {
         if let Some(port) = self.gate {
@@ -68,6 +104,9 @@ impl Echo {
 impl App for Echo {
     const NAME: &'static str = "echo";
     const VERSION: &'static str = "0.1.0";
+    const UDP: bool = true;
+    const SERIAL: bool = true;
+    const VALUES: usize = 4;
 
     fn start(host: &mut dyn Host, config: Value) -> Result<Self, AppError> {
         host.declare_node("n", NodeMeta::number().writable(Writable::Write));
@@ -105,6 +144,21 @@ impl App for Echo {
                 .param("key", ParamMeta::of(TypeCode::String))
                 .param("value", ParamMeta::of(TypeCode::Number)),
         );
+        if matches!(&config, Value::Map(m) if m.get("io") == Some(&Value::Bool(true))) {
+            host.declare_node("log", NodeMeta::leaf(TypeCode::String));
+            for a in ["udp", "watch"] {
+                host.declare_action(
+                    "",
+                    a,
+                    ActionMeta::new()
+                        .level(Perm::Write)
+                        .param("port", ParamMeta::of(TypeCode::Number)),
+                );
+            }
+            for a in ["ask", "other"] {
+                host.declare_action("", a, ActionMeta::new().level(Perm::Write));
+            }
+        }
         let extra = matches!(&config, Value::Map(m) if m.get("extra") == Some(&Value::Bool(true)));
         let gate = match &config {
             Value::Map(m) => match m.get("gate") {
@@ -128,7 +182,12 @@ impl App for Echo {
         }
         host.update("starts", sample(Value::Float(starts)));
         host.update("stopped", sample(Value::Float(count(host, "stopped"))));
-        Ok(Echo { ticks: 0, gate })
+        Ok(Echo {
+            ticks: 0,
+            gate,
+            log: Vec::new(),
+            sock: None,
+        })
     }
 
     fn on_set(
@@ -155,6 +214,32 @@ impl App for Echo {
         host.store_put("n", &b)?;
         host.update("n", sample(value));
         Ok(())
+    }
+
+    fn on_check(
+        &mut self,
+        host: &mut dyn Host,
+        _path: &str,
+        action: &str,
+        _args: &Value,
+        _who: &Who,
+    ) -> Result<(), AppError> {
+        if action == "udp" {
+            host.udp_bind(&UdpOptions::default())?;
+        }
+        Ok(())
+    }
+
+    fn on_ready(&mut self, host: &mut dyn Host, handle: Handle) {
+        let Some(s) = self.sock.filter(|s| Handle::from(*s) == handle) else {
+            return;
+        };
+        while let Ok(Some(d)) = host.udp_recv(s, 64, 0) {
+            let text = String::from_utf8_lossy(&d.data).into_owned();
+            self.note(host, format!("ready: {text} from {}", d.addr));
+        }
+        host.udp_close(s);
+        self.sock = None;
     }
 
     fn on_invoke(
@@ -184,6 +269,35 @@ impl App for Echo {
             "grow" => {
                 let v = std::hint::black_box(vec![1u8; 100 << 20]);
                 Ok(Value::UInt(v.iter().map(|b| u64::from(*b)).sum()))
+            }
+            "udp" => {
+                let s = Self::say_hello(host, port_of(&args)?)?;
+                let d = host.udp_recv(s, 64, 2_000);
+                host.udp_close(s);
+                let d = d?.ok_or_else(|| AppError::new(Status::Timeout, "no answer"))?;
+                Ok(Value::Str(String::from_utf8_lossy(&d.data).into_owned()))
+            }
+            "watch" => {
+                let s = Self::say_hello(host, port_of(&args)?)?;
+                host.watch(s.into())?;
+                self.sock = Some(s);
+                self.note(host, "watching".into());
+                Ok(Value::Null)
+            }
+            "other" => {
+                let names = host.serial_names().join(",");
+                self.note(host, format!("ports: {names}"));
+                let p = host.serial_open("other", &SerialSettings::default())?;
+                host.serial_close(p);
+                Ok(Value::Null)
+            }
+            "ask" => {
+                let p = host.serial_open("bus", &SerialSettings::default())?;
+                let r = host
+                    .serial_write(p, b"ask", 2_000)
+                    .and_then(|()| host.serial_recv(p, 64, 2_000, 20_000));
+                host.serial_close(p);
+                Ok(Value::Str(String::from_utf8_lossy(&r?).into_owned()))
             }
             "random" => {
                 let n = match &args {
