@@ -31,7 +31,6 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
     let mut connected: HashSet<String> = HashSet::new();
     let mut shown: HashMap<String, usize> = HashMap::new();
     let mut told: Option<BTreeMap<String, String>> = None;
-    let mut isolation: HashMap<String, isolated::Shown> = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     // samples were dropped and the tokens are not read again yet: tried on
     // every tick until a read answers
@@ -78,7 +77,8 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
                 told = Some(faults.clone());
             }
         }
-        for def in ctl.registry().links.values() {
+        let reg = ctl.snapshot();
+        for def in reg.links.values() {
             let up = connected.contains(&def.id);
             let state = match def.mode {
                 Mode::Embedded if up => LinkState::Connected,
@@ -88,7 +88,7 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
                 Mode::External if up => LinkState::Connected,
                 Mode::External => LinkState::Stopped,
                 Mode::Process => match ctl.supervisor.state(&def.id) {
-                    None if ctl.registry().stopped.contains(&def.id) => LinkState::Stopped,
+                    None if reg.stopped.contains(&def.id) => LinkState::Stopped,
                     None if faults.contains_key(&def.id) => LinkState::Failed,
                     None => LinkState::Installed,
                     Some(ProcState::Running(_)) if up => LinkState::Connected,
@@ -100,13 +100,6 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
                     Some(ProcState::Failed) => LinkState::Failed,
                 },
             };
-            if def.mode == Mode::Process {
-                let now = isolated::Shown::of(&ctl, def);
-                let before = isolation.get(&def.id);
-                if before != Some(&now) && now.show(&ctx, &def.id, before).await.is_ok() {
-                    isolation.insert(def.id.clone(), now);
-                }
-            }
             let idx = state.index();
             if shown.get(&def.id) != Some(&idx) {
                 let path = format!("links/{}/state", def.id);
@@ -273,7 +266,10 @@ impl Admin {
         if def.mode != Mode::External && !process_package {
             self.ctl.host.validate(&def.driver, &params)?;
         }
-        self.ctl.check_roots(&self.ctl.host_of(&def), &params)?;
+        let (host, new) = (self.ctl.host_of(&def), params.clone());
+        self.ctl
+            .looks(move |ctl| ctl.check_roots(&host, &new))
+            .await??;
         let old_params = decode_params(&def.params);
         let drops_key =
             def.driver == AGENT_DRIVER && !agent_keys_to_drop(&old_params, &params).is_empty();

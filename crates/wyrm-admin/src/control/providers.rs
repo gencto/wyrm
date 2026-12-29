@@ -803,7 +803,7 @@ impl Control {
                 out.insert((*app).to_owned(), why);
             }
         }
-        let reg = self.registry();
+        let reg = self.snapshot();
         for d in reg.links.values() {
             if d.mode == Mode::External || reg.stopped.contains(&d.id) {
                 continue;
@@ -1105,7 +1105,7 @@ impl Control {
 
     /// How the installed package `name`, of version `least` or newer, runs its links.
     fn package_mode(&self, name: &str, least: Option<&str>) -> Option<Mode> {
-        let reg = self.registry();
+        let reg = self.snapshot();
         let p = reg.packages.get(name)?;
         at_least(&p.version, least).then(|| p.kind.mode())
     }

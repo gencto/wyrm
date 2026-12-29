@@ -178,7 +178,7 @@ impl HostAsk {
 impl Control {
     /// [`enforced`] of the link `def` of this broker.
     pub(super) fn host_of(&self, def: &LinkDef) -> HostGrants {
-        enforced(def, package_in(&self.registry(), def))
+        enforced(def, package_in(&self.snapshot(), def))
     }
 
     /// What a link with `host` ([`enforced`]) and `params` reaches on the host that `old`, the
@@ -195,18 +195,25 @@ impl Control {
         let mut out = host.beyond(&had).in_words();
         let roots = |host: &HostGrants, params: &[u8]| {
             let listed = Control::roots_of(host, &decode_params(params));
-            listed.into_iter().map(|r| crate::isolation::resolved(&r))
+            listed.into_iter().map(|r| {
+                let at = self.cfg.isolation.leads_to(&r, &self.cfg.data_dir);
+                (r, at)
+            })
         };
         // one that the policy leaves out was never reached, nor what lies below it
-        let refused = |r: &Path| self.cfg.isolation.refused_root(r, &self.cfg.data_dir);
         let before: Vec<PathBuf> = old
             .into_iter()
             .flat_map(|o| roots(&had, &o.params))
-            .filter(|r| refused(r).is_none())
+            .filter_map(|(_, at)| at.filter(|(_, given)| *given).map(|(at, _)| at))
             .collect();
-        for r in roots(host, params) {
-            if !before.iter().any(|b| r.starts_with(b)) {
-                out.push(format!("reading and writing {}", r.display()));
+        for (r, at) in roots(host, params) {
+            match at {
+                Some((at, _)) if before.iter().any(|b| at.starts_with(b)) => {}
+                Some((at, _)) => out.push(format!("reading and writing {}", at.display())),
+                None => out.push(format!(
+                    "reading and writing {}, which does not answer now",
+                    r.display()
+                )),
             }
         }
         out
@@ -331,7 +338,7 @@ impl Control {
 
     /// What the package of link `def` asks for and the link does not have.
     pub(super) fn waiting_grants(&self, def: &LinkDef) -> HostGrants {
-        let reg = self.registry();
+        let reg = self.snapshot();
         match package_in(&reg, def) {
             Some(p) if def.mode == Mode::Process => host_asked(p).beyond(&enforced(def, Some(p))),
             _ => HostGrants::default(),
@@ -355,7 +362,8 @@ impl Admin {
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let def = self.def(id)?;
         let waiting = self.ctl.waiting_grants(&def);
-        let got = self.ctl.waiting_words(&def);
+        let of = def.clone();
+        let got = self.ctl.looks(move |ctl| ctl.waiting_words(&of)).await?;
         if !waiting.is_empty() {
             let host = self.ctl.host_of(&def).with(&waiting);
             self.ctl.set_host(id, def.host.as_ref(), &host, sub)?;

@@ -274,3 +274,44 @@ fn a_launcher_that_is_not_there_gives_no_answer() {
         Kernel::NotAsked(_)
     ));
 }
+
+/// A look at a path with this name does not end, as on a mount whose server is gone.
+pub(crate) const SILENT: &str = "wyrm-does-not-answer";
+
+pub(super) fn silent(path: &Path) {
+    while path.ends_with(SILENT) {
+        std::thread::park();
+    }
+}
+
+/// A directory that does not answer is left out, by its name, and holds nothing up: neither
+/// the policy nor the check of the parameters, however often they look.
+#[test]
+fn a_root_that_does_not_answer_is_left_out() {
+    let p = place("silent");
+    let mut i = host(6, Mode::BestEffort);
+    let (srv, dead) = (p.root.join("srv"), p.root.join(SILENT));
+    std::fs::create_dir_all(&srv).unwrap();
+    i.extra.insert("a".into(), vec![dead.clone()]);
+    let began = std::time::Instant::now();
+    let (rules, state) = policy(&i, &p, &HostGrants::default(), &[dead.clone(), srv.clone()]);
+    assert_eq!(
+        access(&rules, &srv.canonicalize().unwrap()),
+        Some(Access::Data)
+    );
+    assert_eq!(state.left_out.len(), 2, "{:?}", state.left_out);
+    for left in &state.left_out {
+        assert!(left.starts_with(&dead.display().to_string()), "{left}");
+        assert!(left.contains("does not answer"), "{left}");
+    }
+    for _ in 0..100 {
+        assert_eq!(i.refused_root(&dead, &p.data), None);
+        assert_eq!(i.leads_to(&dead, &p.data), None);
+    }
+    // one look for all of them
+    assert!(
+        began.elapsed() < look::LOOK_MAX * 2,
+        "{:?}",
+        began.elapsed()
+    );
+}

@@ -15,6 +15,11 @@ use crate::logs::{strip_ansi, LogLine, Ring};
 use wyrm_core::clock::now_ms;
 
 const STOP_GRACE: Duration = Duration::from_secs(10);
+/// How long a killed process may take to end: one that waits for a dead mount does not until
+/// the mount answers.
+const KILL_GRACE: Duration = Duration::from_secs(5);
+/// How long the preparation of a start may take.
+const PREPARE_MAX: Duration = Duration::from_secs(60);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
 /// A run longer than this resets the restart counter.
 const HEALTHY_RUN: Duration = Duration::from_secs(60);
@@ -39,8 +44,10 @@ pub struct Hold {
     /// ([`crate::isolation::LAUNCHER`]); `None`: only the preparation is done.
     pub launcher: Option<PathBuf>,
     /// Done before every start, a restart after a crash too: the link's directories made
-    /// ready and its policy. It works on files, so it runs on a blocking thread.
+    /// ready and its policy. It works on files, so it runs on a thread of its own.
     pub prepare: Arc<dyn Fn() -> Result<Policy, NotReady> + Send + Sync>,
+    /// Told when the process ended with [`isolation::REFUSED`].
+    pub refused: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl std::fmt::Debug for Hold {
@@ -65,8 +72,36 @@ pub enum NotReady {
     },
     #[error("policy: {0}")]
     Encode(#[from] serde_json::Error),
-    #[error("the preparation ended: {0}")]
-    Join(#[from] tokio::task::JoinError),
+    #[error("no thread for the preparation: {0}")]
+    Thread(std::io::Error),
+    #[error("the preparation ended without an answer")]
+    Ended(#[from] tokio::sync::oneshot::error::RecvError),
+    /// The preparation of a start that was given up has not ended.
+    #[error("the preparation before this one goes on")]
+    Busy,
+    /// It goes on: the next one is refused until it ends ([`NotReady::Busy`]).
+    #[error("the preparation takes longer than {} s", PREPARE_MAX.as_secs())]
+    Late,
+}
+
+impl Hold {
+    /// Run [`Hold::prepare`]. Its thread is not one of the runtime, which would wait for it
+    /// at the end of the broker.
+    async fn prepared(&self) -> Result<Policy, NotReady> {
+        let prepare = self.prepare.clone();
+        let (done, answer) = tokio::sync::oneshot::channel();
+        std::thread::Builder::new()
+            .name("prepare".into())
+            .spawn(move || {
+                // nobody waits any more: the start was given up
+                done.send(prepare()).ok();
+            })
+            .map_err(NotReady::Thread)?;
+        match tokio::time::timeout(PREPARE_MAX, answer).await {
+            Ok(answer) => answer?,
+            Err(_) => Err(NotReady::Late),
+        }
+    }
 }
 
 impl ProcSpec {
@@ -80,8 +115,7 @@ impl ProcSpec {
     async fn command(&self) -> Result<Command, NotReady> {
         let mut policy = None;
         if let Some(h) = &self.hold {
-            let prepare = h.prepare.clone();
-            let p = tokio::task::spawn_blocking(move || prepare()).await??;
+            let p = h.prepared().await?;
             policy = h.launcher.as_ref().map(|l| (l, p));
         }
         let mut cmd = match &policy {
@@ -281,21 +315,19 @@ impl Supervisor {
             .unwrap_or_else(|p| p.into_inner())
             .remove(id);
         if let Some(p) = p {
-            let _ = p.stop.send(true);
+            p.stop.send_replace(true);
             let _ = p.task.await;
         }
     }
 
+    /// [`Self::stop`] of every process, at the same time: one that takes long holds no other.
     pub async fn stop_all(&self) {
-        let ids: Vec<String> = self
-            .procs
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .keys()
-            .cloned()
-            .collect();
-        for id in ids {
-            self.stop(&id).await;
+        let all = std::mem::take(&mut *self.procs.lock().unwrap_or_else(|p| p.into_inner()));
+        for p in all.values() {
+            p.stop.send_replace(true);
+        }
+        for p in all.into_values() {
+            let _ = p.task.await;
         }
     }
 
@@ -365,6 +397,13 @@ async fn monitor(
     }
 }
 
+/// Ends when the process is told to stop; what goes on then has [`STOP_GRACE`] more.
+async fn stopped(stop: &mut watch::Receiver<bool>) {
+    // without a sender it stops too, as while it runs
+    let _ = stop.wait_for(|s| *s).await;
+    tokio::time::sleep(STOP_GRACE).await;
+}
+
 /// One start of the process of `spec` to its end.
 async fn run_once(
     spec: &ProcSpec,
@@ -372,16 +411,33 @@ async fn run_once(
     state: &Mutex<ProcState>,
     ring: &Arc<Mutex<Ring>>,
 ) -> Ended {
-    let mut cmd = match spec.command().await {
+    let command = tokio::select! {
+        c = spec.command() => c,
+        // what is being prepared mostly ends at once, and then nothing works on the link's
+        // files any more; one that does not end is left alone
+        () = stopped(stop) => {
+            set(state, ProcState::Stopping);
+            return Ended::Stopped;
+        }
+    };
+    let mut cmd = match command {
         Ok(c) => c,
         Err(e) => {
             warn!(link = %spec.id, "link process not started: {e}");
             return match e {
                 NotReady::Refused(_) => Ended::Refused,
-                NotReady::Files { .. } | NotReady::Encode(_) | NotReady::Join(_) => Ended::Exited,
+                NotReady::Files { .. }
+                | NotReady::Encode(_)
+                | NotReady::Thread(_)
+                | NotReady::Ended(_)
+                | NotReady::Busy
+                | NotReady::Late => Ended::Exited,
             };
         }
     };
+    if *stop.borrow() {
+        return Ended::Stopped;
+    }
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -408,6 +464,9 @@ async fn run_once(
             let code = status.ok().and_then(|s| s.code());
             if spec.launched() && code == Some(isolation::REFUSED) {
                 warn!(link = %spec.id, "its isolation is not in place (its log says what); not tried again");
+                if let Some(h) = &spec.hold {
+                    (h.refused)();
+                }
                 return Ended::Refused;
             }
             Ended::Exited
@@ -420,7 +479,10 @@ async fn run_once(
             let _ = child.start_kill();
             if tokio::time::timeout(STOP_GRACE, child.wait()).await.is_err() {
                 warn!(link = %spec.id, "no exit after SIGTERM; killing");
-                let _ = child.kill().await;
+                let killed = tokio::time::timeout(KILL_GRACE, child.kill()).await;
+                if killed.is_err() {
+                    warn!(link = %spec.id, pid, "killed, and it has not ended yet");
+                }
             }
             Ended::Stopped
         }
@@ -493,6 +555,7 @@ mod tests {
                 hold: Some(Hold {
                     launcher: spec.hold.as_ref().unwrap().launcher.clone(),
                     prepare: Arc::new(prepare),
+                    refused: spec.hold.as_ref().unwrap().refused.clone(),
                 }),
                 ..spec
             });
@@ -505,10 +568,14 @@ mod tests {
             n
         }
         type Prepare = fn() -> Result<Policy, NotReady>;
+        let refusals = Arc::new(Mutex::new(0));
+        let count = refusals.clone();
+        let told: Arc<dyn Fn() + Send + Sync> = Arc::new(move || *count.lock().unwrap() += 1);
         let held = |id: &str, launcher: Option<&str>, prepare: Prepare, max| ProcSpec {
             hold: Some(Hold {
                 launcher: launcher.map(PathBuf::from),
                 prepare: Arc::new(prepare),
+                refused: told.clone(),
             }),
             ..spec(id, "exit 0", max)
         };
@@ -529,8 +596,72 @@ mod tests {
             .unwrap();
         let yes: Prepare = || Ok(Policy::default());
         let l = dir.to_str().unwrap();
+        assert_eq!(*refusals.lock().unwrap(), 0);
         assert_eq!(failed(&s, "l", held("l", Some(l), yes, 5)).await, 1);
+        assert_eq!(
+            *refusals.lock().unwrap(),
+            1,
+            "the launcher's refusal is told"
+        );
         std::fs::remove_file(&dir).unwrap();
+    }
+
+    /// A preparation that does not end holds neither the stop of its link nor the end of the
+    /// broker, which stops the other links meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_start_that_hangs_stops() {
+        let hangs = |id: &str| ProcSpec {
+            hold: Some(Hold {
+                launcher: None,
+                prepare: Arc::new(|| loop {
+                    std::thread::park();
+                }),
+                refused: Arc::new(|| {}),
+            }),
+            ..spec(id, "exit 0", 3)
+        };
+        let max = STOP_GRACE + Duration::from_secs(5);
+        let s = Supervisor::new();
+        s.start(hangs("one"));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(s.state("one"), Some(ProcState::Starting));
+        tokio::time::timeout(max, s.stop("one")).await.unwrap();
+        for id in ["a", "b", "c"] {
+            s.start(hangs(id));
+        }
+        let file = std::env::temp_dir().join(format!("wyrm-stopped-{}", std::process::id()));
+        let script = format!(
+            "trap 'echo x > {}; exit 0' TERM; while true; do sleep 0.05; done",
+            file.display()
+        );
+        s.start(spec("runs", &script, 3));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        tokio::time::timeout(max, s.stop_all()).await.unwrap();
+        assert!(file.exists() && s.state("a").is_none());
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    /// Told to stop while its start is prepared: the start that is ready then is not made.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stop_during_the_preparation_starts_nothing() {
+        let s = Supervisor::new();
+        let file = std::env::temp_dir().join(format!("wyrm-started-{}", std::process::id()));
+        s.start(ProcSpec {
+            hold: Some(Hold {
+                launcher: None,
+                prepare: Arc::new(|| {
+                    std::thread::sleep(Duration::from_millis(500));
+                    Ok(Policy::default())
+                }),
+                refused: Arc::new(|| {}),
+            }),
+            ..spec("p", &format!("echo x > {}; sleep 30", file.display()), 3)
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::timeout(Duration::from_secs(5), s.stop("p"))
+            .await
+            .unwrap();
+        assert!(!file.exists());
     }
 
     #[tokio::test(flavor = "multi_thread")]

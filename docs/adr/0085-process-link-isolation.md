@@ -526,6 +526,15 @@ What the code does otherwise than the plan above, and why.
   in it loses `official`, and every link's `host` is cut to what the versions of its
   package ask for. A link that needs more waits for `accept_grants`, or for a package
   file of the project. The restore shows all that a later start or rollback can give.
+- **`packages` alone brings no version with other files.** The registry stays then, and
+  its record of a version is of the files that are here. Restore `control` with it, or
+  install the package.
+- **A directory that does not answer** (a mount without its server) is left out after 2 s
+  and named in `left_out`. The preparation of a start has 60 s, and a stop does not wait
+  for it longer than for a process.
+- **Each start notes the files its rules hold**, and the watcher compares each link with
+  its own. It takes a link as an update or a restore does, so only one of them stops and
+  starts it.
 - **A person who installs an official package from the repository still confirms**
   what it asks for, as the first row of the table says.
 - **An official package that a file replaces while nobody is there** gives its

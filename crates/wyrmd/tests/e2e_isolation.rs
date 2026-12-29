@@ -66,6 +66,11 @@ fn package(name: &str, host: Option<serde_json::Value>) -> Vec<u8> {
 /// A broker in `base/data` with the links `probe`, which asks for nothing, and `other`, which
 /// asks for serial ports and a listener; both from a seed, with `extra` in `wyrmd.json5`.
 async fn broker(base: &Path, extra: &str) -> Env {
+    Env::start_in(&base.join("data"), &seeded(base, extra)).await
+}
+
+/// The seed of [`broker`] and what `wyrmd.json5` has with it.
+fn seeded(base: &Path, extra: &str) -> String {
     let seed = base.join("seed");
     std::fs::create_dir_all(&seed).unwrap();
     let list = serde_json::json!({ "format": "wyrm-seed/1", "links": [
@@ -75,11 +80,10 @@ async fn broker(base: &Path, extra: &str) -> Env {
     std::fs::write(seed.join("probe.zip"), package("probe", None)).unwrap();
     let asks = serde_json::json!({ "serial_ports": true, "listen": true });
     std::fs::write(seed.join("other.zip"), package("other", Some(asks))).unwrap();
-    let extra = format!(
+    format!(
         r#"{NO_APPS} packages: {{ repository: "", seed_dir: "{}" }}, {extra}"#,
         seed.display()
-    );
-    Env::start_in(&base.join("data"), &extra).await
+    )
 }
 
 /// `sys/links/<id>/state` is `want`, by its place in the enum.
@@ -264,6 +268,66 @@ async fn a_link_reaches_its_own_files_only() {
         );
     }
     env.stop().await;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The daemon itself, not a broker in the test's process: it starts its links through its own
+/// binary, and its memory is closed to its user.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_daemon_holds_its_links() {
+    let level = host_level();
+    let base = temp_dir("isolation-daemon");
+    let data = base.join("data");
+    let text = format!(
+        r#"{{ site: "{SITE}", data_dir: "{}", {}
+              listen: ["tcp/127.0.0.1:{}", "tls/127.0.0.1:{}"] }}"#,
+        data.display(),
+        seeded(&base, ""),
+        free_port(),
+        free_port()
+    );
+    let config = base.join("wyrmd.json5");
+    std::fs::write(&config, text).unwrap();
+    let mut daemon = std::process::Command::new(env!("CARGO_BIN_EXE_wyrmd"))
+        .arg("-c")
+        .arg(&config)
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // the probe is there when it wrote its process id
+    let pid = data.join("links/probe/data/pid");
+    eventually("the probe runs", 60, || async {
+        pid.exists().then_some(())
+    })
+    .await;
+    let asks = Asks::new(&base);
+    let own = [
+        ("read", "links/probe/token"),
+        ("write", "links/probe/data/new"),
+    ];
+    assert_eq!(asks.does("probe", &own).await, ["ok", "ok"]);
+    let memory = format!("/proc/{}/mem", daemon.id());
+    let environ = format!("/proc/{}/environ", daemon.id());
+    let theirs = [
+        ("read", "secrets.key"),
+        ("read", "../wyrmd.json5"),
+        ("open_rw", memory.as_str()),
+        ("read", environ.as_str()),
+    ];
+    if level != Level::None {
+        let said = asks.does("probe", &theirs).await;
+        assert_eq!(said, ["PermissionDenied"; 4]);
+    }
+    let term = std::process::Command::new("kill")
+        .arg(daemon.id().to_string())
+        .status();
+    assert!(term.unwrap().success());
+    let ended = eventually("the daemon ends", 30, || {
+        let ended = daemon.try_wait().unwrap();
+        async move { ended }
+    })
+    .await;
+    assert!(ended.success(), "{ended}");
     let _ = std::fs::remove_dir_all(&base);
 }
 

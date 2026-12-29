@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+mod look;
+use look::{look, Seen};
+
 /// The policy of one start, as JSON, for the launcher only: paths and numbers, no secret.
 pub const POLICY_ENV: &str = "WYRM_ISOLATION";
 /// The subcommand of `wyrmd` that puts the policy on itself and becomes the link.
@@ -297,9 +300,12 @@ fn resolv_rule() -> Option<PathBuf> {
     Some(if broad { file } else { dir.to_owned() })
 }
 
-/// The files of the host whose rules die when they are replaced, each as `(path, device,
-/// inode)`: the policy of a running link names the old ones.
-pub fn watched() -> Vec<(PathBuf, u64, u64)> {
+/// A file as `(path, device, inode)`.
+pub type FileId = (PathBuf, u64, u64);
+
+/// The files of the host whose rules die when they are replaced: the policy of a running link
+/// names the old ones.
+pub fn watched() -> Vec<FileId> {
     [
         resolv_rule(),
         Path::new(HostPlace::Hosts.name()).canonicalize().ok(),
@@ -408,20 +414,47 @@ impl Isolation {
             .map(|(p, _)| p)
     }
 
-    /// Why the directory `root` is not given to a link: it lies in, or holds, what only the
-    /// broker reads.
-    pub fn refused_root(&self, root: &Path, data_dir: &Path) -> Option<String> {
-        let at = resolved(root);
+    /// Whether the directory `root` is given to a link.
+    fn root(&self, root: &Path, data_dir: &Path) -> Root {
+        let Some(seen) = look(root) else {
+            return Root::Silent;
+        };
         let data_dir = resolved(data_dir);
-        let place = self.opens(&at, &data_dir, &[]).or_else(|| {
+        let place = self.opens(&seen.at, &data_dir, &[]).or_else(|| {
             let c = resolved(self.config_dir.as_deref()?);
-            (c.starts_with(&at) || at.starts_with(&c)).then_some(c)
-        })?;
-        Some(format!(
-            "{}: overlaps {}, which only the broker reads",
-            root.display(),
-            place.display()
-        ))
+            (c.starts_with(&seen.at) || seen.at.starts_with(&c)).then_some(c)
+        });
+        match place {
+            None => Root::Free(seen),
+            Some(place) => Root::Refused {
+                why: format!(
+                    "{}: overlaps {}, which only the broker reads",
+                    root.display(),
+                    place.display()
+                ),
+                at: seen.at,
+            },
+        }
+    }
+
+    /// Why the directory `root` is not given to a link: it lies in, or holds, what only the
+    /// broker reads. One that does not answer is not refused here: each start looks again
+    /// and leaves it out.
+    pub fn refused_root(&self, root: &Path, data_dir: &Path) -> Option<String> {
+        match self.root(root, data_dir) {
+            Root::Refused { why, .. } => Some(why),
+            Root::Free(_) | Root::Silent => None,
+        }
+    }
+
+    /// Where the directory `root` of a link leads: resolved, and whether the link gets it.
+    /// `None`: it does not answer.
+    pub fn leads_to(&self, root: &Path, data_dir: &Path) -> Option<(PathBuf, bool)> {
+        match self.root(root, data_dir) {
+            Root::Free(seen) => Some((seen.at, true)),
+            Root::Refused { at, .. } => Some((at, false)),
+            Root::Silent => None,
+        }
     }
 
     /// The policy of link `l` and what it comes to. The directories of the link are there
@@ -462,14 +495,21 @@ impl Isolation {
             });
         }
         for root in l.roots {
-            if let Some(why) = self.refused_root(root, l.data_dir) {
-                left_out.push(why);
-                continue;
+            let rule = match self.root(root, l.data_dir) {
+                Root::Free(seen) => directory(root, Some(seen)),
+                Root::Refused { why, .. } => Err(why),
+                Root::Silent => directory(root, None),
+            };
+            match rule {
+                Ok(r) => rules.push(r),
+                Err(why) => left_out.push(why),
             }
-            self.directory(root, &mut rules, &mut left_out);
         }
         for more in self.extra.get(l.id).into_iter().flatten() {
-            self.directory(more, &mut rules, &mut left_out);
+            match directory(more, look(more)) {
+                Ok(r) => rules.push(r),
+                Err(why) => left_out.push(why),
+            }
         }
         let mine = [l.program, &dir, &data, &tmp];
         let open = rules
@@ -498,22 +538,34 @@ impl Isolation {
         };
         (policy, state)
     }
+}
 
-    /// The rule of a directory a person gave, or why there is none.
-    fn directory(&self, path: &Path, rules: &mut Vec<Rule>, left_out: &mut Vec<String>) {
-        match path.canonicalize() {
-            Ok(p) if p.is_dir() => rules.push(Rule {
-                path: p,
+/// What a directory that a parameter of a link names is.
+enum Root {
+    /// The link gets it when it is there.
+    Free(Seen),
+    /// It lies in, or holds, what only the broker reads.
+    Refused { at: PathBuf, why: String },
+    /// It does not answer: a mount without its server.
+    Silent,
+}
+
+/// The rule of the directory `path` that a person gave and is `seen`, or why there is none.
+fn directory(path: &Path, seen: Option<Seen>) -> Result<Rule, String> {
+    let again = "restart the link when the directory is there";
+    let why = match seen {
+        Some(Seen { at, dir: Ok(true) }) => {
+            return Ok(Rule {
+                path: at,
                 access: Access::Data,
                 host: true,
-            }),
-            Ok(_) => left_out.push(format!("{}: not a directory", path.display())),
-            Err(e) => left_out.push(format!(
-                "{}: {e}; restart the link when the directory is there",
-                path.display()
-            )),
+            })
         }
-    }
+        Some(Seen { dir: Ok(false), .. }) => "not a directory".to_owned(),
+        Some(Seen { dir: Err(e), .. }) => format!("{e}; {again}"),
+        None => format!("it does not answer; {again}"),
+    };
+    Err(format!("{}: {why}", path.display()))
 }
 
 /// Ask the kernel, through `<launcher> link-exec --probe`.
@@ -531,4 +583,4 @@ pub fn probe(launcher: &Path) -> Kernel {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

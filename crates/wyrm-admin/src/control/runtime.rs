@@ -588,6 +588,7 @@ impl Control {
         let tasks = vec![
             tokio::spawn(crate::history::watch(self.clone(), ctx.clone())),
             tokio::spawn(watch_states(self.clone(), ctx.clone(), embedded.clone())),
+            tokio::spawn(isolated::show_isolation(self.clone(), ctx.clone())),
             tokio::spawn(isolated::watch_host_files(Lifecycle {
                 ctl: self.clone(),
                 embedded: embedded.clone(),

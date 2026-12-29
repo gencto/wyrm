@@ -1233,7 +1233,7 @@ impl Admin {
             .as_ref()
             .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
         let mut asks = asks_of(&r.def, brings);
-        asks.extend(self.take_host(&mut r, existing.as_ref())?);
+        asks.extend(self.take_host(&mut r, existing.as_ref()).await?);
         if !asks.is_empty() && !accept {
             return Err(RestoreError::Asks {
                 link: r.def.id.clone(),
@@ -1378,7 +1378,7 @@ impl Admin {
 
     /// Decides what the link of the backup `r` gets of the host, in place of `existing`;
     /// returns what of it is new, in words.
-    fn take_host(
+    async fn take_host(
         &self,
         r: &mut LinkRestore,
         existing: Option<&LinkDef>,
@@ -1390,9 +1390,12 @@ impl Admin {
         let host = super::host_grants::enforced(&r.def, package.as_ref());
         // the params are the backup's: its directories are shown by their paths, and none is
         // one that only the broker reads
-        ctl.check_roots(&host, &decode_params(&r.def.params))
-            .map_err(RestoreError::Roots)?;
-        let new = ctl.new_reach(&host, &r.def.params, existing);
+        let (of, params, old) = (host.clone(), r.def.params.clone(), existing.cloned());
+        let new = ctl.looks(move |ctl| {
+            ctl.check_roots(&of, &decode_params(&params))?;
+            Ok(ctl.new_reach(&of, &params, old.as_ref()))
+        });
+        let new = new.await.and_then(|r| r).map_err(RestoreError::Roots)?;
         r.def.host = Some(host);
         Ok(new)
     }

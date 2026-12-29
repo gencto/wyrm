@@ -1330,7 +1330,8 @@ broker's own places. The reason names both: a `data_dir` or `wyrmd.json5` below
 - **DNS.** When the host replaces `/etc/resolv.conf` or `/etc/hosts`, the broker
   starts the process links again within 30 s, so they read the new file.
 - **A directory of `localfs` that is not there** at the start of the link is
-  left out (`left_out` of the node). Restart the link when it is there.
+  left out (`left_out` of the node), and so is one on a mount that does not answer
+  within 2 s. Restart the link when it is there.
 - **No core dumps.** The broker is not dumpable on Linux: another process of its
   user cannot read its memory, and it leaves no core file. To debug it with
   `gdb` or `strace`, use root.

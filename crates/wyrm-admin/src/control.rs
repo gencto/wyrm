@@ -265,6 +265,8 @@ pub type FlowConfigKey = Arc<dyn Fn() -> Option<VerifyingKey> + Send + Sync>;
 pub struct Control {
     cfg: ControlConfig,
     store: Mutex<Store<Registry>>,
+    /// The copy of its state that [`Control::snapshot`] gives; taken after `store`.
+    snapshot: Mutex<Option<Arc<Registry>>>,
     /// The audit journal: its writer thread owns the store (`crate::journal`).
     audit: Journal,
     /// Held while `update.json` is read and written and while the journal is
@@ -521,6 +523,7 @@ impl Control {
         let ctl = Arc::new(Self {
             cfg,
             store: Mutex::new(store),
+            snapshot: Mutex::default(),
             audit: Journal::start(audit, in_trial)?,
             update_file: Mutex::new(()),
             #[cfg(test)]
@@ -613,6 +616,15 @@ impl Control {
             .clone()
     }
 
+    /// [`Self::registry`] for what asks again and again: one copy for all until the next
+    /// change ([`Self::apply`]), so two that are the same `Arc` are the same state.
+    pub(crate) fn snapshot(&self) -> Arc<Registry> {
+        let store = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        let mut last = self.snapshot.lock().unwrap_or_else(|p| p.into_inner());
+        last.get_or_insert_with(|| Arc::new(store.state().clone()))
+            .clone()
+    }
+
     pub fn ca_path(&self) -> PathBuf {
         self.pki.ca_path()
     }
@@ -698,11 +710,9 @@ impl Control {
         {
             return Err(StateError::Rejected("refused by the test".into()));
         }
-        self.store
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .apply(op)
-            .map(|_| ())
+        let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        *self.snapshot.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        store.apply(op).map(|_| ())
     }
 
     /// Remove `path`, the files of something removed, after the state change that

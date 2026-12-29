@@ -120,6 +120,9 @@ pub enum UpdateError {
     /// What an earlier install left in the version's place was not removed.
     #[error(transparent)]
     Left(FileError),
+    /// What the links would reach was not found out.
+    #[error("{}", .0.message)]
+    Looks(#[source] LinkError),
     #[error(transparent)]
     Point(#[from] TakePointError),
     /// The new files were not put beside the old ones.
@@ -1827,7 +1830,11 @@ impl Admin {
         }
         let links = links_of(ctl, &name);
         // new rights only when the installer saw them and said so (as an install)
-        let asks = rights_asked(&self.ctl, &links, &def, app);
+        let (of, new, caps) = (links.clone(), def.clone(), app.cloned());
+        let asks = ctl
+            .looks(move |ctl| rights_asked(ctl, &of, &new, caps.as_ref()))
+            .await
+            .map_err(UpdateError::Looks)?;
         if !asks.is_empty() && !accept {
             return Err(UpdateError::Asks {
                 name,

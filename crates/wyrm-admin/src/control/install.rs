@@ -373,7 +373,8 @@ impl Admin {
             return Err(LinkError::invalid_parameter("id is an operator CN"));
         }
         let host = ask.decide(&driver, mode, package.as_ref())?;
-        ctl.check_roots(&host, &params)?;
+        let (of, new) = (host.clone(), params.clone());
+        ctl.looks(move |ctl| ctl.check_roots(&of, &new)).await??;
         let (token_hash, token) = ctl.new_token_for(&id, mode)?;
         let def = LinkDef {
             id: id.clone(),
