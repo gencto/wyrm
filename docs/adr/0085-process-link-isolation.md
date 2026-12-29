@@ -278,7 +278,7 @@ With `mode: "required"` and too low a level, `check` ends with an error.
 The manifest `wyrm-link.json` gets one optional field for process packages:
 
 ```json
-"host": { "serial": true, "listen": true, "paths_param": "allowed_roots" }
+"host": { "serial_ports": true, "listen": true, "paths_param": "allowed_roots" }
 ```
 
 It is not part of `capabilities`: that field marks a portable app and becomes
@@ -290,7 +290,7 @@ not see them.
 
 | Grant | Gives | Official links that ask |
 |---|---|---|
-| `serial` | `/dev`: read, write, `ioctl`; nothing made or removed | modbus, mbus, wmbus, dlms, dnp3, iec104 |
+| `serial_ports` | `/dev`: read, write, `ioctl`; nothing made or removed | modbus, mbus, wmbus, dlms, dnp3, iec104 |
 | `listen` | binding a TCP port, any (without it refused from ABI 4) | modbus, opcua, dnp3, iec104, dlms |
 | `paths_param` | read and write below the directories in that parameter of the link | localfs |
 | none | the list of §2 | all others |
@@ -298,7 +298,7 @@ not see them.
 - **Serial is all of `/dev`,** because an adapter that is plugged in again is a
   new inode. File permissions still decide what the user `wyrm` may open: in
   practice the group `dialout`. `/dev/shm` is below `/dev` too, so two links that
-  both have `serial` can reach each other's files there; ours put none there.
+  both have `serial_ports` can reach each other's files there; ours put none there.
   The links' own check of port names
   (`links/modbus/src/lib.rs`, `serial_path_ok`) stays.
 - **CAN needs no grant.** SocketCAN is a socket, and Landlock has no rule for
@@ -382,7 +382,7 @@ audit journal.
 Each step is one change that can be merged.
 
 **Step 1. The launcher, without a restriction.**
-`crates/wyrmd/src/cli.rs` (`link-exec`, `--probe`), a new `crates/wyrmd/src/link_exec.rs`,
+`crates/wyrmd/src/cli.rs` (`link-exec`, `--probe`), a new `crates/wyrmd/src/cli/link_exec.rs`,
 `crates/wyrm-admin/src/supervisor.rs` (`ProcSpec` carries the policy and the
 launcher), `crates/wyrm-link-sdk/src/limits.rs` (the launcher calls
 `Limits::apply`), `crates/wyrmd/src/daemon.rs` (non-dumpable). Nothing the
@@ -444,7 +444,7 @@ update that asks for more; a moved link gets the manifest's grants; a root that
 overlaps `data_dir` is refused; every official link that opens a serial port or
 a TCP listener asks for it (a test over the sources, as
 `official_manifest_matches_the_workspace`); a pseudo-terminal opens only with
-`serial`.
+`serial_ports`.
 
 "Official links offline" in `docs/operations.md` gets the `accept_grants` step.
 
@@ -503,7 +503,7 @@ What the code does otherwise than the plan above, and why.
   `no_new_privs`, the working directory and `TMPDIR` are then the same in every
   mode, and only the rules are missing.
 - **`/etc/hosts` is watched** like `/etc/resolv.conf`: its rule holds one file, too.
-- **`serial` also reads `/sys/class/tty` and `/sys/devices`.** Links list the ports
+- **`serial_ports` also reads `/sys/class/tty` and `/sys/devices`.** Links list the ports
   of the host with their adapters from there.
 - **A directory of a link's parameter that overlaps a protected place gets no
   rule**, and the node names it in `left_out`; installs, edits and restores refuse
@@ -520,9 +520,12 @@ What the code does otherwise than the plan above, and why.
   by its path, for one link and for a whole broker. The words are computed from
   what the next start will enforce.
 - **`host` of a link's record gives nothing by itself.** A package link has what its
-  record and its package's manifest both name; a driver of the build has the list.
-  The start removes from a record what no version of the package asked for, and a link
-  that moves onto a package starts from nothing. The record may come from a backup.
+  record and its package's manifest both name; a driver of the build has the list; a
+  link that moves onto a package starts from nothing.
+- **A restored registry is not believed.** Before it is in place, every package record
+  in it loses `official`, and every link's `host` is cut to what the versions of its
+  package ask for. A link that needs more waits for `accept_grants`, or for a package
+  file of the project. The restore shows all that a later start or rollback can give.
 - **A person who installs an official package from the repository still confirms**
   what it asks for, as the first row of the table says.
 - **An official package that a file replaces while nobody is there** gives its
@@ -559,7 +562,7 @@ The owner answered the open questions on 2026-12-29:
 1. The default mode is `best_effort`.
 2. An official package gets its grants without a question when ADR 0083 moves a
    link, and a link that exists gets them once at the update.
-3. `serial` gives all of `/dev` that the broker's user may open.
+3. `serial_ports` gives all of `/dev` that the broker's user may open.
 4. Namespaces for kernels without Landlock (step 7) come before board images
    install links as packages, and not before that is planned.
 5. ADR 0083 did not wait for this one.

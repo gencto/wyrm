@@ -74,7 +74,7 @@ async fn broker(base: &Path, extra: &str) -> Env {
     ]});
     std::fs::write(seed.join("seed.json"), list.to_string()).unwrap();
     std::fs::write(seed.join("probe.zip"), package("probe", None)).unwrap();
-    let asks = serde_json::json!({ "serial": true, "listen": true });
+    let asks = serde_json::json!({ "serial_ports": true, "listen": true });
     std::fs::write(seed.join("other.zip"), package("other", Some(asks))).unwrap();
     let extra = format!(
         r#"{NO_APPS} packages: {{ repository: "", seed_dir: "{}" }}, {extra}"#,

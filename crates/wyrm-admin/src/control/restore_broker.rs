@@ -1723,16 +1723,18 @@ impl Staging<'_> {
             // every record the backup says it holds, or nothing is staged
             head_as_said(&c.manifest, name, head.lsn)?;
             if store == ControlStore::Registry {
-                // the copy that was verified, never the staged files: `open` writes
-                let copy = tmp.join("verify").join(name);
-                let restored =
-                    wyrm_state::Store::<Registry>::open(&copy, &wal_key).map_err(|source| {
-                        BrokerRestoreError::WalKeys {
-                            store: name,
-                            source,
-                        }
-                    })?;
+                // after the check of the head: this writes
+                let failed = |source| BrokerRestoreError::WalKeys {
+                    store: name,
+                    source,
+                };
+                let mut restored = wyrm_state::Store::<Registry>::open(data.join(dir), &wal_key)
+                    .map_err(failed)?;
                 self.asks.extend(ctl.new_reach_of(restored.state()));
+                let ops = super::host_grants::without_claims(restored.state());
+                for done in restored.apply_batch(&ops) {
+                    done.map_err(failed)?;
+                }
             }
             self.plan.dirs.push(dir.to_owned());
         }

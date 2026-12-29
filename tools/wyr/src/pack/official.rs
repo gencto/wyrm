@@ -301,7 +301,12 @@ mod tests {
             let dir = l.krate.strip_prefix("wyrm-link-").unwrap();
             let files = sources(&root().join("links").join(dir).join("src"));
             let uses = |what: &str| files.iter().any(|f| shipped(f).contains(what));
-            assert_eq!(uses("tokio_serial"), l.host.serial, "{}: serial", l.id);
+            assert_eq!(
+                uses("tokio_serial"),
+                l.host.serial_ports,
+                "{}: serial",
+                l.id
+            );
             assert_eq!(uses("TcpListener::bind"), l.host.listen, "{}: listen", l.id);
             if let Some(p) = &l.host.paths_param {
                 assert!(uses(&format!("\"{p}\"")), "{}: parameter {p}", l.id);

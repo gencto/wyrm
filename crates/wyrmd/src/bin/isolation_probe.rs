@@ -70,9 +70,10 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::FAILURE;
     }
     std::thread::spawn(|| loop {
-        // no list yet: asked again
-        let _ = answer();
-        std::thread::sleep(Duration::from_millis(100));
+        // an error: no list yet
+        if answer().is_err() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
     });
     wyrm_link_sdk::process::main::<Probe>()
 }

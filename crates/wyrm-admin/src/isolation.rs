@@ -187,33 +187,88 @@ pub struct Link<'a> {
     pub roots: &'a [PathBuf],
 }
 
-/// Read and execute: a package may be dynamically linked.
-const PROGRAMS: [&str; 4] = ["/usr", "/lib", "/lib64", "/bin"];
-/// Read only: certificates, names, time zones, the kernel's own tables.
-const READ: [&str; 14] = [
-    "/etc/ssl",
-    "/etc/pki",
-    "/etc/ca-certificates",
-    "/etc/localtime",
-    "/etc/nsswitch.conf",
-    "/etc/gai.conf",
-    "/etc/services",
-    "/etc/passwd",
-    "/etc/group",
-    "/etc/ld.so.cache",
-    "/proc",
-    "/sys/devices/system/cpu",
-    "/sys/fs/cgroup",
-    "/sys/class/net",
-];
-const READ_DEVICES: [&str; 3] = ["/dev/zero", "/dev/urandom", "/dev/random"];
-/// With the grant `serial`: where a link lists the ports of the host and their adapters.
-const SERIAL: [&str; 2] = ["/sys/class/tty", "/sys/devices"];
-/// Files of `/etc` a host replaces while links run: [`watched`] looks at them.
-const HOSTS: &str = "/etc/hosts";
+wyrm_core::name_enum! {
+    /// The places of the host in the policy of a link.
+    enum HostPlace as "place of the host" {
+        // programs: a package may be dynamically linked
+        Usr => "/usr",
+        Lib => "/lib",
+        Lib64 => "/lib64",
+        Bin => "/bin",
+        // certificates, names, time zones, the kernel's own tables
+        Ssl => "/etc/ssl",
+        Pki => "/etc/pki",
+        CaCertificates => "/etc/ca-certificates",
+        Localtime => "/etc/localtime",
+        Nsswitch => "/etc/nsswitch.conf",
+        Gai => "/etc/gai.conf",
+        Services => "/etc/services",
+        Passwd => "/etc/passwd",
+        Group => "/etc/group",
+        LdCache => "/etc/ld.so.cache",
+        /// Replaced while links run: [`watched`] looks at it.
+        Hosts => "/etc/hosts",
+        Proc => "/proc",
+        Cpu => "/sys/devices/system/cpu",
+        Cgroup => "/sys/fs/cgroup",
+        Net => "/sys/class/net",
+        Zero => "/dev/zero",
+        Urandom => "/dev/urandom",
+        Random => "/dev/random",
+        Null => "/dev/null",
+        // where a link lists the ports of the host and their adapters
+        Tty => "/sys/class/tty",
+        SysDevices => "/sys/devices",
+        Dev => "/dev",
+    }
+}
+
+impl HostPlace {
+    /// What a link with `grants` may do there.
+    fn access(self, grants: &HostGrants) -> Option<Access> {
+        match self {
+            HostPlace::Usr | HostPlace::Lib | HostPlace::Lib64 | HostPlace::Bin => {
+                Some(Access::Execute)
+            }
+            HostPlace::Null => Some(Access::Sink),
+            HostPlace::Tty | HostPlace::SysDevices => grants.serial_ports.then_some(Access::Read),
+            HostPlace::Dev => grants.serial_ports.then_some(Access::Devices),
+            HostPlace::Ssl
+            | HostPlace::Pki
+            | HostPlace::CaCertificates
+            | HostPlace::Localtime
+            | HostPlace::Nsswitch
+            | HostPlace::Gai
+            | HostPlace::Services
+            | HostPlace::Passwd
+            | HostPlace::Group
+            | HostPlace::LdCache
+            | HostPlace::Hosts
+            | HostPlace::Proc
+            | HostPlace::Cpu
+            | HostPlace::Cgroup
+            | HostPlace::Net
+            | HostPlace::Zero
+            | HostPlace::Urandom
+            | HostPlace::Random => Some(Access::Read),
+        }
+    }
+}
+
+wyrm_core::name_enum! {
+    /// Directories too broad to stand for one file in them.
+    enum Broad as "broad directory" {
+        Root => "/",
+        Etc => "/etc",
+        Run => "/run",
+        Tmp => "/tmp",
+        Var => "/var",
+        VarRun => "/var/run",
+    }
+}
+
+/// The name resolver's file, replaced while links run.
 const RESOLV: &str = "/etc/resolv.conf";
-/// Directories too broad to stand for one file in them.
-const BROAD: [&str; 6] = ["/", "/etc", "/run", "/tmp", "/var", "/var/run"];
 
 /// `path` with every symbolic link resolved; of one that is not there, the part that is.
 pub fn resolved(path: &Path) -> PathBuf {
@@ -236,21 +291,26 @@ pub fn resolved(path: &Path) -> PathBuf {
 fn resolv_rule() -> Option<PathBuf> {
     let file = Path::new(RESOLV).canonicalize().ok()?;
     let dir = file.parent()?;
-    let broad = BROAD.iter().any(|b| resolved(Path::new(b)) == dir);
+    let broad = Broad::ALL
+        .iter()
+        .any(|b| resolved(Path::new(b.name())) == dir);
     Some(if broad { file } else { dir.to_owned() })
 }
 
 /// The files of the host whose rules die when they are replaced, each as `(path, device,
 /// inode)`: the policy of a running link names the old ones.
 pub fn watched() -> Vec<(PathBuf, u64, u64)> {
-    [resolv_rule(), Path::new(HOSTS).canonicalize().ok()]
-        .into_iter()
-        .flatten()
-        .filter_map(|p| {
-            let (dev, ino) = file_id(&p)?;
-            Some((p, dev, ino))
-        })
-        .collect()
+    [
+        resolv_rule(),
+        Path::new(HostPlace::Hosts.name()).canonicalize().ok(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|p| {
+        let (dev, ino) = file_id(&p)?;
+        Some((p, dev, ino))
+    })
+    .collect()
 }
 
 #[cfg(unix)]
@@ -383,24 +443,16 @@ impl Isolation {
         own(&dir, Access::Read);
         own(&data, Access::Data);
         own(&tmp, Access::Data);
-        let mut host = |path: &str, access| {
+        for place in HostPlace::ALL {
             // what is not on this host needs no rule
-            if let Ok(path) = Path::new(path).canonicalize() {
+            let there = Path::new(place.name()).canonicalize().ok();
+            if let (Some(path), Some(access)) = (there, place.access(l.grants)) {
                 rules.push(Rule {
                     path,
                     access,
                     host: true,
                 });
             }
-        };
-        PROGRAMS.iter().for_each(|p| host(p, Access::Execute));
-        READ.iter().for_each(|p| host(p, Access::Read));
-        READ_DEVICES.iter().for_each(|p| host(p, Access::Read));
-        host(HOSTS, Access::Read);
-        host("/dev/null", Access::Sink);
-        if l.grants.serial {
-            host("/dev", Access::Devices);
-            SERIAL.iter().for_each(|p| host(p, Access::Read));
         }
         if let Some(path) = resolv_rule() {
             rules.push(Rule {

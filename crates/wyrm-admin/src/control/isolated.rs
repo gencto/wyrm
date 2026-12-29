@@ -106,13 +106,13 @@ impl Control {
         let Some(name) = &grants.paths_param else {
             return Vec::new();
         };
-        match params {
-            Value::Map(m) => match m.get(name) {
-                Some(Value::Str(text)) => isolation::listed_roots(text),
-                _ => Vec::new(),
-            },
-            _ => Vec::new(),
-        }
+        // a text, or the link refuses its params
+        wyrm_core::decode::Record::new(params.clone())
+            .and_then(|mut r| r.opt::<String>(name))
+            .ok()
+            .flatten()
+            .map(|text| isolation::listed_roots(&text))
+            .unwrap_or_default()
     }
 
     /// `params` of a link with `grants` name no directory that only the broker reads.

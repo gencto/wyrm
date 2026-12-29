@@ -6,12 +6,6 @@
 //! It runs before logs, the runtime and any thread, and says what is wrong on stderr, which
 //! is the link's log.
 
-#![allow(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "before the log subscriber: stderr is the link's log, stdout the answer of the probe"
-)]
-
 use std::ffi::OsString;
 use std::process::{Command, ExitCode};
 use wyrm_admin::isolation::{Policy, LAUNCHER, NOT_STARTED, POLICY_ENV, PROBE, REFUSED};
@@ -19,8 +13,8 @@ use wyrm_admin::isolation::{Policy, LAUNCHER, NOT_STARTED, POLICY_ENV, PROBE, RE
 /// Why the link does not start.
 #[derive(Debug, thiserror::Error)]
 enum LaunchError {
-    #[error("{POLICY_ENV} is not set: only the broker runs {LAUNCHER}")]
-    NoPolicy,
+    #[error("{POLICY_ENV}: {0}: only the broker runs {LAUNCHER}")]
+    NoPolicy(#[source] std::env::VarError),
     #[error("{POLICY_ENV}: {0}")]
     Policy(#[source] serde_json::Error),
     #[error("limits: {0}")]
@@ -92,7 +86,7 @@ fn print_kernel() -> ExitCode {
 /// Become the link `-- <program> <args>…`. Returns only when that did not happen: `Ok` with
 /// why the program did not start, `Err` with what of the policy is not in place.
 fn launch(args: Vec<OsString>) -> Result<std::io::Error, LaunchError> {
-    let text = std::env::var(POLICY_ENV).map_err(|_| LaunchError::NoPolicy)?;
+    let text = std::env::var(POLICY_ENV).map_err(LaunchError::NoPolicy)?;
     let policy: Policy = serde_json::from_str(&text).map_err(LaunchError::Policy)?;
     let mut args = args.into_iter().skip_while(|a| a == "--");
     let program = args.next().ok_or(LaunchError::NoProgram)?;
@@ -180,12 +174,13 @@ mod landlocked {
                 effective_abi,
                 kernel_abi,
             }) => {
-                let known = effective_abi as u32;
+                let known = |n: &u8| abi_of(*n).is_some_and(|a| a <= effective_abi);
+                let enforced = (1..=NEWEST_ABI).rev().find(known).unwrap_or(0);
                 Kernel::Landlock {
-                    enforced: u8::try_from(known).unwrap_or(NEWEST_ABI).min(NEWEST_ABI),
+                    enforced,
                     has: kernel_abi
                         .and_then(|k| u32::try_from(k).ok())
-                        .unwrap_or(known),
+                        .unwrap_or(enforced.into()),
                 }
             }
         }

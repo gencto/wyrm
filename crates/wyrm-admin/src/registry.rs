@@ -1003,6 +1003,16 @@ impl Registry {
         Ok(())
     }
 
+    /// `Op::SetHostGrants`: what the link `id` has of the host from now on.
+    fn set_host_grants(&mut self, id: &str, host: &HostGrants) -> Result<(), String> {
+        let def = self
+            .links
+            .get_mut(id)
+            .ok_or_else(|| format!("no link {id}"))?;
+        def.host = Some(host.clone());
+        Ok(())
+    }
+
     /// `Op::Quarantine`: an unknown CN seen once more.
     fn quarantine_seen(&mut self, cn: &str, seen: u64) -> Result<(), String> {
         match broker_site(cn) {
@@ -1653,12 +1663,7 @@ impl wyrm_state::State for Registry {
                 token_hash,
                 host,
             } => self.set_link_package(id, package, *mode, token_hash, host.as_ref())?,
-            Op::SetHostGrants { id, host } => {
-                self.links
-                    .get_mut(id)
-                    .ok_or_else(|| format!("no link {id}"))?
-                    .host = Some(host.clone());
-            }
+            Op::SetHostGrants { id, host } => self.set_host_grants(id, host)?,
             Op::SetLinkStopped { id, stopped } => self.set_link_stopped(id, *stopped)?,
             Op::SetLogLevel { link, level } => self.set_log_level(link.as_deref(), *level)?,
             Op::PutPackage(def) => {

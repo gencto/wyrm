@@ -81,7 +81,7 @@ fn what_is_not_in_place_starts_nothing() {
     };
     let mut c = launcher();
     c.args(["--", "/bin/sh", "-c", "echo started"]);
-    refused(c, "is not set");
+    refused(c, "only the broker runs");
     let mut c = sh(&Policy::default(), "echo started");
     c.env(POLICY_ENV, "{}");
     refused(c, "missing field");

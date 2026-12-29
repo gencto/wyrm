@@ -129,7 +129,7 @@ fn a_link_gets_its_own_directories() {
         &i,
         &p,
         &HostGrants {
-            serial: true,
+            serial_ports: true,
             listen: true,
             paths_param: None,
         },
@@ -198,9 +198,9 @@ fn an_overlap_gives_none() {
 #[cfg(unix)]
 fn a_key_below_a_directory_of_the_list_gives_none() {
     let p = place("list");
-    let Some(ssl) = READ
+    let Some(ssl) = HostPlace::ALL
         .iter()
-        .map(Path::new)
+        .map(|p| Path::new(p.name()))
         .find(|d| d.starts_with("/etc") && d.is_dir())
     else {
         return;

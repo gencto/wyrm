@@ -38,4 +38,4 @@ Undeclaring is dear: `Resource::clean` goes through the matches of every wildcar
 - `host_grants::enforced` is the one answer to what a link has of the host, for the policy and for each text a person accepts. A new way to change a link's params or package goes through `check_roots` and `new_reach`.
 - Who decides a grant is in `HostAsk` and `PackageSource { trust }`; `LinkDef.host: None` means not decided and is only seen before `decide_host_grants` of the first start.
 - A link's paths are resolved before they reach it (`proc_spec`): a relative or symlinked path would miss its rule.
-- The memory of the broker is not readable for its user (`link_exec::keep_memory_private`, run path only): nothing here may read `/proc/self/environ`.
+- The memory of the broker is not readable for its user (`cli::link_exec::keep_memory_private`, run path only): nothing here may read `/proc/self/environ`.

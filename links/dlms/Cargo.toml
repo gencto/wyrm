@@ -46,7 +46,7 @@ description = "DLMS/COSEM (IEC 62056) electricity, gas, water and heat meters: T
 bin = "wyrm-link-dlms"
 features = ["process"]
 # what it needs of the host beyond its own directory (ADR 0085)
-host = { serial = true, listen = true }
+host = { serial_ports = true, listen = true }
 
 [lints]
 workspace = true

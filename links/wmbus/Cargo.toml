@@ -51,7 +51,7 @@ description = "Wireless M-Bus meters (EN 13757-4) through an iM871A or AMB8465 s
 bin = "wyrm-link-wmbus"
 features = ["process"]
 # what it needs of the host beyond its own directory (ADR 0085)
-host = { serial = true }
+host = { serial_ports = true }
 
 [lints]
 workspace = true

@@ -45,7 +45,7 @@ description = "Wired M-Bus meters (EN 13757) on a serial line or a TCP gateway: 
 bin = "wyrm-link-mbus"
 features = ["process"]
 # what it needs of the host beyond its own directory (ADR 0085)
-host = { serial = true }
+host = { serial_ports = true }
 
 [lints]
 workspace = true

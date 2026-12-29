@@ -1233,16 +1233,7 @@ impl Admin {
             .as_ref()
             .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
         let mut asks = asks_of(&r.def, brings);
-        // what will be enforced, never `host` of the backup's definition
-        r.def.host = Some(self.host_of_backup(&r, existing.as_ref()));
-        let package = self.package_of_backup(&r);
-        let host = super::host_grants::enforced(&r.def, package.as_ref());
-        // the params are the backup's: its directories are shown by their paths, and none is
-        // one that only the broker reads
-        ctl.check_roots(&host, &decode_params(&r.def.params))
-            .map_err(RestoreError::Roots)?;
-        asks.extend(ctl.new_reach(&host, &r.def.params, existing.as_ref()));
-        r.def.host = Some(host);
+        asks.extend(self.take_host(&mut r, existing.as_ref())?);
         if !asks.is_empty() && !accept {
             return Err(RestoreError::Asks {
                 link: r.def.id.clone(),
@@ -1383,6 +1374,27 @@ impl Admin {
             Err(e) => message.push_str(&format!("; history not restored: {e}")),
         }
         Ok(message)
+    }
+
+    /// Decides what the link of the backup `r` gets of the host, in place of `existing`;
+    /// returns what of it is new, in words.
+    fn take_host(
+        &self,
+        r: &mut LinkRestore,
+        existing: Option<&LinkDef>,
+    ) -> Result<Vec<String>, RestoreError> {
+        let ctl = &self.ctl;
+        // what will be enforced, never `host` of the backup's definition
+        r.def.host = Some(self.host_of_backup(r, existing));
+        let package = self.package_of_backup(r);
+        let host = super::host_grants::enforced(&r.def, package.as_ref());
+        // the params are the backup's: its directories are shown by their paths, and none is
+        // one that only the broker reads
+        ctl.check_roots(&host, &decode_params(&r.def.params))
+            .map_err(RestoreError::Roots)?;
+        let new = ctl.new_reach(&host, &r.def.params, existing);
+        r.def.host = Some(host);
+        Ok(new)
     }
 
     /// What the link of the backup `r` gets of the host: what its package asks for, with what

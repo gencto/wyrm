@@ -526,7 +526,7 @@ A package is a zip with `wyrm-link.json` at its root.
 | `entry` | `wasm` | The component file. |
 | `world` | no | `wasm`: `app`, `driver` or `point`, or an app world with its version: `wyrm:app@0.1.0`, `wyrm:app@0.2.0` or `wyrm:app@0.3.0` (`wyr link pack` writes the version). Informational: the broker reads the world (and an app's version) from the component and refuses a package whose `world` says otherwise; plain `app` takes any version. |
 | `capabilities` | no | A portable app (`wasm` app component or `process`): `{"net": ["10.0.5.0/24:502"], "store_mb": 4, "memory_mb": 64, "call_ms": 2000}` (section 9). |
-| `host` | no | `process` only: what the link needs of the host (ADR 0085): `{"serial": true, "listen": true, "paths_param": "allowed_roots"}`. `serial`: the ports in `/dev`; `listen`: binding a TCP port; `paths_param`: the link parameter that lists directories to read and write, one absolute path a line. The installer sees it and accepts it. See "What the process reaches" in section 7. |
+| `host` | no | `process` only: what the link needs of the host (ADR 0085): `{"serial_ports": true, "listen": true, "paths_param": "allowed_roots"}`. `serial_ports`: the ports in `/dev`; `listen`: binding a TCP port; `paths_param`: the link parameter that lists directories to read and write, one absolute path a line. The installer sees it and accepts it. See "What the process reaches" in section 7. |
 | `state` | no | The format of the link's private data (its store, its saved tree) that this version writes: an integer from 1, default 1. Raise it when an older version could not read what this one writes. |
 | `reads_state` | no | The formats this version reads (and moves to `state`): 1 to 32 integers, default `[state]`. It must hold the package's own `state`. |
 
@@ -618,7 +618,7 @@ features = ["bin"]                # Cargo features to build with
 bin = "wyrm-example-recorder"     # default: the crate's only binary
 args = []
 requester = [{ path = "wy/{site}/downstream/mock", level = "read" }]
-host = { serial = true }          # default: nothing (section 6)
+host = { serial_ports = true }    # default: nothing (section 6)
 state = 2                         # default 1 (section 6)
 reads_state = [1, 2]              # default [state]
 ```

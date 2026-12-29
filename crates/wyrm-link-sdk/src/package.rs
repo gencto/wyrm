@@ -356,7 +356,7 @@ pub struct HostGrants {
     /// `/dev`: the serial ports the broker's user may open.
     #[n(0)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub serial: bool,
+    pub serial_ports: bool,
     /// Binding a TCP port, any.
     #[n(1)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -376,7 +376,7 @@ impl HostGrants {
     /// What of these `have` lacks.
     pub fn beyond(&self, have: &HostGrants) -> HostGrants {
         HostGrants {
-            serial: self.serial && !have.serial,
+            serial_ports: self.serial_ports && !have.serial_ports,
             listen: self.listen && !have.listen,
             paths_param: self
                 .paths_param
@@ -388,7 +388,7 @@ impl HostGrants {
     /// What both have.
     pub fn both(&self, other: &HostGrants) -> HostGrants {
         HostGrants {
-            serial: self.serial && other.serial,
+            serial_ports: self.serial_ports && other.serial_ports,
             listen: self.listen && other.listen,
             paths_param: self
                 .paths_param
@@ -400,7 +400,7 @@ impl HostGrants {
     /// These and `more`; of two parameters that list directories the one of `more`.
     pub fn with(&self, more: &HostGrants) -> HostGrants {
         HostGrants {
-            serial: self.serial || more.serial,
+            serial_ports: self.serial_ports || more.serial_ports,
             listen: self.listen || more.listen,
             paths_param: more
                 .paths_param
@@ -412,7 +412,7 @@ impl HostGrants {
     /// Each grant in words, for the person who gives it and for the audit journal.
     pub fn in_words(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if self.serial {
+        if self.serial_ports {
             out.push("serial ports of this host".to_owned());
         }
         if self.listen {
