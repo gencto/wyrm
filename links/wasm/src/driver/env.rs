@@ -176,19 +176,34 @@ fn at_most<T>(what: &str, v: &[T], n: usize) -> Result<()> {
     }
 }
 
-/// The fields of a node of the tree that are the framework's: no param of the level has such a
-/// name. `kind` is one only where a level has several.
-fn structural(tier: Tier) -> &'static [&'static str] {
-    match tier {
-        Tier::Conn => &["name", "display", "enabled", "devices"],
-        Tier::Dev => &["name", "display", "enabled", "points", "folders"],
-        Tier::Point => &["name", "display"],
+wyrm_core::name_enum! {
+    /// The fields of a node of the tree that are the framework's.
+    enum Field as "field of the tree" without codec {
+        Kind => "kind",
+        Name => "name",
+        Display => "display",
+        Enabled => "enabled",
+        Devices => "devices",
+        Points => "points",
+        Folders => "folders",
     }
+}
+
+/// No param of level `tier` has the name of a field that the framework reads there. `many`: the
+/// level has several kinds, and `kind` picks one.
+fn is_taken(tier: Tier, many: bool, name: &str) -> bool {
+    Field::from_name(name).is_some_and(|f| match f {
+        Field::Name | Field::Display => true,
+        Field::Enabled => tier != Tier::Point,
+        Field::Devices => tier == Tier::Conn,
+        Field::Points | Field::Folders => tier == Tier::Dev,
+        Field::Kind => many,
+    })
 }
 
 fn check_param(tier: Tier, many: bool, p: &mut wire::ParamDef) -> Result<()> {
     segment("param", &p.name)?;
-    if structural(tier).contains(&p.name.as_str()) || (many && p.name == "kind") {
+    if is_taken(tier, many, &p.name) {
         return Err(refuse(format!("param {:?}: a field of the tree", p.name)));
     }
     at_most("choices", &p.enum_values, MAX_CHOICES)?;
@@ -204,7 +219,7 @@ fn check_param(tier: Tier, many: bool, p: &mut wire::ParamDef) -> Result<()> {
 
 fn type_of(p: &wire::ParamDef) -> Result<TypeCode> {
     TypeCode::try_from(p.ty)
-        .map_err(|_| refuse(format!("param {:?}: unknown type {}", p.name, p.ty)))
+        .map_err(|_unknown| refuse(format!("param {:?}: unknown type {}", p.name, p.ty)))
 }
 
 fn check_kinds(tier: Tier, all: &mut [wire::KindDef]) -> Result<()> {

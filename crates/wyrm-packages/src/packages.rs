@@ -380,6 +380,11 @@ pub struct Unpacked {
 /// `wasm` one; for a driver or point component one connection `main` on it
 /// (ADR 0012); `Null` for a process package without capabilities.
 pub fn link_params(name: &str, kind: PackageKind, app: Option<&Capabilities>) -> Value {
+    params_with(name, kind, app, true)
+}
+
+/// [`link_params`]; `store`: the code has a store of its own.
+fn params_with(name: &str, kind: PackageKind, app: Option<&Capabilities>, store: bool) -> Value {
     let map = |pairs: Vec<(&str, Value)>| {
         Value::Map(
             pairs
@@ -392,10 +397,12 @@ pub fn link_params(name: &str, kind: PackageKind, app: Option<&Capabilities>) ->
         (_, Some(c)) => {
             let mut v = vec![
                 ("net", Value::Str(c.net.join(","))),
-                ("store_mb", Value::UInt(c.store_mb().into())),
                 ("memory_mb", Value::UInt(c.memory_mb().into())),
                 ("call_ms", Value::UInt(c.call_ms().into())),
             ];
+            if store {
+                v.push(("store_mb", Value::UInt(c.store_mb().into())));
+            }
             if c.serial() > 0 {
                 v.push(("serial", Value::from("")));
             }
@@ -416,13 +423,8 @@ impl Unpacked {
     /// The params of a new link on this package ([`link_params`]). A driver of the framework has
     /// no store, and its `connections` start empty.
     pub fn link_params(&self) -> Value {
-        match link_params(&self.def.name, self.def.kind, self.app.as_ref()) {
-            Value::Map(mut m) if self.framework => {
-                m.remove("store_mb");
-                Value::Map(m)
-            }
-            v => v,
-        }
+        let (def, app) = (&self.def, self.app.as_ref());
+        params_with(&def.name, def.kind, app, !self.framework)
     }
 
     /// Move into `<root>/<name>/<version>`; an installed version is refused.

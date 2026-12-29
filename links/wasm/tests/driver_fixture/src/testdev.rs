@@ -48,8 +48,6 @@ pub enum Does {
     Huge,
     /// What the task of the driver has counted.
     Task,
-    /// Half of the polls get no answer.
-    Lossy,
 }
 
 #[derive(Debug, Clone, PartialEq, Params)]
@@ -151,10 +149,6 @@ impl Driver for TestDev {
                     }
                     Does::Huge => Value::Str("x".repeat(8 << 20)),
                     Does::Task => Value::UInt(t.ticks.load(Ordering::Relaxed)),
-                    Does::Lossy if t.polls % 2 == 0 => {
-                        return (id.clone(), Err(DriverError::Device("no answer".into())));
-                    }
-                    Does::Lossy => Value::UInt(t.polls),
                 };
                 (id.clone(), Ok(v))
             })

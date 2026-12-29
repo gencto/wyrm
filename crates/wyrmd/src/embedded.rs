@@ -276,18 +276,19 @@ impl EmbeddedHost for Drivers {
                     let params = app_component(&d["pkg:".len()..], params)?;
                     start_boxed::<wyrm_link_wasm::App>(session, cfg, params).await
                 }
-                d if d
-                    .strip_prefix("pkg:")
-                    .and_then(wyrm_link_wasm::package_world)
-                    == Some(ComponentWorld::FrameworkDriver) =>
-                {
-                    let params = app_component(&d["pkg:".len()..], params)?;
-                    start_boxed::<DriverLink>(session, cfg, params).await
-                }
-                d if d == "wasm" || d.starts_with("pkg:") => {
-                    start_boxed::<Framework<Wasm>>(session, cfg, params).await
-                }
-                d => Err(LinkError::invalid_parameter(format!("unknown driver {d}"))),
+                "wasm" => start_boxed::<Framework<Wasm>>(session, cfg, params).await,
+                d => match d.strip_prefix("pkg:") {
+                    // a driver of the framework in a component (ADR 0086)
+                    Some(name)
+                        if wyrm_link_wasm::package_world(name)
+                            == Some(ComponentWorld::FrameworkDriver) =>
+                    {
+                        let params = app_component(name, params)?;
+                        start_boxed::<DriverLink>(session, cfg, params).await
+                    }
+                    Some(_) => start_boxed::<Framework<Wasm>>(session, cfg, params).await,
+                    None => Err(LinkError::invalid_parameter(format!("unknown driver {d}"))),
+                },
             }
         })
     }
