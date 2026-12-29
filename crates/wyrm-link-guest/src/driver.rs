@@ -309,6 +309,7 @@ mod guest {
             Some(t) if D::DIAGNOSTICS => D::take_outcomes(t)
                 .into_iter()
                 .filter_map(|o| WireOutcome::of(o, D::DIAG_EXTRA.names()))
+                .take(wire::MAX_OUTCOMES)
                 .collect(),
             _ => Vec::new(),
         };
@@ -344,6 +345,7 @@ mod guest {
                 Some(t) if D::DIAGNOSTICS => D::take_outcomes(t)
                     .into_iter()
                     .filter_map(|o| WireOutcome::of(o, D::DIAG_EXTRA.names()))
+                    .take(wire::MAX_OUTCOMES)
                     .collect(),
                 _ => Vec::new(),
             };

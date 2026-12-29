@@ -719,13 +719,17 @@ async fn serve(
     let listens = !server && drv.listens(cfg);
     loop {
         let waits = listens || (!server && drv.has_background(t));
+        // Best effort: while the plan changes a known device counts as new, and
+        // is told from one below.
+        let view = o.view.clone();
+        let known = |name: &str| view.try_read().is_ok_and(|v| v.names.contains(name));
         // The far side: a server's remote requests or the devices that come
         // to a listening connection (never both: a server does not listen).
         let far = async {
             if server {
                 Next::Remote(drv.remote(t).await)
             } else if waits {
-                Next::Arrival(drv.arrivals(t).await)
+                Next::Arrival(drv.arrivals(t, &known).await)
             } else {
                 std::future::pending().await
             }

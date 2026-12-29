@@ -139,10 +139,11 @@ pub fn params_of(lvl: &dyn Lvl, raw: &Value) -> (Option<String>, String, Value) 
 }
 
 impl Slot {
-    /// The node of level `lvl` with the params `raw`.
-    pub(super) fn parse(lvl: &'static dyn Lvl, raw: Value) -> Self {
+    /// The node of level `lvl` with the params `raw`. `Err`: the driver gave
+    /// no answer, so nothing is known of the node.
+    pub(super) fn parse(lvl: &'static dyn Lvl, raw: Value) -> Result<Self> {
         let (display, given, raw) = params_of(lvl, &raw);
-        match lvl.parse(&given, &raw) {
+        Ok(match lvl.parse(&given, &raw) {
             Ok(cfg) => Self {
                 lvl,
                 kind: cfg.kind().to_owned(),
@@ -151,7 +152,8 @@ impl Slot {
                 display,
                 error: None,
             },
-            Err(e) => Self {
+            Err(Refused::NoAnswer(e)) => return Err(e),
+            Err(Refused::Config(e)) => Self {
                 lvl,
                 kind: if given.is_empty() {
                     lvl.kinds().first().map(|k| k.id).unwrap_or("").to_owned()
@@ -163,7 +165,7 @@ impl Slot {
                 display,
                 error: Some(e.message),
             },
-        }
+        })
     }
 
     /// The node of level `lvl` with the valid config `cfg`.

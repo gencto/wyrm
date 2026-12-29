@@ -3,7 +3,7 @@
 
 use super::{at_least, short};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use wyrm_core::meta::Editor;
@@ -11,6 +11,7 @@ use wyrm_core::{ActionMeta, NodeMeta, TypeCode, Value};
 use wyrm_driver_api::wire::{self, Checked, Config, Tier};
 use wyrm_link_api::buffer::check_action_name;
 use wyrm_link_api::Level as LogLevel;
+use wyrm_link_sdk::driver::erased::Refused;
 use wyrm_link_sdk::driver::params::{Kind, ParamSpec};
 use wyrm_link_sdk::driver::{Converted, FolderImport, Level};
 use wyrm_link_sdk::{LinkError, Result};
@@ -21,16 +22,20 @@ use wyrm_wasm_host::{DriverHost, DriverRunner, Error, FrameworkArtifact, Limits,
 /// process. There is no bound over all packages: with one, a package could use it up and the
 /// others would not load.
 const MAX_NAMES: usize = 256 << 10;
-/// Kinds of one level, params of one kind, choices of one param, actions of one table.
-const MAX_KINDS: usize = 64;
-const MAX_PARAMS: usize = 256;
-const MAX_CHOICES: usize = 1024;
-const MAX_ACTIONS: usize = 64;
-/// Counters of a driver's own.
-const MAX_COUNTERS: usize = 64;
-/// After a config call that ran out of its time, no other is made for this long: a load of
-/// thousands of points must not wait `call_ms` for each.
-const REST: Duration = Duration::from_secs(10);
+/// The defaults of the params of one kind, bytes: each node has them.
+const MAX_DEFAULTS: usize = 4 << 10;
+/// The time that config calls of one link may lose, in `call_ms`: by calls that failed, and by
+/// calls that took more than half of it. Beyond it there is no answer until a part of it is given
+/// back, one second for each [`GIVEN_BACK`]: a load of thousands of points must not wait `call_ms`
+/// for each.
+const LOST: u32 = 30;
+const GIVEN_BACK: u32 = 10;
+/// A config whose check ran out of time alone is asked for again after the others, and after each
+/// of these pauses: the machine may have been busy.
+const AGAIN: [Duration; 2] = [Duration::from_millis(500), Duration::from_millis(1500)];
+/// Log lines of the instances of one link in each [`LOG_WINDOW`].
+const MAX_LOG_LINES: u32 = 100;
+const LOG_WINDOW: Duration = Duration::from_secs(10);
 /// Fastest poll, ping and republish that a component may ask for.
 const FASTEST: Duration = Duration::from_millis(10);
 const SLOWEST: Duration = Duration::from_secs(365 * 24 * 3600);
@@ -206,15 +211,49 @@ fn check_param(tier: Tier, many: bool, p: &mut wire::ParamDef) -> Result<()> {
     if is_taken(tier, many, &p.name) {
         return Err(refuse(format!("param {:?}: a field of the tree", p.name)));
     }
-    at_most("choices", &p.enum_values, MAX_CHOICES)?;
     if p.enum_values.iter().any(|v| v.len() > wire::MAX_NAME) {
         return Err(refuse(format!("param {:?}: a choice is too long", p.name)));
     }
-    type_of(p)?;
+    if [p.min, p.max].into_iter().flatten().any(f64::is_nan) {
+        return Err(refuse(format!("param {:?}: a bound is no number", p.name)));
+    }
+    check_default(p)?;
     for text in [&mut p.desc, &mut p.display, &mut p.placeholder] {
         *text = wire::cut(std::mem::take(text), wire::MAX_TEXT);
     }
     Ok(())
+}
+
+/// The default is a plain value of its param: [`normalize`] copies it into each node.
+///
+/// [`normalize`]: wyrm_link_sdk::driver::params::normalize
+fn check_default(p: &wire::ParamDef) -> Result<()> {
+    let (ty, Some(v)) = (type_of(p)?, &p.default) else {
+        return Ok(());
+    };
+    let fits = match (ty, v) {
+        (TypeCode::Number, v) => v.as_f64().is_some_and(|x| {
+            x.is_finite() && p.min.is_none_or(|m| x >= m) && p.max.is_none_or(|m| x <= m)
+        }),
+        (TypeCode::Bool, Value::Bool(_)) => true,
+        (TypeCode::String, Value::Str(s)) => s.len() <= wire::MAX_TEXT,
+        (TypeCode::Enum, Value::Str(s)) => p.enum_values.contains(s),
+        _ => false,
+    };
+    match fits {
+        true => Ok(()),
+        false => Err(refuse(format!(
+            "param {:?}: the default does not fit it",
+            p.name
+        ))),
+    }
+}
+
+fn text_len(v: Option<&Value>) -> usize {
+    match v {
+        Some(Value::Str(s)) => s.len(),
+        _ => 0,
+    }
 }
 
 fn type_of(p: &wire::ParamDef) -> Result<TypeCode> {
@@ -224,7 +263,6 @@ fn type_of(p: &wire::ParamDef) -> Result<TypeCode> {
 
 fn check_kinds(tier: Tier, all: &mut [wire::KindDef]) -> Result<()> {
     let level = tier.name();
-    at_most(level, all, MAX_KINDS)?;
     let many = all.len() > 1;
     if all.is_empty() {
         return Err(refuse(format!("{level}: no kind")));
@@ -239,7 +277,12 @@ fn check_kinds(tier: Tier, all: &mut [wire::KindDef]) -> Result<()> {
             return Err(refuse(format!("{level}: the kind {:?} twice", k.id)));
         }
         k.display = wire::cut(std::mem::take(&mut k.display), wire::MAX_TEXT);
-        at_most("params", &k.params, MAX_PARAMS)?;
+        let defaults = k.params.iter().map(|p| text_len(p.default.as_ref()));
+        if defaults.sum::<usize>() > MAX_DEFAULTS {
+            return Err(refuse(format!(
+                "{level}: more than {MAX_DEFAULTS} bytes of defaults"
+            )));
+        }
         let mut seen = HashSet::new();
         for p in &mut k.params {
             check_param(tier, many, p)?;
@@ -251,8 +294,15 @@ fn check_kinds(tier: Tier, all: &mut [wire::KindDef]) -> Result<()> {
     Ok(())
 }
 
+/// One table: each node of its kind has a copy.
 fn check_actions(all: &[wire::ActionDef]) -> Result<()> {
-    at_most("actions", all, MAX_ACTIONS)?;
+    at_most("actions", all, wire::MAX_ACTIONS)?;
+    if wire::encode(&all).len() > wire::MAX_POINT_META {
+        return Err(refuse(format!(
+            "actions: more than {} bytes in one table",
+            wire::MAX_POINT_META
+        )));
+    }
     all.iter()
         .try_for_each(|a| check_action_name(&a.name).map_err(|e| refuse(e.msg)))
 }
@@ -263,18 +313,21 @@ fn check(d: &mut wire::Describe) -> Result<()> {
     if let Some(r) = &d.rescan {
         check_action_name(r).map_err(|e| refuse(e.msg))?;
     }
-    at_most("counters", &d.diag_extra, MAX_COUNTERS)?;
     for c in &d.diag_extra {
         segment("counter", c)?;
     }
-    at_most("action tables", &d.actions, 2 * MAX_KINDS)?;
-    at_most("reads_folder", &d.reads_folder, MAX_ACTIONS)?;
+    for a in &d.reads_folder {
+        check_action_name(a).map_err(|e| refuse(e.msg))?;
+    }
     check_kinds(Tier::Conn, &mut d.conn)?;
     check_kinds(Tier::Dev, &mut d.dev)?;
     check_kinds(Tier::Point, &mut d.point)?;
     d.actions
         .iter()
-        .try_for_each(|t| check_actions(&t.actions))?;
+        .try_for_each(|t| match t.kind.len() > wire::MAX_NAME {
+            true => Err(refuse("actions: a kind is too long")),
+            false => check_actions(&t.actions),
+        })?;
     check_actions(&d.root_imports)?;
     check_actions(&d.device_imports)
 }
@@ -404,8 +457,8 @@ pub enum Facts {
     },
 }
 
-/// A checked config, or why it is refused.
-pub type Verdict = std::result::Result<Arc<Facts>, LinkError>;
+/// A checked config, or why there is none.
+pub type Verdict = std::result::Result<Arc<Facts>, Refused>;
 
 /// The meta of a point as a driver may give it: what the framework and the broker write of a node
 /// is theirs.
@@ -429,7 +482,7 @@ fn point_meta(bytes: &[u8]) -> Result<Vec<u8>> {
 
 fn facts(names: &Names, tier: Tier, c: Checked) -> Verdict {
     if let Some(f) = c.refused {
-        return Err(f.into());
+        return Err(LinkError::from(f).into());
     }
     let period = |us| at_least(us, FASTEST, SLOWEST);
     Ok(Arc::new(match (tier, c.conn, c.dev, c.point) {
@@ -454,17 +507,79 @@ fn facts(names: &Names, tier: Tier, c: Checked) -> Verdict {
                 )?,
             },
         },
-        _ => return Err(refuse("a check answered for another level")),
+        _ => return Err(refuse("a check answered for another level").into()),
     }))
 }
 
 // ---------- the link's component ----------
 
 /// The instance that checks params. It is made when it is needed and has no I/O.
-#[derive(Default)]
 struct ConfigSide {
     runner: Option<DriverRunner>,
-    rest: Option<Instant>,
+    /// Of [`LOST`], as of `since`.
+    lost: Duration,
+    since: Instant,
+    /// Configs in the next `check`: fewer after one that was slow, more after a fast one.
+    batch: usize,
+}
+
+impl ConfigSide {
+    fn new(runner: DriverRunner) -> Self {
+        Self {
+            runner: Some(runner),
+            lost: Duration::ZERO,
+            since: Instant::now(),
+            batch: wire::MAX_CHECK,
+        }
+    }
+
+    /// The time lost is within [`LOST`].
+    fn may_call(&mut self, call: Duration) -> bool {
+        let now = Instant::now();
+        let back = now.saturating_duration_since(self.since) / GIVEN_BACK;
+        self.lost = self.lost.saturating_sub(back);
+        self.since = now;
+        self.lost < call * LOST
+    }
+
+    /// A call for `n` configs took `took` of `most`.
+    fn took(&mut self, n: usize, took: Duration, most: Duration, failed: bool) {
+        let slow = took > most / 2;
+        if failed || slow {
+            self.lost += took;
+        }
+        if slow {
+            self.batch = (n / 2).max(1);
+        } else if !failed && took < most / 8 {
+            self.batch = (self.batch * 2).min(wire::MAX_CHECK);
+        }
+    }
+}
+
+/// Why a config call has no answer.
+enum Failed {
+    /// It ran out of its time.
+    Time,
+    /// It is not made: [`LOST`].
+    Spent,
+    /// It trapped, or answered what is no answer.
+    Broken(LinkError),
+}
+
+impl Failed {
+    fn into_error(self, call: Duration) -> LinkError {
+        match self {
+            Self::Time => LinkError::timeout(format!(
+                "component: more than {} ms, the call_ms of the link",
+                call.as_millis()
+            )),
+            Self::Spent => LinkError::new(
+                wyrm_core::Status::Busy,
+                "component: its last checks took too long, try again later",
+            ),
+            Self::Broken(e) => e,
+        }
+    }
 }
 
 /// The component of one link.
@@ -479,17 +594,62 @@ pub struct Env {
     /// the load of a branch: a config may hold a secret.
     prepared: Mutex<HashMap<(Tier, Vec<u8>), Verdict>>,
     plans: AtomicU32,
+    /// A config had no answer ([`LOST`]) since [`Env::retry`].
+    unanswered: AtomicBool,
 }
 
 /// The broker as an instance sees it.
 pub struct Host {
     package: String,
     link: String,
+    logged: Mutex<Logged>,
+}
+
+impl Host {
+    fn new(package: &str, link: &str) -> Self {
+        Self {
+            package: package.to_owned(),
+            link: link.to_owned(),
+            logged: Mutex::new(Logged {
+                since: Instant::now(),
+                lines: 0,
+            }),
+        }
+    }
+}
+
+/// The lines of one [`LOG_WINDOW`].
+struct Logged {
+    since: Instant,
+    lines: u32,
+}
+
+impl Logged {
+    /// A line now: is it written, and how many of the last window were not.
+    fn line(&mut self, now: Instant) -> (bool, u32) {
+        let mut dropped = 0;
+        if now.saturating_duration_since(self.since) >= LOG_WINDOW {
+            dropped = self.lines.saturating_sub(MAX_LOG_LINES);
+            *self = Self {
+                since: now,
+                lines: 0,
+            };
+        }
+        self.lines = self.lines.saturating_add(1);
+        (self.lines <= MAX_LOG_LINES, dropped)
+    }
 }
 
 impl DriverHost for Host {
     fn log(&self, level: LogLevel, msg: &str) {
         let (package, link) = (&self.package, &self.link);
+        let (written, dropped) = lock(&self.logged).line(Instant::now());
+        if dropped > 0 {
+            tracing::warn!(%link, %package, "{dropped} more log lines of the component");
+        }
+        if !written {
+            return;
+        }
         match level {
             LogLevel::Debug => tracing::debug!(%link, %package, "{msg}"),
             LogLevel::Info => tracing::info!(%link, %package, "{msg}"),
@@ -515,16 +675,22 @@ impl Env {
         package: &str,
         link: &str,
     ) -> Result<Arc<Self>> {
-        let host = Arc::new(Host {
-            package: package.to_owned(),
-            link: link.to_owned(),
-        });
-        let mut runner = DriverRunner::new(&art, limits, host.clone(), Signal::default())
-            .map_err(|e| LinkError::internal(trap(&e)))?;
-        let told = runner
-            .describe()
-            .map_err(|e| LinkError::internal(trap(&e)))?;
-        let told: wire::Describe = wire::decode("describe", &told, wire::MAX_REPLY)?;
+        let host = Arc::new(Host::new(package, link));
+        let ask = || {
+            let mut r = DriverRunner::new(&art, limits, host.clone(), Signal::default())?;
+            let told = r.describe()?;
+            Ok::<_, Error>((r, told))
+        };
+        let mut told = ask();
+        for pause in AGAIN {
+            if !matches!(told, Err(Error::Time(_) | Error::Fuel(_))) {
+                break;
+            }
+            std::thread::sleep(pause);
+            told = ask();
+        }
+        let (runner, told) = told.map_err(|e| LinkError::internal(trap(&e)))?;
+        let told: wire::Describe = wire::decode("describe", &told, wire::MAX_DESCRIBE)?;
         let names = Names {
             package: package.to_owned(),
         };
@@ -540,12 +706,10 @@ impl Env {
             host,
             table,
             names,
-            config: Mutex::new(ConfigSide {
-                runner: Some(runner),
-                rest: None,
-            }),
+            config: Mutex::new(ConfigSide::new(runner)),
             prepared: Mutex::default(),
             plans: AtomicU32::new(1),
+            unanswered: AtomicBool::new(false),
         }))
     }
 
@@ -558,113 +722,170 @@ impl Env {
         self.plans.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// One call of the config instance. A trap makes a new instance for the next call; a call
-    /// that ran out of time also stops the calls for [`REST`].
+    /// One call of the config instance, for `n` configs. It blocks its thread, up to `call_ms` of
+    /// each caller before it: not for an async worker. A trap makes a new instance for the next
+    /// call.
     fn config<R>(
         &self,
+        n: usize,
         f: impl FnOnce(&mut DriverRunner) -> std::result::Result<R, Error>,
-    ) -> Result<R> {
+    ) -> std::result::Result<R, Failed> {
         let mut c = lock(&self.config);
-        if c.rest.is_some_and(|t| t > Instant::now()) {
-            return Err(LinkError::new(
-                wyrm_core::Status::Busy,
-                "component: its last check took too long, try again later",
-            ));
+        if !c.may_call(self.limits.time) {
+            return Err(Failed::Spent);
         }
-        c.rest = None;
+        let begun = Instant::now();
         let mut runner = match c.runner.take() {
             Some(r) => r,
-            None => self
-                .instance(Signal::default())
-                .map_err(|e| LinkError::internal(trap(&e)))?,
+            // it says nothing of the configs
+            None => self.instance(Signal::default()).map_err(|e| {
+                tracing::warn!(link = %self.host.link, "no instance: {}", trap(&e));
+                Failed::Spent
+            })?,
         };
-        match f(&mut runner) {
+        let r = f(&mut runner);
+        c.took(n, begun.elapsed(), self.limits.time, r.is_err());
+        match r {
             Ok(r) => {
                 c.runner = Some(runner);
                 Ok(r)
             }
-            Err(e) => {
-                if matches!(e, Error::Time(_) | Error::Fuel(_)) {
-                    c.rest = Some(Instant::now() + REST);
-                }
-                Err(LinkError::internal(trap(&e)))
-            }
+            Err(Error::Time(_) | Error::Fuel(_)) => Err(Failed::Time),
+            Err(e) => Err(Failed::Broken(LinkError::internal(trap(&e)))),
         }
     }
 
-    /// `check` for the configs `wires` (CBOR each) of one level: as many verdicts.
-    fn ask(&self, tier: Tier, wires: &[&[u8]]) -> Result<Vec<Verdict>> {
+    /// One `check` for the configs `wires` (CBOR each) of one level: as many verdicts.
+    fn ask(&self, tier: Tier, wires: &[&[u8]]) -> std::result::Result<Vec<Verdict>, Failed> {
         let mut list = minicbor::Encoder::new(Vec::new());
         // Writing to a `Vec` does not fail.
         list.array(wires.len() as u64)
-            .map_err(|e| LinkError::internal(e.to_string()))?;
+            .map_err(|e| Failed::Broken(LinkError::internal(e.to_string())))?;
         let mut list = list.into_writer();
         wires.iter().for_each(|w| list.extend_from_slice(w));
         let answer = self
-            .config(|r| r.check(tier.code(), &list))?
-            .map_err(|e| wire::fault(&e))?;
-        let all: Vec<Checked> = wire::decode("check", &answer, wire::MAX_REPLY)?;
-        if all.len() != wires.len() {
-            return Err(LinkError::internal(format!(
-                "component: check answered {} of {} configs",
-                all.len(),
-                wires.len()
-            )));
-        }
+            .config(wires.len(), |r| r.check(tier.code(), &list))?
+            .map_err(|e| Failed::Broken(wire::fault(&e)))?;
+        let all: Vec<Checked> = wire::decode_list("check", &answer, wire::MAX_REPLY, wires.len())
+            .map_err(Failed::Broken)?;
         Ok(all
             .into_iter()
             .map(|c| facts(&self.names, tier, c))
             .collect())
     }
 
-    /// Ask for all of `wires` now, [`wire::MAX_CHECK`] in a call. A call that fails leaves its
-    /// configs to [`Env::check`], which says why.
-    pub fn prepare(&self, tier: Tier, wires: HashSet<Vec<u8>>) {
-        let wires: Vec<Vec<u8>> = wires.into_iter().collect();
-        for part in wires.chunks(wire::MAX_CHECK) {
-            let refs: Vec<&[u8]> = part.iter().map(Vec::as_slice).collect();
-            let verdicts = match self.ask(tier, &refs) {
-                Ok(v) => v,
-                Err(e) => {
-                    tracing::debug!("check of {} configs: {}", part.len(), e.message);
-                    continue;
+    /// The verdicts on `wires`, in their order. A call that fails says nothing of its configs: they
+    /// are asked for again in halves, so a config that breaks the check, or takes too long, is
+    /// refused alone. When the time for that is spent, the rest has no answer.
+    fn verdicts(&self, tier: Tier, wires: &[&[u8]]) -> Vec<Verdict> {
+        let mut out: Vec<Option<Verdict>> = vec![None; wires.len()];
+        let mut todo = vec![0..wires.len()];
+        let mut late = Vec::new();
+        while let Some(part) = todo.pop() {
+            let most = lock(&self.config).batch;
+            if part.len() > most {
+                todo.push(part.start + most..part.end);
+                todo.push(part.start..part.start + most);
+                continue;
+            }
+            match self.ask(tier, &wires[part.clone()]) {
+                Ok(all) => out[part]
+                    .iter_mut()
+                    .zip(all)
+                    .for_each(|(o, v)| *o = Some(v)),
+                Err(Failed::Spent) => return self.answered(out),
+                Err(Failed::Time) if part.len() == 1 => late.push(part.start),
+                Err(Failed::Broken(e)) if part.len() == 1 => {
+                    out[part.start] = Some(Err(e.into()));
                 }
-            };
-            let mut p = lock(&self.prepared);
-            for (w, v) in part.iter().zip(verdicts) {
-                p.insert((tier, w.clone()), v);
+                Err(Failed::Time | Failed::Broken(_)) => {
+                    let half = part.start + part.len() / 2;
+                    todo.push(half..part.end);
+                    todo.push(part.start..half);
+                }
             }
         }
+        for pause in AGAIN {
+            if late.is_empty() {
+                break;
+            }
+            std::thread::sleep(pause);
+            for i in std::mem::take(&mut late) {
+                match self.ask(tier, &wires[i..=i]) {
+                    Ok(mut one) => out[i] = one.pop(),
+                    Err(Failed::Spent) => return self.answered(out),
+                    Err(Failed::Time) => late.push(i),
+                    Err(Failed::Broken(e)) => out[i] = Some(Err(e.into())),
+                }
+            }
+        }
+        for i in late {
+            let e = Failed::Time.into_error(self.limits.time);
+            out[i] = Some(Err(LinkError::new(
+                e.status,
+                format!("check: {}", e.message),
+            )
+            .into()));
+        }
+        self.answered(out)
+    }
+
+    /// `all`, where one that is not there had no answer.
+    fn answered(&self, all: Vec<Option<Verdict>>) -> Vec<Verdict> {
+        let none = || {
+            self.unanswered.store(true, Ordering::Relaxed);
+            Refused::NoAnswer(Failed::Spent.into_error(self.limits.time))
+        };
+        all.into_iter()
+            .map(|v| v.unwrap_or_else(|| Err(none())))
+            .collect()
+    }
+
+    /// `true`: a config had no answer. From here on the time lost is forgotten, for one more load.
+    pub fn retry(&self) -> bool {
+        let again = self.unanswered.swap(false, Ordering::Relaxed);
+        if again {
+            lock(&self.config).lost = Duration::ZERO;
+        }
+        again
+    }
+
+    /// Ask for all of `wires` now, [`wire::MAX_CHECK`] in a call.
+    pub fn prepare(&self, tier: Tier, wires: HashSet<Vec<u8>>) {
+        let wires: Vec<Vec<u8>> = wires.into_iter().collect();
+        let refs: Vec<&[u8]> = wires.iter().map(Vec::as_slice).collect();
+        let verdicts = self.verdicts(tier, &refs);
+        let mut p = lock(&self.prepared);
+        p.extend(wires.into_iter().map(|w| (tier, w)).zip(verdicts));
     }
 
     pub fn settle(&self) {
         *lock(&self.prepared) = HashMap::new();
     }
 
-    /// The verdict on one config.
+    /// The verdict on one config that [`Env::prepare`] has.
+    pub fn prepared(&self, tier: Tier, w: &[u8]) -> Option<Verdict> {
+        let p = lock(&self.prepared);
+        // the key is built only when there is something to find
+        (!p.is_empty())
+            .then(|| p.get(&(tier, w.to_vec())).cloned())
+            .flatten()
+    }
+
+    /// The verdict on one config. It blocks as [`Env::config`] does.
     pub fn check(&self, tier: Tier, w: &[u8]) -> Verdict {
-        {
-            let p = lock(&self.prepared);
-            // the key is built only when there is something to find
-            if let Some(v) = (!p.is_empty())
-                .then(|| p.get(&(tier, w.to_vec())))
-                .flatten()
-            {
-                return v.clone();
-            }
-        }
-        self.ask(tier, &[w])?
+        self.verdicts(tier, &[w])
             .pop()
-            .unwrap_or_else(|| Err(refuse("no answer")))
+            .unwrap_or_else(|| Err(refuse("no answer").into()))
     }
 
     fn build(&self, action: &str, args: &Value, folder: bool) -> Result<wire::Built> {
         let args = wyrm_core::codec::value_to_vec(args);
         let b = self
-            .config(|r| r.convert(action, &args, folder))?
+            .config(1, |r| r.convert(action, &args, folder))
+            .map_err(|e| e.into_error(self.limits.time))?
             .map_err(|e| wire::fault(&e))?;
         let b: wire::Built = wire::decode("convert", &b, wire::MAX_REPLY)?;
-        at_most("branches", &b.branches, wire::MAX_BRANCHES)?;
         Ok(b)
     }
 
@@ -831,8 +1052,99 @@ mod tests {
             placeholder: format!("{n}=").repeat(200),
             editor: None,
         };
-        d.conn[0].params = (100..356).map(texts).collect();
+        d.conn[0].params = (100..164).map(texts).collect();
+        d.dev[0].params = (200..264).map(texts).collect();
         assert!(load("names-refused", d).is_err());
         assert_eq!(used("names-refused"), 0);
+    }
+
+    fn text(name: &str, default: Option<Value>) -> wire::ParamDef {
+        wire::ParamDef {
+            name: name.into(),
+            ty: TypeCode::String.code(),
+            default,
+            enum_values: Vec::new(),
+            min: None,
+            max: None,
+            secret: false,
+            dest: false,
+            desc: String::new(),
+            display: String::new(),
+            placeholder: String::new(),
+            editor: None,
+        }
+    }
+
+    /// Security: what each node gets a copy of is small.
+    #[test]
+    fn defaults_and_action_tables_are_bounded() {
+        let with = |params: Vec<wire::ParamDef>| {
+            let mut d = described(round(7000));
+            d.point[0].params = params;
+            load("names-defaults", d).map(|_| ())
+        };
+        let str = |n: usize| Some(Value::Str("x".repeat(n)));
+        assert!(with(vec![text("p", str(wire::MAX_TEXT))]).is_ok());
+        assert!(with(vec![text("p", str(wire::MAX_TEXT + 1))]).is_err());
+        // each is short, all of them are not
+        let many = |n: usize| (0..n).map(|i| text(&format!("p{i}"), str(500))).collect();
+        assert!(with(many(8)).is_ok());
+        assert!(with(many(9)).is_err());
+        for (ty, v, fits) in [
+            (
+                TypeCode::String,
+                Value::Array(vec![Value::Null; 1000]),
+                false,
+            ),
+            (TypeCode::Number, Value::Float(5.0), true),
+            (TypeCode::Number, Value::Float(11.0), false),
+            (TypeCode::Number, Value::Float(f64::NAN), false),
+            (TypeCode::Number, "5".into(), false),
+            (TypeCode::Bool, Value::Bool(true), true),
+            (TypeCode::Enum, "a".into(), true),
+            (TypeCode::Enum, "z".into(), false),
+        ] {
+            let mut p = text("p", Some(v.clone()));
+            p.ty = ty.code();
+            p.enum_values = vec!["a".into()];
+            (p.min, p.max) = (Some(0.0), Some(10.0));
+            assert_eq!(with(vec![p]).is_ok(), fits, "{ty:?} {v:?}");
+        }
+        let mut p = text("p", None);
+        p.min = Some(f64::NAN);
+        assert!(with(vec![p]).is_err());
+
+        let action = |n: usize| wire::ActionDef {
+            name: "scan".into(),
+            meta: ActionMeta::new().display("x".repeat(n)),
+        };
+        type Put = fn(&mut wire::Describe, wire::ActionDef);
+        let places: [Put; 3] = [
+            |d, a| {
+                d.actions = vec![wire::ActionTable {
+                    device: true,
+                    kind: String::new(),
+                    actions: vec![a],
+                }];
+            },
+            |d, a| d.root_imports = vec![a],
+            |d, a| d.device_imports = vec![a],
+        ];
+        for put in places {
+            for (n, fits) in [(1000, true), (wire::MAX_POINT_META, false)] {
+                let mut d = described(round(7000));
+                put(&mut d, action(n));
+                assert_eq!(load("names-defaults", d).is_ok(), fits, "{n}");
+            }
+        }
+    }
+
+    #[test]
+    fn log_lines_have_a_rate() {
+        let t = Instant::now();
+        let mut l = Logged { since: t, lines: 0 };
+        let written = (0..1000).filter(|_| l.line(t).0).count();
+        assert_eq!(written, MAX_LOG_LINES as usize);
+        assert_eq!(l.line(t + LOG_WINDOW), (true, 1000 - MAX_LOG_LINES));
     }
 }

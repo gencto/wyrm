@@ -9,9 +9,9 @@ use std::time::Duration;
 use wyrm_core::{NodeMeta, TypeCode, Value};
 use wyrm_driver_api::wire::{self, Tier};
 use wyrm_link_sdk::driver::erased::{
-    Actions, Aim, Came, Cfg, CfgRef, Drv, Erased, Fut, Lvl, Plan, Port, ServedDev,
+    Actions, Aim, Came, Cfg, CfgRef, Drv, Erased, Fut, Known, Lvl, Plan, Port, Refused, ServedDev,
 };
-use wyrm_link_sdk::driver::framework::{params_of, valid_name, MAX_DISPLAY};
+use wyrm_link_sdk::driver::framework::params_of;
 use wyrm_link_sdk::driver::params::{normalize, Kind, ParamSpec};
 use wyrm_link_sdk::driver::{
     Changed, Converted, DriverError, FolderImport, Later, Level, Outcome, Reading, Remote,
@@ -46,6 +46,12 @@ pub struct Lease {
 
 impl Lease {
     pub fn new(env: Arc<Env>) -> Self {
+        let lease = Self::take();
+        lease.shim.set(Some(env));
+        lease
+    }
+
+    fn take() -> Self {
         let free = FREE.lock().unwrap_or_else(|p| p.into_inner()).pop();
         let shim = free.unwrap_or_else(|| {
             let env: &'static Current = Box::leak(Box::default());
@@ -57,7 +63,6 @@ impl Lease {
                 point: lvl(Tier::Point),
             }))
         });
-        shim.set(Some(env));
         Self {
             shim,
             stopped: false,
@@ -68,9 +73,10 @@ impl Lease {
         self.shim
     }
 
-    /// The framework stopped: none of its tasks has the driver any more.
-    pub fn stopped(&mut self) {
-        self.stopped = true;
+    /// The framework stopped. `joined`: none of its tasks has the driver any more. When one may,
+    /// no other link gets this object.
+    pub fn stopped(&mut self, joined: bool) {
+        self.stopped = joined;
     }
 
     pub fn end(mut self) {
@@ -205,10 +211,29 @@ fn normal(
     Ok((k.id, normalize(&k.schema, v)?))
 }
 
-fn parse(env: Arc<Env>, tier: Tier, kind: &str, v: &Value) -> Result<CfgRef> {
+/// Run `f`, which calls the component and blocks, from a task of the framework: the other tasks of
+/// this worker go to another one first. A runtime of one thread (a test) has no other.
+fn off_worker<R>(f: impl FnOnce() -> R) -> R {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current().map(|h| h.runtime_flavor()) {
+        Ok(RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
+        _ => f(),
+    }
+}
+
+/// The config of a node. It may call the component: not on an async worker.
+pub(super) fn parse(
+    env: Arc<Env>,
+    tier: Tier,
+    kind: &str,
+    v: &Value,
+) -> std::result::Result<CfgRef, Refused> {
     let (kind, params) = normal(&env, tier, kind, v)?;
     let wire = config_wire(kind, &params);
-    let facts = env.check(tier, &wire)?;
+    let facts = match env.prepared(tier, &wire) {
+        Some(v) => v?,
+        None => off_worker(|| env.check(tier, &wire))?,
+    };
     Ok(Arc::new(HostCfg {
         env,
         tier,
@@ -240,7 +265,7 @@ impl Lvl for HostLvl {
         }
     }
 
-    fn parse(&self, kind: &str, v: &Value) -> Result<CfgRef> {
+    fn parse(&self, kind: &str, v: &Value) -> std::result::Result<CfgRef, Refused> {
         parse(self.env()?, self.tier, kind, v)
     }
 
@@ -269,7 +294,9 @@ impl Lvl for HostLvl {
                 Some(config_wire(kind, &params))
             })
             .collect();
-        env.prepare(self.tier, wires);
+        if !wires.is_empty() {
+            off_worker(|| env.prepare(self.tier, wires));
+        }
     }
 
     fn settle(&self) {
@@ -364,9 +391,8 @@ impl Erased for Shim {
     }
 
     fn convert(&self, action: &str, args: &Value) -> Result<Converted> {
-        current(self.env)
-            .ok_or_else(|| LinkError::internal(GONE))?
-            .convert(action, args)
+        let env = current(self.env).ok_or_else(|| LinkError::internal(GONE))?;
+        off_worker(|| env.convert(action, args))
     }
 
     fn device_imports(&self) -> Actions {
@@ -374,9 +400,8 @@ impl Erased for Shim {
     }
 
     fn convert_folder(&self, action: &str, args: &Value) -> Result<FolderImport> {
-        current(self.env)
-            .ok_or_else(|| LinkError::internal(GONE))?
-            .convert_folder(action, args)
+        let env = current(self.env).ok_or_else(|| LinkError::internal(GONE))?;
+        off_worker(|| env.convert_folder(action, args))
     }
 
     fn reads_folder(&self, action: &str) -> bool {
@@ -582,23 +607,14 @@ impl Erased for Shim {
         Box::pin(std::future::pending())
     }
 
-    fn arrivals<'a>(&self, t: &'a mut Port) -> Fut<'a, std::result::Result<Came, DriverError>> {
-        let env = current(self.env);
-        match (port(t), env) {
-            (Some(t), Some(env)) => Box::pin(async move {
-                let a = t.arrival().await?;
-                let point = |e: LinkError| DriverError::Point(e.message);
-                valid_name(&a.name).map_err(point)?;
-                Ok(Came {
-                    dev: parse(env, Tier::Dev, &a.config.kind, &a.config.params).map_err(point)?,
-                    name: a.name,
-                    display: a
-                        .display
-                        .filter(|d| !d.is_empty())
-                        .map(|d| wire::cut(d, MAX_DISPLAY)),
-                })
-            }),
-            _ => ready(Err(foreign())),
+    fn arrivals<'a>(
+        &self,
+        t: &'a mut Port,
+        known: Known<'a>,
+    ) -> Fut<'a, std::result::Result<Came, DriverError>> {
+        match port(t) {
+            Some(t) => Box::pin(t.arrival(known)),
+            None => ready(Err(foreign())),
         }
     }
 
@@ -628,5 +644,32 @@ impl Erased for Shim {
     fn has_background(&self, t: &Port) -> bool {
         t.downcast_ref::<HostPort>()
             .is_some_and(HostPort::has_tasks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Security: an object that a task may still have is not given to another link.
+    #[test]
+    fn a_driver_object_that_is_not_free_is_not_used_again() {
+        let at = |l: &Lease| std::ptr::from_ref(l.shim);
+        let is_free = |p| {
+            let free = FREE.lock().unwrap_or_else(|p| p.into_inner());
+            free.iter().any(|s| std::ptr::eq(*s, p))
+        };
+        for (joined, again) in [(true, true), (false, false)] {
+            let mut l = Lease::take();
+            let p = at(&l);
+            l.stopped(joined);
+            drop(l);
+            assert_eq!(is_free(p), again);
+        }
+        // a link that did not start
+        let l = Lease::take();
+        let p = at(&l);
+        l.end();
+        assert!(is_free(p));
     }
 }

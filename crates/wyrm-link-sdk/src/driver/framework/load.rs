@@ -79,7 +79,7 @@ pub(super) fn load_conn(drv: Drv, cn: &str, cv: &Value) -> Result<ConnEntry> {
         devices.insert(dn, entry);
     }
     Ok(ConnEntry {
-        slot: Slot::parse(drv.conn(), Value::Map(cm)),
+        slot: Slot::parse(drv.conn(), Value::Map(cm))?,
         enabled,
         devices,
         run: None,
@@ -102,7 +102,7 @@ pub(super) fn load_dev(drv: Drv, cn: &str, dn: &str, dv: &Value) -> Result<DevEn
         &mut folders,
     )?;
     Ok(DevEntry {
-        slot: Slot::parse(drv.dev(), Value::Map(dm)),
+        slot: Slot::parse(drv.dev(), Value::Map(dm))?,
         enabled,
         token: run_token(),
         points,
@@ -143,7 +143,7 @@ pub(super) fn load_branch(
             )));
         }
         let entry = PointEntry {
-            slot: Slot::parse(drv.point(), pv),
+            slot: Slot::parse(drv.point(), pv)?,
             folder: folder.to_vec(),
         };
         points.insert(pn, entry);

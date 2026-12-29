@@ -18,6 +18,7 @@ use driver_support::{
 use std::time::{Duration, Instant};
 use wyrm_core::status::StatusCode;
 use wyrm_core::{Attachment, Perm, Quality, Status, Value};
+use wyrm_link_sdk::driver::Tree;
 use wyrm_link_sdk::params::FromParams;
 use wyrm_link_sdk::{Link, TestHarness};
 use wyrm_link_wasm::driver::DriverConfig;
@@ -441,6 +442,149 @@ async fn what_check_says_is_bounded() {
     assert!(!said.contains("evil"), "{said}");
     assert!(h.ctx().last("c/a/b/status").is_none());
     h.stop().await;
+}
+
+/// `n` points of `d1` that each compute `ms` in `check`, all different.
+fn slow_points(n: usize, ms: f64) -> Vec<(String, Value)> {
+    (0..n)
+        .map(|i| {
+            let p = map(&[
+                ("does", COUNT.into()),
+                ("poll_s", Value::Float(0.05 + i as f64 / 10_000.0)),
+                ("scale", Value::Float(ms)),
+            ]);
+            (format!("p{i}"), p)
+        })
+        .collect()
+}
+
+fn slow_tree(conn_params: &[(&str, Value)], points: &[(String, Value)]) -> Tree {
+    let points: Vec<(&str, Value)> = points.iter().map(|(k, v)| (&**k, v.clone())).collect();
+    tree(&[("c", conn(conn_params, &points))])
+}
+
+/// The longest time in which the one worker of a runtime ran no other task while `f` ran there.
+fn longest_gap<R: Send + 'static>(
+    f: impl std::future::Future<Output = R> + Send + 'static,
+) -> (Duration, R) {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let ticks = tokio::spawn(async {
+            let (mut last, mut gap) = (Instant::now(), Duration::ZERO);
+            loop {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                gap = gap.max(last.elapsed());
+                last = Instant::now();
+                if STOP.load(std::sync::atomic::Ordering::Relaxed) {
+                    return gap;
+                }
+            }
+        });
+        static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _one = ONE.lock().await;
+        let r = tokio::spawn(f).await.unwrap();
+        STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+        let gap = ticks.await.unwrap();
+        STOP.store(false, std::sync::atomic::Ordering::Relaxed);
+        (gap, r)
+    })
+}
+
+/// Security: a component that computes in `check` does so outside the async workers, when a tree
+/// loads, when a node is added and when a device comes.
+#[test]
+fn a_slow_check_leaves_the_workers_free() {
+    if !built("a_slow_check_leaves_the_workers_free") {
+        return;
+    }
+    let (gap, _) = longest_gap(async {
+        let came = [("came_ms", Value::UInt(2))];
+        let t = slow_tree(&came, &slow_points(4, 250.0));
+        let h = TestHarness::<DriverLink>::start(config("slow", t)).await;
+        let added = map(&[("name", "x".into()), ("scale", Value::Float(251.0))]);
+        let a = act(&h, "c/d1", "add_point", added).await;
+        assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+        // devices come, and each has 250 ms of `check`
+        wait("devices came", 10, || state(&h, "c/new3").is_some()).await;
+        h.stop().await;
+    });
+    assert!(gap < Duration::from_millis(200), "{gap:?} without a worker");
+}
+
+/// Security: a device that is there costs no `check`, however often the component names it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_known_device_that_comes_again_costs_nothing() {
+    if !built("a_known_device_that_comes_again_costs_nothing") {
+        return;
+    }
+    let came = [("came_ms", Value::UInt(1))];
+    let t = slow_tree(&came, &slow_points(1, 0.0));
+    let h = TestHarness::<DriverLink>::start(config("slow", t)).await;
+    wait("polled", 10, || value(&h, "c/d1/p0") >= 1.0).await;
+    let was = value(&h, "c/d1/p0");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    // 20 polls a second; a check of 250 ms before each would leave 4
+    let polls = value(&h, "c/d1/p0") - was;
+    assert!(polls > 30.0, "{polls} polls in 2 s");
+    h.stop().await;
+}
+
+/// A `check` that has no time for all of its configs is made again for fewer: every node loads.
+/// Only a config that is too slow, or breaks the check, alone is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_slow_batch_costs_no_node() {
+    if !built("a_slow_batch_costs_no_node") {
+        return;
+    }
+    // call_ms is 300: all of them take 2 s
+    let mut points = slow_points(40, 50.0);
+    points.extend([
+        ("late".to_owned(), slow_points(1, 1000.0).remove(0).1),
+        ("breaks".to_owned(), point("panic", 0.05)),
+    ]);
+    let t = slow_tree(&[], &points);
+    let h = TestHarness::<DriverLink>::start(config("slow", t)).await;
+    wait("every point polled", 10, || {
+        (0..40).all(|i| {
+            h.ctx()
+                .last(&format!("c/d1/p{i}"))
+                .is_some_and(|s| s.q == Quality::Good)
+        })
+    })
+    .await;
+    for (p, why) in [("late", "call_ms"), ("breaks", "component")] {
+        let (s, _) = h.meta(&format!("c/d1/{p}")).await;
+        let last = h.ctx().last(&format!("c/d1/{p}")).expect(p);
+        assert_eq!(last.q, Quality::Bad, "{p}: {s:?}");
+        let said = format!("{last:?}");
+        assert!(said.contains(why), "{p}: {said}");
+    }
+    h.stop().await;
+}
+
+/// A component that gives no answer in all its time says nothing of the nodes: the link does not
+/// start, and no node is kept as failed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_load_without_answers_fails_as_a_whole() {
+    if !built("a_load_without_answers_fails_as_a_whole") {
+        return;
+    }
+    let mut cfg = config("slow", slow_tree(&[], &slow_points(60, 5000.0)));
+    cfg.call_ms = 50;
+    let begun = Instant::now();
+    let e = tokio::spawn(TestHarness::<DriverLink>::start(cfg))
+        .await
+        .err()
+        .expect("the link does not start")
+        .into_panic();
+    let said = e.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(said.contains("last checks took too long"), "{said}");
+    assert!(begun.elapsed() < Duration::from_secs(30));
 }
 
 /// The host's own params are bounded, and the tree does not see them.

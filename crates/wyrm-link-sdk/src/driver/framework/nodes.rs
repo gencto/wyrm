@@ -582,7 +582,7 @@ impl Core {
                 // were it gone, its run must not outlive it
                 match self.conns.get_mut(name) {
                     Some(c) => c.run = Some(run),
-                    None => stop_run(run).await,
+                    None => self.joined &= stop_run(run).await,
                 }
             }
         }
@@ -593,7 +593,7 @@ impl Core {
         let Some(run) = self.conns.get_mut(name).and_then(|c| c.run.take()) else {
             return;
         };
-        stop_run(run).await;
+        self.joined &= stop_run(run).await;
     }
 
     /// A device's diagnostics from zero, published at once.
@@ -782,7 +782,7 @@ impl Core {
         let names = self.dev_names(conn);
         let _ = run.tick_stop.send(true);
         for t in run.tickers {
-            let _ = tokio::time::timeout(Duration::from_secs(1), t).await;
+            self.joined &= ended(t, Duration::from_secs(1)).await;
         }
         let gen = {
             let mut v = run.view.write().await;
@@ -811,7 +811,7 @@ impl Core {
         // as in `bring_up`: the entry is there, and a run never outlives it
         match self.conns.get_mut(conn) {
             Some(c) => c.run = Some(run),
-            None => stop_run(run).await,
+            None => self.joined &= stop_run(run).await,
         }
     }
 
@@ -871,28 +871,34 @@ impl Core {
     }
 }
 
-/// Stop a connection's owner and tickers; returns after they ended.
-pub(super) async fn stop_run(run: ConnRun) {
+/// Stop a connection's owner and tickers. `false`: one of them did not end
+/// and may still have the driver.
+#[must_use]
+pub(super) async fn stop_run(run: ConnRun) -> bool {
     let _ = run.tick_stop.send(true);
     let _ = run.stop.send(true);
+    let second = Duration::from_secs(1);
+    let mut joined = true;
     for t in run.tickers {
-        let _ = tokio::time::timeout(Duration::from_secs(1), t).await;
+        joined &= ended(t, second).await;
     }
-    let mut owner = run.owner;
-    if tokio::time::timeout(Duration::from_secs(3), &mut owner)
+    joined &= ended(run.owner, 3 * second).await;
+    if let Some((task, _)) = run.flusher {
+        joined &= ended(task, second).await;
+    }
+    joined
+}
+
+/// Wait `most` for `task`, then abort it. `false`: it runs all the same, it
+/// is in a call that does not return.
+async fn ended(mut task: tokio::task::JoinHandle<()>, most: Duration) -> bool {
+    if tokio::time::timeout(most, &mut task).await.is_ok() {
+        return true;
+    }
+    task.abort();
+    tokio::time::timeout(Duration::from_secs(1), task)
         .await
-        .is_err()
-    {
-        owner.abort();
-    }
-    if let Some((mut task, _)) = run.flusher {
-        if tokio::time::timeout(Duration::from_secs(1), &mut task)
-            .await
-            .is_err()
-        {
-            task.abort();
-        }
-    }
+        .is_ok()
 }
 
 /// The answer to a caller whose folder was read but not handed to the link
@@ -912,5 +918,51 @@ fn post_refused(kind: crate::ctx::PostErrorKind) -> LinkError {
             Status::Disconnected,
             "the link stopped: read, but nothing imported",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(
+        owner: tokio::task::JoinHandle<()>,
+        tickers: Vec<tokio::task::JoinHandle<()>>,
+    ) -> ConnRun {
+        ConnRun {
+            tx: mpsc::channel(1).0,
+            acting: Arc::new(AtomicU8::new(SLOT_FREE)),
+            note: NoteSlot::default(),
+            view: Arc::new(tokio::sync::RwLock::new(View {
+                gen: 1,
+                devs: Arc::default(),
+                names: Arc::default(),
+                since: tokio::time::Instant::now(),
+            })),
+            gen: 1,
+            stop: watch::channel(false).0,
+            owner,
+            tickers,
+            tick_stop: watch::channel(false).0,
+            book: diag::new_book(std::iter::empty::<&String>()),
+            flusher: None,
+        }
+    }
+
+    /// Security: a task in a call that does not return still has the driver,
+    /// so its stop is no end. One that only waits ends with the abort.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_task_that_does_not_end_is_told() {
+        let stuck = || {
+            tokio::spawn(async {
+                std::thread::sleep(Duration::from_secs(8));
+            })
+        };
+        let waits = || tokio::spawn(std::future::pending());
+        let done = || tokio::spawn(async {});
+        assert!(stop_run(run(done(), vec![done()])).await);
+        assert!(stop_run(run(waits(), vec![waits()])).await);
+        assert!(!stop_run(run(stuck(), Vec::new())).await);
+        assert!(!stop_run(run(done(), vec![stuck()])).await);
     }
 }

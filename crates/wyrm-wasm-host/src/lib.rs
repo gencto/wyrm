@@ -750,8 +750,8 @@ fn new_store(engine: &Engine, ctx: Ctx, passed: usize) -> Store<Ctx> {
 }
 
 /// The epoch deadline of a call.
-fn ticks(limits: &Limits) -> u64 {
-    limits.time.as_millis().div_ceil(TICK.as_millis()) as u64 + 1
+fn ticks(time: Duration) -> u64 {
+    time.as_millis().div_ceil(TICK.as_millis()) as u64 + 1
 }
 
 /// A fresh budget before a call: fuel, epoch deadline, the end of host I/O.
@@ -762,7 +762,7 @@ fn arm(store: &mut Store<Ctx>, limits: &Limits) -> Result<(), Error> {
     store
         .set_fuel(limits.fuel)
         .map_err(|e| Error::Trap(format!("fuel: {e:#}")))?;
-    store.set_epoch_deadline(ticks(limits));
+    store.set_epoch_deadline(ticks(limits.time));
     Ok(())
 }
 

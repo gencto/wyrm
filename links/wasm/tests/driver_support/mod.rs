@@ -73,7 +73,7 @@ fn build(features: &str) -> Vec<u8> {
         .expect("componentize")
 }
 
-/// The components `testdev`, `tcp` and `wild` are in the store of this process. `false` (and a
+/// The components `testdev`, `tcp`, `wild` and `slow` are in the store of this process. `false` (and a
 /// SKIP line) without the wasm32 target.
 pub fn built(test: &str) -> bool {
     static BUILT: OnceLock<bool> = OnceLock::new();
@@ -83,7 +83,12 @@ pub fn built(test: &str) -> bool {
         }
         let root = std::env::temp_dir().join(format!("wyrm-testdev-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        for (name, features) in [("testdev", ""), ("tcp", "tcp"), ("wild", "wild")] {
+        for (name, features) in [
+            ("testdev", ""),
+            ("tcp", "tcp"),
+            ("wild", "wild"),
+            ("slow", "slow"),
+        ] {
             std::fs::write(root.join(format!("{name}.wasm")), build(features)).unwrap();
         }
         wyrm_link_wasm::set_component_root(root);

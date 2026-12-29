@@ -76,6 +76,31 @@ fn cast<T: 'static>(c: &dyn Cfg) -> Option<&T> {
     c.downcast_ref()
 }
 
+/// Why [`Lvl::parse`] gives no config.
+#[derive(Debug, Clone)]
+pub enum Refused {
+    /// The config is wrong: a stored node with it is shown as failed.
+    Config(LinkError),
+    /// The driver (a component) did not answer. It says nothing of the
+    /// config, so it is never kept as a node's error: the load or the action
+    /// fails as a whole.
+    NoAnswer(LinkError),
+}
+
+impl From<LinkError> for Refused {
+    fn from(e: LinkError) -> Self {
+        Self::Config(e)
+    }
+}
+
+impl From<Refused> for LinkError {
+    fn from(r: Refused) -> Self {
+        match r {
+            Refused::Config(e) | Refused::NoAnswer(e) => e,
+        }
+    }
+}
+
 /// The params type of one level, without its values: what the framework
 /// asks of [`Driver::Conn`], [`Driver::Dev`] and [`Driver::Point`].
 pub trait Lvl: Send + Sync + 'static {
@@ -84,7 +109,7 @@ pub trait Lvl: Send + Sync + 'static {
     /// [`Params::kind_schema`].
     fn kind_schema(&self, kind: &str) -> Result<Vec<ParamSpec>>;
     /// [`Params::from_kind_value`].
-    fn parse(&self, kind: &str, v: &Value) -> Result<CfgRef>;
+    fn parse(&self, kind: &str, v: &Value) -> std::result::Result<CfgRef, Refused>;
     /// [`all_secret_names`].
     fn all_secret_names(&self) -> Vec<&'static str>;
     /// The nodes with these stored params ([`params_of`]) are parsed next,
@@ -110,7 +135,7 @@ impl<P: Params> Lvl for LvlOf<P> {
         P::kind_schema(kind)
     }
 
-    fn parse(&self, kind: &str, v: &Value) -> Result<CfgRef> {
+    fn parse(&self, kind: &str, v: &Value) -> std::result::Result<CfgRef, Refused> {
         let cfg: CfgRef = Arc::new(P::from_kind_value(kind, v)?);
         Ok(cfg)
     }
@@ -145,6 +170,9 @@ pub struct ServedDev<'a> {
 
 /// A device that came ([`Driver::arrivals`]).
 pub type Came = super::super::Arrival<CfgRef>;
+
+/// Whether a connection has a device of a name.
+pub type Known<'a> = &'a (dyn Fn(&str) -> bool + Send + Sync);
 
 /// The actions a driver declares somewhere.
 pub type Actions = Vec<(&'static str, ActionMeta)>;
@@ -233,7 +261,13 @@ pub trait Erased: Send + Sync + 'static {
         args: &Value,
     ) -> Option<Later>;
     fn remote<'a>(&self, t: &'a mut Port) -> Fut<'a, std::result::Result<(), DriverError>>;
-    fn arrivals<'a>(&self, t: &'a mut Port) -> Fut<'a, std::result::Result<Came, DriverError>>;
+    /// `known`: a device of that name is there already. A driver whose
+    /// config of a device costs a call does not read it for such a one.
+    fn arrivals<'a>(
+        &self,
+        t: &'a mut Port,
+        known: Known<'a>,
+    ) -> Fut<'a, std::result::Result<Came, DriverError>>;
     fn apply_remote(&self, t: &mut Port, since: tokio::time::Instant) -> Remote;
     fn take_changed(&self, t: &mut Port) -> Vec<Changed>;
     fn take_outcomes(&self, t: &mut Port) -> Vec<Outcome>;
@@ -531,7 +565,11 @@ impl<D: Driver> Erased for Shim<D> {
         }
     }
 
-    fn arrivals<'a>(&self, t: &'a mut Port) -> Fut<'a, std::result::Result<Came, DriverError>> {
+    fn arrivals<'a>(
+        &self,
+        t: &'a mut Port,
+        _known: Known<'a>,
+    ) -> Fut<'a, std::result::Result<Came, DriverError>> {
         let Some(t) = Self::port(t) else {
             return ready(Err(foreign()));
         };

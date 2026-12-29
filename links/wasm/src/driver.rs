@@ -10,6 +10,12 @@
 //!   the *config instance* that checks params (`check`, `convert`).
 //! - [`conn`]: the instance of one connection, on an OS thread of its own.
 //!
+//! # No call of a component on an async worker
+//! A call may take `call_ms`, and as many as there are workers would stop the broker. A
+//! connection's calls run on its thread. The calls of the config instance run where the framework
+//! loads or changes the tree, outside the workers ([`shim`]), and for a device that came on the
+//! thread of its connection.
+//!
 //! # A component is not trusted
 //! It says what its nodes, params and actions are, and what its points read. Every name is
 //! checked and bounded before it is kept, a reading counts only for a point of its plan, and a
@@ -44,6 +50,9 @@ pub const MAX_MEMORY_MB: u32 = 512;
 pub const DEFAULT_CALL_MS: u32 = 2000;
 /// Bounds of `call_ms`.
 pub const CALL_MS: std::ops::RangeInclusive<u32> = 10..=10_000;
+
+/// A tree whose checks had no answer is loaded once more after this long.
+const RELOAD: Duration = Duration::from_secs(5);
 
 /// The params of a `driver` link.
 #[derive(Debug, Clone, PartialEq)]
@@ -156,9 +165,20 @@ impl Link for DriverLink {
         })
         .await
         .map_err(|e| LinkError::internal(format!("component: {e}")))??;
-        let lease = Lease::new(env);
-        let fw = DynFramework::start(lease.driver(), tree, ctx).await?;
-        Ok(Self { fw, lease })
+        let lease = Lease::new(env.clone());
+        let mut started = DynFramework::start(lease.driver(), tree.clone(), ctx.clone()).await;
+        if started.is_err() && env.retry() {
+            // the machine was busy, not the tree wrong: one more load, and then the start fails
+            tokio::time::sleep(RELOAD).await;
+            started = DynFramework::start(lease.driver(), tree, ctx).await;
+        }
+        match started {
+            Ok(fw) => Ok(Self { fw, lease }),
+            Err(e) => {
+                lease.end();
+                Err(e)
+            }
+        }
     }
 
     async fn on_set(&mut self, path: &str, value: Value, _who: &Caller) -> Result<()> {
@@ -185,8 +205,8 @@ impl Link for DriverLink {
     }
 
     async fn stop(&mut self) {
-        self.fw.stop().await;
-        self.lease.stopped();
+        let joined = self.fw.stop().await;
+        self.lease.stopped(joined);
     }
 }
 

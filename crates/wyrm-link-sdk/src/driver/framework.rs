@@ -503,4 +503,6 @@ struct Core {
     poll_unsubscribed: bool,
     /// The sealed copy of the tree in `data_dir` (see `persist`).
     persist: Option<Persist>,
+    /// Every task that was stopped has ended (see `stop_run`).
+    joined: bool,
 }

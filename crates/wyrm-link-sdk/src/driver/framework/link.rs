@@ -63,7 +63,8 @@ pub struct DynFramework {
 
 impl DynFramework {
     /// [`Link::start`]. The driver stays the framework's until
-    /// [`DynFramework::stop`] has returned.
+    /// [`DynFramework::stop`] has returned `true`. An `Err` leaves no task
+    /// that has it.
     pub async fn start(drv: Drv, tree: Tree, ctx: LinkCtx) -> Result<Self> {
         Ok(Self {
             core: Core::start(drv, tree, ctx).await?,
@@ -88,8 +89,12 @@ impl DynFramework {
         self.core.on_events(evs).await;
     }
 
-    pub async fn stop(&mut self) {
+    /// [`Link::stop`]. `false`: a task that has the driver did not end,
+    /// now or at an earlier change of the tree.
+    #[must_use]
+    pub async fn stop(&mut self) -> bool {
         self.core.stop().await;
+        self.core.joined
     }
 
     /// [`Framework::check_tree`] of `drv`.
@@ -111,6 +116,7 @@ impl Core {
             conns: BTreeMap::new(),
             poll_unsubscribed,
             persist,
+            joined: true,
         };
         for (cn, cv) in conns_raw {
             let entry = load_conn(drv, &cn, &cv)?;

@@ -1,13 +1,13 @@
-//! `testdev` as a component of world `wyrm:driver/framework-driver`, and two drivers that a host
-//! must not trust.
+//! `testdev` as a component of world `wyrm:driver/framework-driver`, and drivers that a host must
+//! not trust.
 
 mod testdev;
 
-#[cfg(not(any(feature = "tcp", feature = "wild")))]
+#[cfg(not(any(feature = "tcp", feature = "wild", feature = "slow")))]
 wyrm_link_guest::export_driver!(testdev::TestDev);
 
 /// Each call of the world, `testdev`'s own but where `$name` says otherwise.
-#[cfg(any(feature = "tcp", feature = "wild"))]
+#[cfg(any(feature = "tcp", feature = "wild", feature = "slow"))]
 mod raw {
     use crate::testdev::TestDev;
     use wyrm_link_guest::bindings::driver as world;
@@ -17,6 +17,9 @@ mod raw {
         static CELL: real::Cell<TestDev> = real::cell::<TestDev>();
     }
 
+    #[cfg(feature = "slow")]
+    thread_local!(static CAME: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+
     type Answer = Result<Vec<u8>, Vec<u8>>;
 
     struct Raw;
@@ -25,8 +28,34 @@ mod raw {
         fn describe() -> Vec<u8> {
             real::describe::<TestDev>()
         }
-        #[cfg(not(feature = "wild"))]
+        #[cfg(not(any(feature = "wild", feature = "slow")))]
         fn check(level: u8, configs: Vec<u8>) -> Answer {
+            real::check::<TestDev>(level, &configs)
+        }
+        /// A point of scale `n` computes `n` ms, and a device 2.5 ms for
+        /// each of its `unit`.
+        #[cfg(feature = "slow")]
+        fn check(level: u8, configs: Vec<u8>) -> Answer {
+            use wyrm_core::Value;
+            use wyrm_driver_api::wire::{decode, Config};
+            let asked: Vec<Config> = decode("configs", &configs, usize::MAX).unwrap();
+            for c in &asked {
+                let Value::Map(m) = &c.params else { continue };
+                if m.get("does") == Some(&Value::from("panic")) {
+                    panic!("a check that breaks");
+                }
+                let ms = match m.get("unit").and_then(Value::as_f64) {
+                    Some(unit) => Some(unit * 2.5),
+                    None => m.get("scale").and_then(Value::as_f64),
+                };
+                let clock = world::wyrm::io::clock::monotonic_us;
+                let end = clock() + (ms.unwrap_or(0.0) * 1000.0) as u64;
+                while clock() < end {
+                    std::hint::black_box(
+                        (0..10_000).fold(0u32, |a, i| a ^ std::hint::black_box(i)),
+                    );
+                }
+            }
             real::check::<TestDev>(level, &configs)
         }
         /// Periods of nothing, a meta with what is the framework's, more answers than configs
@@ -80,6 +109,14 @@ mod raw {
             for _ in 0..1000 {
                 world::wyrm::io::log::write(2, &"noise\n".repeat(1000));
             }
+            #[cfg(feature = "slow")]
+            {
+                let c: wyrm_driver_api::wire::Config =
+                    wyrm_driver_api::wire::decode("conn", &conn, usize::MAX).unwrap();
+                if let wyrm_core::Value::Map(m) = &c.params {
+                    CAME.set(m.get("came_ms").and_then(|v| v.as_f64()).unwrap_or(0.0) as u32);
+                }
+            }
             real::open::<TestDev>(&CELL, &conn)
         }
         fn set_plan(id: u32, dev: Vec<u8>, points: Vec<u8>) -> Result<(), Vec<u8>> {
@@ -100,7 +137,7 @@ mod raw {
         #[cfg(feature = "wild")]
         fn poll(_plan: u32) -> Answer {
             use wyrm_core::Value;
-            use wyrm_driver_api::wire::{encode, Readings, Reply, WireOutcome};
+            use wyrm_driver_api::wire::{encode, Readings, Reply, WireOutcome, MAX_OUTCOMES};
             use wyrm_driver_api::Reading;
             let read = |id: &str| Reading::untimed(id.into(), Ok(Value::UInt(1)));
             thread_local!(static POLLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
@@ -110,7 +147,7 @@ mod raw {
             Ok(encode(&Reply {
                 result: Readings(vec![read("../../sys/evil"), read("ghost"), read("n"), m]),
                 cut: false,
-                outcomes: vec![WireOutcome::Count(4_000_000_000); 10_000],
+                outcomes: vec![WireOutcome::Count(4_000_000_000); MAX_OUTCOMES],
                 came: Vec::new(),
                 note: None,
                 tasks: true,
@@ -122,7 +159,35 @@ mod raw {
         fn invoke(target: Vec<u8>, action: String, args: Vec<u8>) -> Answer {
             real::invoke::<TestDev>(&CELL, &target, &action, &args)
         }
-        #[cfg(not(feature = "wild"))]
+        /// Returns at once: with the device `d1`, or with a new one when `came_ms` is 2, each
+        /// with 250 ms of `check`.
+        #[cfg(feature = "slow")]
+        fn idle(_timeout_ms: u32) -> Answer {
+            use wyrm_core::Value;
+            use wyrm_driver_api::wire::{encode, Came, Config, Done, Reply};
+            thread_local!(static N: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+            N.set(N.get() + 1);
+            let name = match CAME.get() {
+                2 => format!("new{}", N.get()),
+                _ => "d1".into(),
+            };
+            Ok(encode(&Reply {
+                result: Done(Ok(())),
+                cut: false,
+                outcomes: Vec::new(),
+                came: vec![Came {
+                    name,
+                    config: Config {
+                        kind: String::new(),
+                        params: Value::Map([("unit".to_owned(), Value::UInt(100))].into()),
+                    },
+                    display: None,
+                }],
+                note: None,
+                tasks: true,
+            }))
+        }
+        #[cfg(not(any(feature = "wild", feature = "slow")))]
         fn idle(timeout_ms: u32) -> Answer {
             real::idle::<TestDev>(&CELL, timeout_ms)
         }

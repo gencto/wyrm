@@ -3,8 +3,10 @@
 //! (`wyrm-link-guest`) writes what a [`Driver`](crate::Driver) says, the host (`links/wasm`)
 //! reads it.
 //!
-//! The host trusts none of it. [`decode`] refuses bytes beyond a bound before it reads them, and
-//! every text that is shown, logged or kept goes through [`cut`] or a check of its length.
+//! The host trusts none of it. [`decode`] refuses bytes beyond a bound before it reads them, every
+//! list has a largest count that is checked before room is made for it ([`Decode`] of the types
+//! here, [`decode_list`]), and every text that is shown, logged or kept goes through [`cut`] or a
+//! check of its length.
 
 use crate::params::{Kind, ParamSpec, Params};
 use crate::{DriverError, Level, LinkError, Outcome, Reading};
@@ -32,6 +34,25 @@ pub const MAX_CAME: usize = 64;
 pub const MAX_READINGS: usize = 100_000;
 /// Connections or folders that one `convert` may build.
 pub const MAX_BRANCHES: usize = 256;
+/// Largest answer of `describe`, bytes.
+pub const MAX_DESCRIBE: usize = 256 << 10;
+/// Kinds of one level.
+pub const MAX_KINDS: usize = 64;
+/// Params of one kind. Each node keeps a value of each.
+pub const MAX_PARAMS: usize = 64;
+/// Choices of one param.
+pub const MAX_CHOICES: usize = 1024;
+/// Actions of one table.
+pub const MAX_ACTIONS: usize = 64;
+/// Counters of a driver's own.
+pub const MAX_COUNTERS: usize = 64;
+/// Action tables of a driver, and actions whose answer is a folder.
+pub const MAX_TABLES: usize = 2 * MAX_KINDS;
+/// Items (numbers, texts, lists, maps) of one answer: one of a byte takes tens of bytes once it is
+/// read. [`MAX_READINGS`] fit.
+pub const MAX_ITEMS: usize = 512 << 10;
+/// An answer of fewer bytes is not counted.
+const COUNTED: usize = 64 << 10;
 
 /// `s` within `max` bytes, cut on a character border.
 pub fn cut(mut s: String, max: usize) -> String {
@@ -48,20 +69,75 @@ pub fn encode<T: Encode<()>>(v: &T) -> Vec<u8> {
     wyrm_core::codec::to_vec(v).unwrap_or_else(|e| e.to_string().into_bytes())
 }
 
-/// Read `bytes`, at most `max` of them.
+fn unread(what: &str, e: impl std::fmt::Display) -> LinkError {
+    LinkError::internal(cut(format!("component: {what}: {e}"), MAX_TEXT))
+}
+
+/// `bytes` are at most `max`, of at most [`MAX_ITEMS`] items.
+fn bounded(what: &str, bytes: &[u8], max: usize) -> Result<(), LinkError> {
+    if bytes.len() > max {
+        return Err(unread(
+            what,
+            format!("{} bytes, at most {max}", bytes.len()),
+        ));
+    }
+    if bytes.len() > COUNTED && max != usize::MAX {
+        let mut d = Decoder::new(bytes);
+        // one that is no CBOR ends the count, and is refused when it is read
+        if d.tokens().take_while(Result::is_ok).count() > MAX_ITEMS {
+            return Err(unread(what, format!("more than {MAX_ITEMS} items")));
+        }
+    }
+    Ok(())
+}
+
+/// Read `bytes`, at most `max` of them (`usize::MAX`: they are the broker's own).
 pub fn decode<T: for<'b> Decode<'b, ()>>(
     what: &str,
     bytes: &[u8],
     max: usize,
 ) -> Result<T, LinkError> {
-    if bytes.len() > max {
-        return Err(LinkError::internal(format!(
-            "component: {what}: {} bytes, at most {max}",
-            bytes.len()
-        )));
+    bounded(what, bytes, max)?;
+    wyrm_core::codec::from_slice(bytes).map_err(|e| unread(what, e))
+}
+
+/// Read a list of exactly `n` from `bytes`, at most `max` of them.
+pub fn decode_list<T: for<'b> Decode<'b, ()>>(
+    what: &str,
+    bytes: &[u8],
+    max: usize,
+    n: usize,
+) -> Result<Vec<T>, LinkError> {
+    bounded(what, bytes, max)?;
+    let mut d = Decoder::new(bytes);
+    match d.array().map_err(|e| unread(what, e))? {
+        Some(said) if usize::try_from(said).is_ok_and(|said| said == n) => {}
+        Some(said) => return Err(unread(what, format!("{said} of {n}"))),
+        None => return Err(unread(what, "indefinite array")),
     }
-    wyrm_core::codec::from_slice(bytes)
-        .map_err(|e| LinkError::internal(cut(format!("component: {what}: {e}"), MAX_TEXT)))
+    let all = (0..n)
+        .map(|_| d.decode())
+        .collect::<Result<Vec<T>, _>>()
+        .map_err(|e| unread(what, e))?;
+    match d.position() == bytes.len() {
+        true => Ok(all),
+        false => Err(unread(what, "more than the list")),
+    }
+}
+
+/// A list of at most `MAX`: what the header says is checked before anything is read.
+fn few<'b, C, T: Decode<'b, C>, const MAX: usize>(
+    d: &mut Decoder<'b>,
+    ctx: &mut C,
+) -> Result<Vec<T>, de::Error> {
+    let n = d
+        .array()?
+        .ok_or_else(|| de::Error::message("indefinite array"))?;
+    let n = usize::try_from(n)
+        .ok()
+        .filter(|n| *n <= MAX)
+        .ok_or_else(|| de::Error::message(format!("a list of {n}, at most {MAX}")))?;
+    (0..n).map(|_| d.decode_with(ctx)).collect()
 }
 
 /// A [`LinkError`].
@@ -136,7 +212,7 @@ pub struct ParamDef {
     pub ty: u8,
     #[n(2)]
     pub default: Option<Value>,
-    #[n(3)]
+    #[cbor(n(3), decode_with = "few::<_, _, MAX_CHOICES>")]
     pub enum_values: Vec<String>,
     #[n(4)]
     pub min: Option<f64>,
@@ -184,7 +260,7 @@ pub struct KindDef {
     pub id: String,
     #[n(1)]
     pub display: String,
-    #[n(2)]
+    #[cbor(n(2), decode_with = "few::<_, _, MAX_PARAMS>")]
     pub params: Vec<ParamDef>,
 }
 
@@ -229,7 +305,7 @@ pub struct ActionTable {
     pub device: bool,
     #[n(1)]
     pub kind: String,
-    #[n(2)]
+    #[cbor(n(2), decode_with = "few::<_, _, MAX_ACTIONS>")]
     pub actions: Vec<ActionDef>,
 }
 
@@ -254,7 +330,7 @@ pub struct Describe {
     pub rescan: Option<String>,
     #[n(3)]
     pub diagnostics: bool,
-    #[n(4)]
+    #[cbor(n(4), decode_with = "few::<_, _, MAX_COUNTERS>")]
     pub diag_extra: Vec<String>,
     #[n(5)]
     pub folders: bool,
@@ -262,20 +338,20 @@ pub struct Describe {
     pub stale_while_waiting: bool,
     #[n(7)]
     pub stale_misses: u32,
-    #[n(8)]
+    #[cbor(n(8), decode_with = "few::<_, _, MAX_KINDS>")]
     pub conn: Vec<KindDef>,
-    #[n(9)]
+    #[cbor(n(9), decode_with = "few::<_, _, MAX_KINDS>")]
     pub dev: Vec<KindDef>,
-    #[n(10)]
+    #[cbor(n(10), decode_with = "few::<_, _, MAX_KINDS>")]
     pub point: Vec<KindDef>,
-    #[n(11)]
+    #[cbor(n(11), decode_with = "few::<_, _, MAX_TABLES>")]
     pub actions: Vec<ActionTable>,
-    #[n(12)]
+    #[cbor(n(12), decode_with = "few::<_, _, MAX_ACTIONS>")]
     pub root_imports: Vec<ActionDef>,
-    #[n(13)]
+    #[cbor(n(13), decode_with = "few::<_, _, MAX_ACTIONS>")]
     pub device_imports: Vec<ActionDef>,
     /// The device actions whose answer is a folder ([`crate::Driver::reads_folder`]).
-    #[n(14)]
+    #[cbor(n(14), decode_with = "few::<_, _, MAX_TABLES>")]
     pub reads_folder: Vec<String>,
 }
 
@@ -418,7 +494,7 @@ pub struct Aim {
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(array)]
 pub struct Built {
-    #[n(0)]
+    #[cbor(n(0), decode_with = "few::<_, _, MAX_BRANCHES>")]
     pub branches: Vec<String>,
     /// A map.
     #[n(1)]
@@ -450,9 +526,9 @@ pub struct Reply<T> {
     /// The bound of the driver itself ended the operation: `result` is not there or empty.
     #[n(1)]
     pub cut: bool,
-    #[n(2)]
+    #[cbor(n(2), decode_with = "few::<_, _, MAX_OUTCOMES>")]
     pub outcomes: Vec<WireOutcome>,
-    #[n(3)]
+    #[cbor(n(3), decode_with = "few::<_, _, MAX_CAME>")]
     pub came: Vec<Came>,
     /// [`crate::Driver::status_note`], of `open` only.
     #[n(4)]
@@ -747,6 +823,75 @@ mod tests {
         };
         assert_eq!(m.len(), MAX_TEXT);
         assert!(decode::<Readings>("poll", &text, 100).is_err());
+    }
+
+    /// Security: an answer of many small items is refused by its count, not read first.
+    #[test]
+    fn lists_of_a_component_are_counted_before_they_are_read() {
+        // each `Checked` may be an empty map
+        let empty = |n: usize| {
+            let mut b = vec![0x99];
+            b.extend(u16::try_from(n).unwrap().to_be_bytes());
+            b.extend(vec![0xa0; n]);
+            b
+        };
+        let all = |b: &[u8], n| decode_list::<Checked>("check", b, MAX_REPLY, n);
+        assert_eq!(all(&empty(300), 300).unwrap().len(), 300);
+        for n in [0, 299, 301] {
+            let e = all(&empty(300), n).unwrap_err();
+            assert_eq!(e.message, format!("component: check: 300 of {n}"));
+        }
+        let mut more = empty(2);
+        more.push(0xa0);
+        assert!(all(&more, 2).is_err());
+        assert!(all(&[0x9f, 0xa0, 0xff], 1).is_err());
+
+        let reply = |outcomes, came| Reply {
+            result: Done(Ok(())),
+            cut: false,
+            outcomes: vec![WireOutcome::Timeout; outcomes],
+            came: vec![
+                Came {
+                    name: "d".into(),
+                    config: Config {
+                        kind: String::new(),
+                        params: Value::Null,
+                    },
+                    display: None,
+                };
+                came
+            ],
+            note: None,
+            tasks: false,
+        };
+        let read = |o, c| decode::<Reply<Done>>("idle", &encode(&reply(o, c)), MAX_REPLY);
+        assert!(read(MAX_OUTCOMES, MAX_CAME).is_ok());
+        for (o, c) in [(MAX_OUTCOMES + 1, 0), (0, MAX_CAME + 1)] {
+            let e = read(o, c).unwrap_err();
+            assert!(e.message.contains("a list of"), "{e:?}");
+        }
+        let built = |n| Built {
+            branches: vec![String::new(); n],
+            report: Value::Null,
+            overwrite: false,
+            merge: false,
+        };
+        let read = |n| decode::<Built>("convert", &encode(&built(n)), MAX_REPLY);
+        assert!(read(MAX_BRANCHES).is_ok() && read(MAX_BRANCHES + 1).is_err());
+
+        // a value of a reading: a list of nothings
+        let value = |n: usize| encode(&Answer(Ok(Value::Array(vec![Value::Null; n]))));
+        assert!(decode::<Answer>("invoke", &value(MAX_ITEMS / 2), MAX_REPLY).is_ok());
+        let e = decode::<Answer>("invoke", &value(MAX_ITEMS + 1), MAX_REPLY).unwrap_err();
+        assert!(e.message.contains("items"), "{e:?}");
+        // as many readings as a poll may bring
+        let r = Reading {
+            point: "p".into(),
+            value: Ok(Value::Float(1.0)),
+            at_us: Some(1),
+        };
+        let all = encode(&Readings(vec![r; MAX_READINGS]));
+        assert!(decode::<Readings>("poll", &all, MAX_REPLY).is_ok());
     }
 
     /// A component's error never reads as success.

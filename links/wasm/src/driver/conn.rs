@@ -10,15 +10,17 @@
 //! costs no new one. An instance that trapped is made again by the next `open`.
 
 use super::env::{trap, Env};
-use super::shim::{ACTION_CAP, CAP};
+use super::shim::{parse, ACTION_CAP, CAP};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use wyrm_core::{Status, Value};
-use wyrm_driver_api::wire::{self, Answer, Done, Readings, Reply};
+use wyrm_driver_api::wire::{self, Answer, Done, Readings, Reply, Tier};
+use wyrm_link_sdk::driver::erased::{Came, Known};
+use wyrm_link_sdk::driver::framework::{valid_name, MAX_DISPLAY};
 use wyrm_link_sdk::driver::{DriverError, Outcome, PointId, Reading};
 use wyrm_link_sdk::{LinkError, Result};
 use wyrm_wasm_host::{DriverRunner, Error, Op, Signal};
@@ -28,8 +30,10 @@ use wyrm_wasm_host::{DriverRunner, Error, Op, Signal};
 pub const LINGER: Duration = Duration::from_secs(90);
 /// One `idle`: then the component is called again.
 const IDLE: Duration = Duration::from_secs(60);
-/// An `idle` that returned sooner with nothing does not run again at once.
+/// An `idle` that returns sooner, and was not asked to, is a quick one. After one that brought
+/// nothing, and after more than [`BURST`] in a row whatever they brought, the next waits so long.
 const BUSY_IDLE: Duration = Duration::from_millis(50);
+const BURST: u32 = 32;
 
 type Bytes = Arc<[u8]>;
 type DriverResult<T> = std::result::Result<T, DriverError>;
@@ -77,24 +81,39 @@ const EMPTY_ARRAY: u8 = 0x80;
 impl PlanData {
     /// The readings of points of this plan. A component that names another point is not heard:
     /// it would publish under a key that is not its own.
+    /// One reading for a point: the first. Of errors of the transport, which are of no point, the
+    /// first too.
     fn own(&self, all: Vec<Reading>) -> Vec<Reading> {
-        let mut own: Option<std::collections::HashSet<&str>> = None;
+        let mut places: Option<HashMap<&str, usize>> = None;
+        let mut free = vec![true; self.ids.len()];
+        let mut broken = false;
         let n = all.len();
         let kept: Vec<Reading> = all
             .into_iter()
             .enumerate()
             .filter(|(i, r)| {
+                if matches!(r.value, Err(DriverError::Transport(_))) {
+                    return !std::mem::replace(&mut broken, true);
+                }
                 // the order of the plan is the usual one
-                self.ids.get(*i).is_some_and(|id| *id == r.point)
-                    || matches!(r.value, Err(DriverError::Transport(_)))
-                    || own
-                        .get_or_insert_with(|| self.ids.iter().map(String::as_str).collect())
-                        .contains(r.point.as_str())
+                let place = match self.ids.get(*i).is_some_and(|id| *id == r.point) {
+                    true => Some(*i),
+                    false => places
+                        .get_or_insert_with(|| {
+                            let ids = self.ids.iter().enumerate();
+                            ids.map(|(i, id)| (id.as_str(), i)).collect()
+                        })
+                        .get(r.point.as_str())
+                        .copied(),
+                };
+                place
+                    .and_then(|p| free.get_mut(p))
+                    .is_some_and(std::mem::take)
             })
             .map(|(_, r)| r)
             .collect();
         if kept.len() < n {
-            tracing::debug!("{} readings of points not asked for", n - kept.len());
+            tracing::debug!("{} readings not asked for", n - kept.len());
         }
         kept
     }
@@ -317,8 +336,64 @@ fn work(inst: &mut Inst, rx: &Receiver<Msg>) {
 /// What a call leaves for the framework to take, from the thread.
 #[derive(Default)]
 struct Left {
+    /// Named by the component, its config not checked yet.
     came: VecDeque<wire::Came>,
+    ready: Option<Came>,
     failed: Option<DriverError>,
+    /// No `idle` before.
+    not_before: Option<Instant>,
+    /// Quick ones in a row.
+    quick: u32,
+}
+
+impl Left {
+    /// What an `idle` that took `took` brought; `asked`: the host wanted it to return.
+    fn idled(&mut self, r: DriverResult<Reply<Done>>, took: Duration, asked: bool) {
+        let before = self.came.len();
+        let failed = match r {
+            Ok(r) => {
+                self.came.extend(r.came);
+                r.result.0.err()
+            }
+            Err(e) => Some(e),
+        };
+        let nothing = failed.is_none() && self.came.len() == before;
+        // an error that was not read yet stays
+        self.failed = failed.or(self.failed.take());
+        if asked {
+            return;
+        }
+        self.quick = match took < BUSY_IDLE {
+            true => self.quick.saturating_add(1),
+            false => 0,
+        };
+        if self.quick > BURST || (nothing && self.quick > 0) {
+            self.not_before = Some(Instant::now() + BUSY_IDLE);
+        }
+    }
+
+    /// The next one that is no known device, still first in the queue.
+    fn next(&mut self, known: Known<'_>) -> Option<&wire::Came> {
+        while self.came.front().is_some_and(|c| known(&c.name)) {
+            self.came.pop_front();
+        }
+        self.came.front()
+    }
+}
+
+/// `c` with its config checked. It may call the config instance.
+fn admit(env: Arc<Env>, c: wire::Came) -> DriverResult<Came> {
+    let point = |e: LinkError| DriverError::Point(e.message);
+    valid_name(&c.name).map_err(point)?;
+    Ok(Came {
+        dev: parse(env, Tier::Dev, &c.config.kind, &c.config.params)
+            .map_err(|e| point(e.into()))?,
+        name: c.name,
+        display: c
+            .display
+            .filter(|d| !d.is_empty())
+            .map(|d| wire::cut(d, MAX_DISPLAY)),
+    })
 }
 
 /// The open connection as the framework holds it.
@@ -396,7 +471,17 @@ impl HostPort {
         let tasks = Arc::new(AtomicBool::new(false));
         let outcomes: Arc<Mutex<Vec<Outcome>>> = Arc::default();
         let (t, o) = (tasks.clone(), outcomes.clone());
-        let opened = worker
+        // From here on the port closes what is opened, also when its caller leaves.
+        let mut port = Self {
+            worker,
+            listens,
+            tasks,
+            left: Arc::default(),
+            outcomes,
+            note: None,
+        };
+        let opened = port
+            .worker
             .call(CAP, Flag::Cut, move |i, op| {
                 let told = Told {
                     tasks: t,
@@ -407,15 +492,6 @@ impl HostPort {
                 told.read::<Done>("open", r)
             })
             .await;
-        // From here on the port closes what was opened, whatever it answered.
-        let mut port = Self {
-            worker,
-            listens,
-            tasks,
-            left: Arc::default(),
-            outcomes,
-            note: None,
-        };
         let reply = opened.ok_or_else(gone)??;
         reply.result.0?;
         port.note = reply.note.map(line);
@@ -523,55 +599,189 @@ impl HostPort {
         std::mem::take(&mut *self.outcomes.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
-    /// The next device that comes. While it waits, the tasks of the driver run. It is dropped
-    /// for every request of the owner, so what the component told is kept in [`Left`].
-    pub async fn arrival(&mut self) -> DriverResult<wire::Came> {
+    /// The next device that comes and is not `known`. While it waits, the tasks of the driver run.
+    /// It is dropped for every request of the owner, so what the component told is kept in
+    /// [`Left`], and a device is checked on the thread of the connection.
+    pub async fn arrival(&mut self, known: Known<'_>) -> DriverResult<Came> {
         loop {
-            {
-                let mut left = self.left.lock().unwrap_or_else(|p| p.into_inner());
-                if let Some(c) = left.came.pop_front() {
+            let (unchecked, not_before) = {
+                let mut left = self.left();
+                if let Some(c) = left.ready.take() {
                     return Ok(c);
                 }
                 if let Some(e) = left.failed.take() {
                     return Err(e);
                 }
+                (left.next(known).is_some(), left.not_before)
+            };
+            if unchecked {
+                self.check_one().await?;
+                continue;
             }
             if !self.listens && !self.has_tasks() {
                 return std::future::pending().await;
             }
-            let begun = Instant::now();
-            let told = Told {
-                tasks: self.tasks.clone(),
-                outcomes: self.outcomes.clone(),
-                names: &[],
-            };
-            let left = self.left.clone();
-            self.worker
-                .call(IDLE + CAP, Flag::Ask, move |i, op| {
-                    let ms = u32::try_from(IDLE.as_millis()).unwrap_or(u32::MAX);
-                    let r = i.runner().and_then(|r| r.idle(op, ms));
-                    let told = Told {
-                        names: i.env.table.diag_extra,
-                        ..told
-                    };
-                    let mut left = left.lock().unwrap_or_else(|p| p.into_inner());
-                    match told.read::<Done>("idle", r) {
-                        Ok(r) => {
-                            left.came.extend(r.came.into_iter().take(wire::MAX_CAME));
-                            left.failed = r.result.0.err();
-                        }
-                        Err(e) => left.failed = Some(e),
-                    }
-                })
-                .await
-                .ok_or_else(gone)?;
-            let nothing = {
-                let left = self.left.lock().unwrap_or_else(|p| p.into_inner());
-                left.came.is_empty() && left.failed.is_none()
-            };
-            if nothing && begun.elapsed() < BUSY_IDLE {
-                tokio::time::sleep(BUSY_IDLE).await;
+            if let Some(t) = not_before {
+                tokio::time::sleep_until(t.into()).await;
             }
+            self.idle().await?;
         }
+    }
+
+    fn left(&self) -> MutexGuard<'_, Left> {
+        self.left.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Check the first of the devices that came.
+    async fn check_one(&self) -> DriverResult<()> {
+        let left = self.left.clone();
+        self.worker
+            .call(CAP, Flag::Ask, move |i, _| {
+                let lock = || left.lock().unwrap_or_else(|p| p.into_inner());
+                let c = {
+                    let mut left = lock();
+                    // a check whose caller left has filled the place
+                    if left.ready.is_some() || left.failed.is_some() {
+                        return;
+                    }
+                    left.came.pop_front()
+                };
+                let Some(c) = c else {
+                    return;
+                };
+                let r = admit(i.env.clone(), c);
+                let mut left = lock();
+                match r {
+                    Ok(c) => left.ready = Some(c),
+                    Err(e) => left.failed = Some(e),
+                }
+            })
+            .await
+            .ok_or_else(gone)
+    }
+
+    async fn idle(&self) -> DriverResult<()> {
+        let told = Told {
+            tasks: self.tasks.clone(),
+            outcomes: self.outcomes.clone(),
+            names: &[],
+        };
+        let left = self.left.clone();
+        self.worker
+            .call(IDLE + CAP, Flag::Ask, move |i, op| {
+                let begun = Instant::now();
+                let ms = u32::try_from(IDLE.as_millis()).unwrap_or(u32::MAX);
+                let r = i.runner().and_then(|r| r.idle(op, ms));
+                let told = Told {
+                    names: i.env.table.diag_extra,
+                    ..told
+                };
+                let r = told.read::<Done>("idle", r);
+                let asked = i.signal.is_asked(op.seq);
+                let mut left = left.lock().unwrap_or_else(|p| p.into_inner());
+                left.idled(r, begun.elapsed(), asked);
+            })
+            .await
+            .ok_or_else(gone)
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    reason = "test code: a failed step fails the test"
+)]
+mod tests {
+    use super::*;
+
+    fn reply(result: DriverResult<()>, came: &[&str]) -> DriverResult<Reply<Done>> {
+        Ok(Reply {
+            result: Done(result),
+            cut: false,
+            outcomes: Vec::new(),
+            came: came
+                .iter()
+                .map(|n| wire::Came {
+                    name: (*n).to_owned(),
+                    config: wire::Config {
+                        kind: String::new(),
+                        params: Value::Null,
+                    },
+                    display: None,
+                })
+                .collect(),
+            note: None,
+            tasks: true,
+        })
+    }
+
+    /// Security: a point has one reading of a poll, whatever the component sends.
+    #[test]
+    fn a_point_is_read_once_in_a_poll() {
+        let ids = ["a", "b", "c"].map(String::from).to_vec();
+        let plan = PlanData {
+            id: 1,
+            ids,
+            dev: Arc::new([]),
+            points: Vec::new(),
+        };
+        let read = |id: &str, n: u64| Reading::untimed(id.into(), Ok(Value::UInt(n)));
+        let broken = || Reading::untimed("x".into(), Err(DriverError::Transport("t".into())));
+        let sent = vec![
+            read("a", 1),
+            read("c", 2),
+            read("c", 3),
+            read("a", 4),
+            read("ghost", 5),
+            broken(),
+            broken(),
+            read("b", 6),
+        ];
+        let kept = plan.own(sent);
+        let ids: Vec<&str> = kept.iter().map(|r| r.point.as_str()).collect();
+        assert_eq!(ids, ["a", "c", "x", "b"]);
+        assert_eq!(kept[1].value.as_ref().unwrap(), &Value::UInt(2));
+    }
+
+    /// Security: an `idle` that returns at once does not run at full speed, whatever it brings.
+    #[test]
+    fn quick_idles_are_paced() {
+        let quick = Duration::from_millis(1);
+        let point = || Err(DriverError::Point("no".into()));
+        for bring in [
+            (|| reply(Ok(()), &["known"])) as fn() -> DriverResult<Reply<Done>>,
+            || reply(Err(DriverError::Device("d".into())), &[]),
+        ] {
+            let mut left = Left::default();
+            for n in 0..=BURST {
+                assert!(left.not_before.is_none(), "{n}");
+                left.idled(bring(), quick, false);
+            }
+            assert!(left.not_before.is_some());
+        }
+        // nothing: at once
+        let mut left = Left::default();
+        left.idled(reply(Ok(()), &[]), quick, false);
+        assert!(left.not_before.is_some());
+        // asked to return, or one that waited
+        let mut left = Left::default();
+        for _ in 0..100 {
+            left.idled(reply(Ok(()), &[]), quick, true);
+            left.idled(reply(Ok(()), &["d"]), BUSY_IDLE, false);
+        }
+        assert!(left.not_before.is_none());
+        // an error waits for its reader
+        let mut left = Left::default();
+        left.idled(reply(point(), &[]), quick, true);
+        left.idled(reply(Ok(()), &[]), quick, true);
+        assert!(left.failed.is_some());
+    }
+
+    #[test]
+    fn a_known_device_is_not_checked() {
+        let mut left = Left::default();
+        left.idled(reply(Ok(()), &["here", "new", "here"]), IDLE, false);
+        assert_eq!(left.next(&|n| n == "here").unwrap().name, "new");
+        assert!(left.next(&|_| true).is_none());
     }
 }

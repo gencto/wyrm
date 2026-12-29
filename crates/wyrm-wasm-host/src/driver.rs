@@ -6,8 +6,9 @@
 //! - the guest computes at most [`Limits::time`] between two calls of the host: fuel and the
 //!   epoch deadline are set again when a host function returns;
 //! - the call ends at its [`Op::end`]. From then on, and from [`Signal::cut`] on, each wait
-//!   returns at once with `cut`, and a guest that goes on calling the host traps [`Limits::time`]
-//!   later. A loop of host calls that never waits ends the same way.
+//!   returns at once with `cut`, and the guest has [`Limits::time`] in all to return, whatever it
+//!   calls. A pure call (`describe`, `check`, `convert`) is cut from its start: it ends within
+//!   [`Limits::time`].
 //!
 //! # Signals
 //! [`Signal`] is the way into a call that runs. `cut` and `asked` name the call by its number, so
@@ -73,6 +74,11 @@ impl Signal {
         self.raise(|r| r.asked = r.asked.max(seq));
     }
 
+    /// Call number `seq` was asked to return.
+    pub fn is_asked(&self, seq: u64) -> bool {
+        self.lock().asked >= seq
+    }
+
     /// Calls of `poll.wait` so far.
     pub fn waits(&self) -> u64 {
         self.lock().waits
@@ -105,7 +111,7 @@ pub(crate) struct DriverCtx {
     signal: Signal,
     limits: Limits,
     op: Op,
-    /// When the guest was first seen to be cut.
+    /// When the call was first seen to be cut; a pure call is from its start.
     cut_at: Option<Instant>,
     logs: u32,
     start: Instant,
@@ -114,7 +120,7 @@ pub(crate) struct DriverCtx {
 impl DriverCtx {
     fn begin(&mut self, op: Op) {
         self.op = op;
-        self.cut_at = None;
+        self.cut_at = (op.seq == 0).then(Instant::now);
         self.logs = 0;
     }
 
@@ -150,20 +156,26 @@ impl DriverCtx {
         }
     }
 
-    /// The guest goes on: `Err` when its time after the end of the call is over too.
-    fn go_on(&mut self) -> wasmtime::Result<()> {
+    /// The guest goes on: how long it may compute now. `Err` when its time after the end of the
+    /// call is over.
+    fn go_on(&mut self) -> wasmtime::Result<Duration> {
         let now = Instant::now();
-        if self.is_cut(&self.signal.lock(), now) {
-            let since = *self.cut_at.get_or_insert(now);
-            if now.saturating_duration_since(since) > self.limits.time {
-                return Err(Trap::Interrupt.into());
-            }
+        if !self.is_cut(&self.signal.lock(), now) {
+            return Ok(self.limits.time);
         }
-        Ok(())
+        let since = *self.cut_at.get_or_insert(now);
+        match self
+            .limits
+            .time
+            .checked_sub(now.saturating_duration_since(since))
+        {
+            Some(left) => Ok(left),
+            None => Err(Trap::Interrupt.into()),
+        }
     }
 }
 
-/// Run one import: `f` on the driver's part, then a fresh time and fuel for the guest.
+/// Run one import: `f` on the driver's part, then fuel and the time it has for the guest.
 fn import<R>(
     mut cx: StoreContextMut<'_, Ctx>,
     f: impl FnOnce(&mut DriverCtx) -> wasmtime::Result<R>,
@@ -174,10 +186,10 @@ fn import<R>(
         .as_mut()
         .ok_or_else(|| wasmtime::Error::msg("wyrm:io outside a driver"))?;
     let r = f(d)?;
-    d.go_on()?;
-    let limits = d.limits;
-    cx.set_fuel(limits.fuel)?;
-    cx.set_epoch_deadline(ticks(&limits));
+    let time = d.go_on()?;
+    let fuel = d.limits.fuel;
+    cx.set_fuel(fuel)?;
+    cx.set_epoch_deadline(ticks(time));
     Ok((r,))
 }
 
@@ -541,6 +553,21 @@ mod tests {
         assert!(c.wait(LONG).cut);
         assert!(c.go_on().is_ok());
         std::thread::sleep(Duration::from_millis(40));
+        assert!(c.go_on().is_err());
+    }
+
+    /// Security: host calls do not give a pure call, or one that is cut, new time.
+    #[test]
+    fn the_time_of_a_cut_call_only_shrinks() {
+        let s = Signal::default();
+        let full = Limits::app(1, 20).time;
+        assert_eq!(ctx(op(1, false), &s).go_on().unwrap(), full);
+        let mut c = ctx(op(1, false), &s);
+        c.begin(Op::pure());
+        std::thread::sleep(Duration::from_millis(8));
+        let left = c.go_on().unwrap();
+        assert!(left <= full - Duration::from_millis(8), "{left:?}");
+        std::thread::sleep(Duration::from_millis(15));
         assert!(c.go_on().is_err());
     }
 
