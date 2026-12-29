@@ -11,7 +11,8 @@
 //!
 //! It needs the two files and nothing else, so for a board copy them there and run
 //! `./driver_boundary --component wyrm_link_mock.wasm`. `--secs <n>` is the length of a CPU
-//! window (10), `--only <word>` runs the cases whose name has the word. Each case runs in a
+//! window (10), `--runs <n>` the runs of
+//! each case, of which the table has the median (3), `--only <word>` runs the cases whose name has the word. Each case runs in a
 //! process of its own and prints one `PERF` line; the table with the ratios comes last.
 
 #![allow(
@@ -24,7 +25,7 @@
 )]
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 use wyrm_bench::{Lat, Perf, Usage};
@@ -52,6 +53,8 @@ wyrm_core::name_enum! {
         Set => "set",
         /// Private memory at rest.
         Memory => "memory",
+        /// The same, with one component for all links: the host compiles it once.
+        Shared => "memory-shared",
         /// From the start of the link to its first value.
         Start => "start",
         /// The start with a tree of 10 000 points.
@@ -153,6 +156,7 @@ fn cases() -> Vec<Case> {
         // more links, each with a component of its own: what one more link adds
         of(What::Memory, 2, 1, 1, 50, 1000),
         of(What::Memory, 4, 1, 1, 50, 1000),
+        of(What::Shared, 4, 1, 1, 50, 1000),
         of(What::Start, 1, 1, 1, 50, 1000),
         of(What::Tree, 1, 1, 10, 1000, 3_600_000),
     ]
@@ -170,20 +174,24 @@ fn private() -> Option<u64> {
             .sum();
         return Some(kib * 1024);
     }
-    // macOS: `<name> [<pid>]: 64-bit    Footprint: 2336 KB (16384 bytes per page)`
-    let out = Command::new("footprint")
-        .args(["-p", &std::process::id().to_string()])
+    // macOS: `Physical footprint:         17.6M`
+    let out = Command::new("vmmap")
+        .args(["-summary", &std::process::id().to_string()])
         .output()
         .ok()?;
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let mut words = text.split("Footprint:").nth(1)?.split_whitespace();
-    let n: f64 = words.next()?.parse().ok()?;
-    let unit = match words.next()? {
-        "KB" => 1024.0,
-        "MB" => 1_048_576.0,
-        "GB" => 1_073_741_824.0,
+    let word = text
+        .split("Physical footprint:")
+        .nth(1)?
+        .split_whitespace()
+        .next()?;
+    let unit = match word.chars().last()? {
+        'K' => 1024.0,
+        'M' => 1_048_576.0,
+        'G' => 1_073_741_824.0,
         _ => 1.0,
     };
+    let n: f64 = word.trim_end_matches(['K', 'M', 'G']).parse().ok()?;
     Some((n * unit) as u64)
 }
 
@@ -256,7 +264,7 @@ async fn run<L: Link>(
             }
             perf.lat(&mut lat)
         }
-        What::Memory => {
+        What::Memory | What::Shared => {
             tokio::time::sleep(Duration::from_secs(5)).await;
             let p = private().map_or(f64::NAN, |b| b as f64 / 1_048_576.0);
             perf.rss(Usage::read().rss_bytes).num("private_mib", p)
@@ -334,7 +342,7 @@ fn child(args: &Args, form: Form, name: &str) {
             Form::Component => {
                 wyrm_link_wasm::set_component_root(PathBuf::from(&args.component));
                 let cfg = |i| DriverConfig {
-                    component: package(i),
+                    component: package(if case.what == What::Shared { 0 } else { i }),
                     memory_mb: 64,
                     call_ms: 2000,
                     tree: tree(),
@@ -351,6 +359,8 @@ struct Args {
     component: String,
     secs: u64,
     only: String,
+    /// Runs of each case; the table has the median of each figure.
+    runs: usize,
     /// `<case> <form>`: this process is one case.
     child: Option<(String, Form)>,
 }
@@ -360,6 +370,7 @@ fn args() -> Args {
         component: String::new(),
         secs: 10,
         only: String::new(),
+        runs: 3,
         child: None,
     };
     let mut it = std::env::args().skip(1);
@@ -369,11 +380,12 @@ fn args() -> Args {
             "--component" => a.component = next(),
             "--secs" => a.secs = next().parse().expect("--secs: a number"),
             "--only" => a.only = next(),
+            "--runs" => a.runs = next().parse().expect("--runs: a number"),
             "--case" => {
                 let name = next();
                 a.child = Some((name, Form::from_name(&next()).expect("a form")));
             }
-            _ => panic!("unknown argument {k}: --component <file> [--secs <n>] [--only <word>]"),
+            _ => panic!("unknown argument {k}: --component <file> [--secs <n>] [--runs <n>] [--only <word>]"),
         }
     }
     assert!(!a.component.is_empty(), "--component <file>");
@@ -407,19 +419,10 @@ fn main() {
             continue;
         }
         for form in Form::ALL.iter() {
-            let out = Command::new(&me)
-                .arg("--component")
-                .arg(&root)
-                .args(["--secs", &a.secs.to_string()])
-                .args(["--case", &name, form.name()])
-                .stderr(std::process::Stdio::inherit())
-                .output()
-                .unwrap();
-            let text = String::from_utf8_lossy(&out.stdout);
-            assert!(out.status.success(), "{name} {}: {text}", form.name());
-            let line = text.lines().find(|l| l.starts_with("PERF")).unwrap_or("");
-            println!("{line}");
-            got.insert(format!("{name}/{}", form.name()), numbers(line));
+            let runs: Vec<BTreeMap<String, f64>> = (0..a.runs.max(1))
+                .map(|_| spawn(&me, &root, &a, &name, *form))
+                .collect();
+            got.insert(format!("{name}/{}", form.name()), median(&runs));
         }
         names.push((c, name));
     }
@@ -427,6 +430,33 @@ fn main() {
         eprintln!("{}: {e}", root.display());
     }
     table(&names, &got);
+}
+
+/// One case in a process of its own: the numbers of its line, which is printed.
+fn spawn(me: &Path, root: &Path, a: &Args, name: &str, form: Form) -> BTreeMap<String, f64> {
+    let out = Command::new(me)
+        .arg("--component")
+        .arg(root)
+        .args(["--secs", &a.secs.to_string()])
+        .args(["--case", name, form.name()])
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{name} {}: {text}", form.name());
+    let line = text.lines().find(|l| l.starts_with("PERF")).unwrap_or("");
+    println!("{line}");
+    numbers(line)
+}
+
+fn median(runs: &[BTreeMap<String, f64>]) -> BTreeMap<String, f64> {
+    let keys = runs.first().into_iter().flat_map(|r| r.keys());
+    keys.map(|k| {
+        let mut v: Vec<f64> = runs.iter().filter_map(|r| r.get(k).copied()).collect();
+        v.sort_by(f64::total_cmp);
+        (k.clone(), v[v.len() / 2])
+    })
+    .collect()
 }
 
 fn table(names: &[(Case, String)], got: &BTreeMap<String, BTreeMap<String, f64>>) {
@@ -463,7 +493,9 @@ fn table(names: &[(Case, String)], got: &BTreeMap<String, BTreeMap<String, f64>>
                 row(&format!("{name} p50 us"), both(name, "p50_us"));
                 row(&format!("{name} p99 us"), both(name, "p99_us"));
             }
-            What::Memory => row(&format!("{name} private MiB"), both(name, "private_mib")),
+            What::Memory | What::Shared => {
+                row(&format!("{name} private MiB"), both(name, "private_mib"))
+            }
             What::Start | What::Tree => {
                 for col in ["start_ms", "first_value_ms", "cpu_ms", "peak_rss_mib"] {
                     row(&format!("{name} {col}"), both(name, col));
@@ -471,18 +503,29 @@ fn table(names: &[(Case, String)], got: &BTreeMap<String, BTreeMap<String, f64>>
             }
         }
     }
-    // the added CPU as `a` a poll and `b` a value, from the case with the most values and the
-    // one with the most polls
-    let most =
-        |f: fn(&(f64, f64, f64)) -> f64| cost.iter().copied().max_by(|a, b| f(a).total_cmp(&f(b)));
-    if let (Some(v), Some(p)) = (most(|c| c.1), most(|c| c.0 / c.1)) {
-        let det = p.0 * v.1 - v.0 * p.1;
-        if det != 0.0 {
-            println!(
-                "\nadded by the component: {:.1} us a poll, {:.2} us a value",
-                (p.2 * v.1 - v.2 * p.1) / det,
-                (p.0 * v.2 - v.0 * p.2) / det
-            );
-        }
+    // the added CPU as a part of a second that is always there, one a poll and one a value
+    if let [one, _, two, three] = cost.as_slice() {
+        let row = |c: &(f64, f64, f64)| [1.0, c.0, c.1];
+        let m = [row(one), row(two), row(three)];
+        let y = [one.2, two.2, three.2];
+        let det = |m: [[f64; 3]; 3]| {
+            m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+                - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+        };
+        // Cramer's rule: column `i` is the measured one
+        let part = |i: usize| {
+            let mut c = m;
+            for (row, y) in c.iter_mut().zip(y) {
+                row[i] = y;
+            }
+            det(c) / det(m)
+        };
+        println!(
+            "\nadded by the component: {:.0} us a second, {:.1} us a poll, {:.2} us a value",
+            part(0),
+            part(1),
+            part(2)
+        );
     }
 }
