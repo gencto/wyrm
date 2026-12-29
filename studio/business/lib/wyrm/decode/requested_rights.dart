@@ -10,8 +10,8 @@ const _udp = 'udp:';
 
 /// The rights a package's manifest asks for (`wyrm-link.json` as plain
 /// JSON): its [capabilities] (`net`, `serial`, `store_mb`, `memory_mb`,
-/// `call_ms`) and its [requester] grants (`{path, level}`). A field of another type
-/// is [Invalid] with its name.
+/// `call_ms`) and its [requester] grants (`{path, level}`). A field of
+/// another type is [Invalid] with its name.
 Decoded<List<RequestedRight>> requestedRightsOf(
   Object? capabilities,
   Object? requester,
