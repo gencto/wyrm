@@ -883,18 +883,21 @@ pause of 50 ms, and so is every one after 32 quick ones in a row, whatever they 
 link asks for fewer at a time until the calls are fast again. A config that is too slow alone is asked for
 twice more after the others, with a pause, and only then refused, with the reason. A link may lose 30 times
 `call_ms` like this: calls that failed, and what the others take over their share, which is `call_ms` for
-256 configs. So the whole time of a load is bounded by its number of configs. A tenth of the time that passes
+256 configs. It is never more than 60 s. So the whole time of a load is bounded by its number of configs. A tenth of the time that passes
 is given back. When it is spent there is no answer, and that is never kept as the error of a node
 (`Refused::NoAnswer`): an action answers `busy`, and a load fails as a whole, is made once more after 5 s,
-and then the link does not start.
+and then the link does not start. The broker does not start it again by itself: a person does, or the next
+start of the broker. Until the start has ended it holds one of the turns in which the broker starts links,
+and a stop of the link waits for it. The worst case with the default `call_ms` is about two minutes, and 8 ms
+more for each config and load.
 
 **A stop that is not one.** `DynFramework::stop` says whether every task of the framework has ended. If one
 has not, the driver object of that link is not given to another link. It says no as well when the caller of an
 action left while tasks were on their way in or out of the tree.
 
 **Open, small:** `ParamsReach` reads `net` and `component` from the connections of a framework driver too,
-so a driver with params of these names shows entries that open nothing. `~meta.cfg` follows the flag
-`secret` of the running version of a component, so an update that drops the flag shows the stored value.
+so a driver with params of these names shows entries that open nothing. How `~meta.cfg`
+treats a param whose flags differ between two versions of a component is to be settled.
 
 **What breaks.** Nothing that is installed. `?` still makes a `LinkError` from a
 `zenoh::Error`, which is a boxed error, so now from any boxed error. A driver crate that names `wyrm_link_sdk::driver::params` in

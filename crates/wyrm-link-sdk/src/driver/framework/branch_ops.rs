@@ -109,7 +109,10 @@ pub(super) fn import_params(
         }
     }
     lvl.parse(&resolved, &Value::Map(check))
-        .map_err(|e| bad(e.into()))?;
+        .map_err(|e| match e {
+            Refused::Config(e) => bad(e),
+            Refused::NoAnswer(e) => e,
+        })?;
     if multi_kind(lvl) {
         m.insert("kind".into(), Value::Str(resolved));
     }
@@ -905,4 +908,35 @@ fn drop_known(node: &mut Node, known: &dyn Fn(&str) -> bool, skipped: &mut Vec<S
         drop_known(c, known, skipped);
         true
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A level of a component that does not answer.
+    struct Silent;
+
+    impl Lvl for Silent {
+        fn kinds(&self) -> Vec<Kind> {
+            Vec::new()
+        }
+        fn kind_schema(&self, _: &str) -> Result<Vec<ParamSpec>> {
+            Ok(Vec::new())
+        }
+        fn parse(&self, _: &str, _: &Value) -> std::result::Result<CfgRef, Refused> {
+            Err(Refused::NoAnswer(LinkError::new(Status::Busy, "silent")))
+        }
+        fn all_secret_names(&self) -> Vec<&'static str> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn no_answer_is_not_a_wrong_config() {
+        let e = import_params(&Silent, "c", &Map::new(), &mut Vec::new()).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (Status::Busy, "silent"));
+        let raw = Value::Map(Map::new());
+        assert!(Slot::parse(&Silent, raw).is_err_and(|e| e.status == Status::Busy));
+    }
 }

@@ -29,6 +29,8 @@ const MAX_DEFAULTS: usize = 4 << 10;
 /// there is no answer until a part of it is given back, one second for each [`GIVEN_BACK`]. So a
 /// load of thousands of points does not wait `call_ms` for each, however the component spreads it.
 const LOST: u32 = 30;
+/// And never more than this: a start that waits holds a turn of the broker, and a stop waits for it.
+const MOST_LOST: Duration = Duration::from_secs(60);
 const GIVEN_BACK: u32 = 10;
 /// A config whose check ran out of time alone is asked for again after the others, and after each
 /// of these pauses: the machine may have been busy.
@@ -307,6 +309,10 @@ fn check_actions(all: &[wire::ActionDef]) -> Result<()> {
         .try_for_each(|a| check_action_name(&a.name).map_err(|e| refuse(e.msg)))
 }
 
+fn read_describe(bytes: &[u8]) -> Result<wire::Describe> {
+    wire::decode("describe", bytes, wire::MAX_DESCRIBE)
+}
+
 /// Everything of `d` within its bounds; texts for people are cut to theirs.
 fn check(d: &mut wire::Describe) -> Result<()> {
     segment("name", &d.name)?;
@@ -539,7 +545,7 @@ impl ConfigSide {
         let back = now.saturating_duration_since(self.since) / GIVEN_BACK;
         self.lost = self.lost.saturating_sub(back);
         self.since = now;
-        self.lost < call * LOST
+        self.lost < (call * LOST).min(MOST_LOST)
     }
 
     /// A call for `n` configs took `took` of `most`.
@@ -691,7 +697,7 @@ impl Env {
             told = ask();
         }
         let (runner, told) = told.map_err(|e| LinkError::internal(trap(&e)))?;
-        let told: wire::Describe = wire::decode("describe", &told, wire::MAX_DESCRIBE)?;
+        let told = read_describe(&told)?;
         let names = Names {
             package: package.to_owned(),
         };
@@ -1170,9 +1176,31 @@ mod tests {
                 "{n} calls of {took:?}"
             );
         }
+        // a long `call_ms` does not give more than a minute
+        let mut s = side();
+        s.lost = MOST_LOST;
+        assert!(!s.may_call(Duration::from_secs(10)));
         // full batches within the time of a call, or one config that is fast
         assert_eq!(calls(wire::MAX_CHECK, call), 10_000);
         assert_eq!(calls(1, Duration::from_millis(5)), 10_000);
+    }
+
+    /// Security: `describe` as a whole is far smaller than another answer.
+    #[test]
+    fn a_long_describe_is_refused() {
+        let with = |n: usize| {
+            let mut d = described(round(0));
+            d.version = String::new();
+            let len = wire::encode(&d).len();
+            // the length of a text of this size takes 4 bytes more
+            d.version = "x".repeat(n - len - 4);
+            let bytes = wire::encode(&d);
+            assert_eq!(bytes.len(), n);
+            read_describe(&bytes)
+        };
+        assert!(with(wire::MAX_DESCRIBE).is_ok());
+        let e = with(wire::MAX_DESCRIBE + 1).unwrap_err();
+        assert!(e.message.contains("at most"), "{e:?}");
     }
 
     #[test]

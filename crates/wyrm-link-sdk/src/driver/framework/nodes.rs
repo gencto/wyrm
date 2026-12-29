@@ -982,6 +982,9 @@ mod tests {
     /// A driver whose poll takes its thread for 5 s.
     struct Stuck;
 
+    /// Owners that ran: each opens at once.
+    static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
     impl Driver for Stuck {
         const NAME: &'static str = "stuck";
         const VERSION: &'static str = "0.1.0";
@@ -992,6 +995,7 @@ mod tests {
         type Plan = Vec<PointId>;
 
         async fn open(_: &Nil) -> std::result::Result<(), DriverError> {
+            OPENED.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
         async fn ping(_: &mut (), _: &Nil) -> std::result::Result<(), DriverError> {
@@ -1074,6 +1078,43 @@ mod tests {
             assert!(c.joined.0);
         }
         assert!(left > 0, "a new plan was left");
+        c.stop().await;
+
+        // and of a start: no owner ran, or it is told. Nobody subscribes, so
+        // nothing is polled and a stop is quick
+        let Value::Map(mut quiet) = tree.clone() else {
+            unreachable!("a map")
+        };
+        quiet.insert("poll_unsubscribed".into(), Value::Bool(false));
+        let mut c = Core::start(erased::<Stuck>(), Tree(Value::Map(quiet)), h.ctx().clone())
+            .await
+            .unwrap();
+        for polls in 1.. {
+            c.tear_down("c").await;
+            c.joined = Joined(true);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let before = OPENED.load(Ordering::SeqCst);
+            let done = {
+                let mut f = Box::pin(c.bring_up("c"));
+                let mut done = false;
+                for _ in 0..polls {
+                    done = futures_util::poll!(&mut f).is_ready();
+                    if done {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                done
+            };
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let ran = OPENED.load(Ordering::SeqCst) > before;
+            let in_tree = c.conns["c"].run.is_some();
+            assert!(in_tree || !ran || !c.joined.0, "after {polls} polls");
+            if done {
+                assert!(in_tree && c.joined.0);
+                break;
+            }
+        }
         c.stop().await;
         h.stop().await;
     }
