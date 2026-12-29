@@ -798,8 +798,9 @@ which needs no `host`.
 
 **One gate for a restore.** `Control::new_reach_of` shows what the links of a backup open and the links
 here do not: the host (ADR 0085), grants, network and serial ports. All of it counts as had only by the
-same link with the same driver, package version and files. A backup of the packages alone is refused when
-it has other files for a version that is installed here.
+same link with the same driver, package version and files. The packages of a backup must be the
+versions of the registry that is in place after the restore, with the same files when that is the one
+here, or the restore is refused. A component is put in place for links only with its record.
 
 **Known limits.** Values of a subscription that the app ends inside `on_values` are still in that call.
 Closing a watched handle waits until its copy is closed: microseconds, at most 1 s when the runtime
