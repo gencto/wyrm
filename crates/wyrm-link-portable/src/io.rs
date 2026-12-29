@@ -1143,7 +1143,7 @@ impl IoTable {
         let port = self.port(p)?;
         check_settings(s)?;
         let known = std::mem::replace(&mut port.known, false);
-        let old = Some(port.settings).filter(|_| known);
+        let old = known.then_some(port.settings);
         let tty = &mut port.tty;
         let set = |r: serialport::Result<()>| r.map_err(|e| serial_error("settings", &e));
         if old.map(|o| o.baud) != Some(s.baud) {
