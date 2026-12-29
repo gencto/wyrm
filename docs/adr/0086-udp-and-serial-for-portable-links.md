@@ -867,16 +867,17 @@ writable, choices, attributes, profile and display name are taken. A trap, an an
 read and a call over its bound are transport errors: the connection opens again on a new instance, and
 the other connections do not notice. After a `check` that ran out of time no other is made for 10 s.
 
-**What breaks.** Nothing that is installed. A driver crate that names `wyrm_link_sdk::driver::params` in
+**What breaks.** Nothing that is installed. `?` still makes a `LinkError` from a
+`zenoh::Error`, which is a boxed error, so now from any boxed error. A driver crate that names `wyrm_link_sdk::driver::params` in
 its own macros sees the traits come from `wyrm-driver-api`.
 
 ### What was measured in step 2
 
 `links/mock/examples/driver_boundary.rs`: the framework with `mockdev` compiled in ("native")
-against the same framework with `mockdev` as a component, each case in a process of its own, median of
-three runs. "Native" is a link **in the broker**, not the process form of the gates: a process also
-pays for its own runtime (3.9 MB) and a TLS session for each value. So a ratio here is stricter than
-the gate's. No board was measured in this step.
+against the same framework with `mockdev` as a component, each case in a process of its own.
+The Mac figures are medians of three runs; the memory table and the ARMv7 run are one run each. "Native" is a link **in the broker**, not the process form of the gates: a process also
+pays for its own runtime (3.9 MB) and a TLS session for each value. So a ratio here should be
+stricter than the gate's, but the process form was not measured. No board was measured in this step.
 
 Mac (M4 Max, a machine in use), CPU of the whole process in ms per second, and times:
 
@@ -919,18 +920,38 @@ of the private memory is pages of the program itself, mostly the compiler's.
 
 | Gate | Reading |
 |---|---|
-| CPU at most 1.5 times | Holds for groups of 100 points from 1 000 values a second. It does **not** hold against the native form for groups of one point, or at 500 values a second. What the component adds is a cost of each poll, not of each value. Against the process form it is not measured |
-| 1.5 MB for a link with one connection | Holds for each further link of a protocol (1.0). The first link of a protocol is over it (1.9), and the first component of a broker costs 8.1 more once. The process form takes about 3.9 |
+| CPU at most 1.5 times | Against the native form: holds for groups of 100 points from 1 000 values a second, and does **not** hold for groups of one point or at 500 values a second. On 64-bit hosts the component adds a cost of each poll and little for each value. Against the process form, which the gate names, it is not measured |
+| 1.5 MB for a link with one connection | **Not met as it is written** for a link that brings a component of its own (1.9), and one link for a protocol is a usual case. Met by each further link of the package (1.0). The first component of a broker costs 8.1 more once. The process form takes about 3.9 for each link |
 | First value at most 5 s later | Holds here (about 0.2 s, nearly all of it the compile). A board decides |
 | No poll missed | Holds |
 
 On ARMv7 the bench ran under emulation: the component works in the interpreter, no poll was missed.
-Its times say nothing about a board, but the ratios (CPU 2.4 to 4.6 times the native form, a first
-value after 2.4 s) warn that the CPU gate of the BPI-M2U is at risk for groups of many points: there a
-value costs more than a poll.
+Its times say nothing about a board, but the ratios (CPU 2.4 to 4.6 times the native form) warn that the
+CPU gate of the BPI-M2U is at risk. In the interpreter the cost of a value counts too (about 54 µs
+beside 119 µs for a poll, emulated), so the values make most of the cost of a group of 100. A tree of
+10 000 points had its first value after 15.0 s, native after 3.3 s.
 
-**Reading.** On 64-bit hosts the boundary alone does not fail. Two figures decide the next step, and only boards give
-them: CPU against the process form for small groups, and memory on a Pi 4B and a BPI-M2U.
+**Reading.** The boundary works and misses no poll, but it is not free: the memory gate is not met by the
+first link of a protocol, and the CPU gate is open for small groups. Neither is a reason to stop: 1.9 MiB
+is half of what the process form takes, and 25 to 66 µs a poll is 0.3 to 0.7 % of a core at 100 polls a
+second. The recommendation is to run the bench on the two boards before step 3 starts, and to set the
+gates again.
+
+**What the board run decides.** The bench has no process form. A ratio to the native form at or below the
+gate is evidence for a pass, if the process form costs no less than the native one. A ratio above it is
+open until step 3 measures the process form. A failure on the BPI-M2U only keeps the process package on
+ARMv7 (see "Gates"); the Pi 4B decides whether to go on.
+
+**Gates, proposed again (the owner sets them):**
+
+| Gate | Pi 4B | BPI-M2U |
+|---|---|---|
+| CPU against the process form, groups of 10 points and more | at most 1.5 times | at most 3 times, and under 25 % of a core at 500 points per second |
+| CPU the component adds to a poll, groups under 10 points | at most 0.5 ms | none: the process package stays |
+| Private memory, a further link of a package | at most 1.5 MB | at most 1.5 MB |
+| Private memory, the first link of a package | at most 2.5 MB | at most 2.5 MB |
+| Private memory, the first component of a broker, once | at most 12 MB | at most 12 MB |
+| First value, polls missed | as before | as before |
 
 **The bench on a board.** Build the component on any host and the program with the toolchain stage of
 `deploy/docker/Dockerfile` (`linux/arm64` and `aarch64-unknown-linux-gnu`, or `linux/arm/v7` and

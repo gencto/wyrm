@@ -163,7 +163,7 @@ messenger and history sync apps check the same.
   framework), `modbus`, `mqtt`, `agent`, `wasm`, `app` (a portable link on a
   WASM component, section 9) and `portable-echo` (the example portable link,
   native). Install them with *from Driver*. A released `wyrmd` has none of them
-  but `agent`, `wasm` and `app` (ADR 0083): `mockdev`, `modbus` and `mqtt` run
+  but `agent`, `wasm`, `app` and `driver` (ADR 0083, 0086): `mockdev`, `modbus` and `mqtt` run
   from their packages, and `mock` and `portable-echo` are only in a build from
   the sources. A link of `wyrmd.json5` whose driver is in neither does not start:
   its state is `failed` and `sys/not_running` says why. The broker and its other
