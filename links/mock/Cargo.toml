@@ -50,6 +50,10 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 # `mockdev` as a component (ADR 0086)
 wyrm-link-wasm.workspace = true
 wit-component.workspace = true
+# `examples/driver_boundary.rs`, the bench of ADR 0086
+wyrm-bench.workspace = true
+wyrm-malloc.workspace = true
+wyrm-wasm-host.workspace = true
 
 [[bin]]
 name = "wyrm-link-mockdev"

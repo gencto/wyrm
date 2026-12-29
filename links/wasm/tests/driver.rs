@@ -365,7 +365,7 @@ async fn a_component_that_needs_a_socket_is_refused() {
         return;
     }
     let params = map(&[("component", "tcp".into())]);
-    let e = DriverLink::check_tree(&params).err().expect("refused");
+    let e = DriverLink::check_tree(&params).expect_err("refused");
     assert!(e.message.contains("wyrm:io/tcp"), "{e:?}");
     // the honest one loads
     let params = map(&[("component", "testdev".into())]);

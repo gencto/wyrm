@@ -7560,12 +7560,15 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wit-component 0.263.0",
+ "wyrm-bench",
  "wyrm-core",
  "wyrm-driver-api",
  "wyrm-link-guest",
  "wyrm-link-io",
  "wyrm-link-sdk",
  "wyrm-link-wasm",
+ "wyrm-malloc",
+ "wyrm-wasm-host",
  "zenoh",
 ]
 
