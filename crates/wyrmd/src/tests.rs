@@ -725,12 +725,19 @@ fn every_text_field_of_the_config_is_shown_or_masked_on_purpose() {
                 "{path} ({ty}) holds text: add it to CONFIG_SHOWN (it never holds a secret) \
                      or to CONFIG_MASKED"
             );
+            // the texts under the names of a map
+            let values = format!("{path}.*");
+            if ty.contains("BTreeMap<String,") && listed(&values) {
+                found.insert(values);
+            }
             found.insert(path);
         }
     }
     // the one enum with fields: an entry of `backups.send_links`
-    let sections = sources[1];
-    let entry = &sections[sections.find("pub enum SendLinkEntry {").unwrap()..];
+    let sections = sources
+        .iter()
+        .find_map(|s| Some(&s[s.find("pub enum SendLinkEntry {")?..]));
+    let entry = sections.unwrap();
     let entry = &entry[..entry.find("\n}").unwrap()];
     let inner: Vec<&str> = entry
         .lines()

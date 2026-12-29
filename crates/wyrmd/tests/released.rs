@@ -125,11 +125,15 @@ async fn a_backup_with_a_built_in_driver_is_restored_onto_its_package() {
     let id = backup_id(made);
     backup_done(&env, &id).await;
     let file = download_backup(&c, &id, 16 << 20).await;
-    let restore = async |c: &wyrm_client::WyrmClient| {
-        let args = args_map(&[("file", Value::Bytes(file.clone())), ("id", "copy".into())]);
+    let restore = async |c: &wyrm_client::WyrmClient, accept: bool| {
+        let args = args_map(&[
+            ("file", Value::Bytes(file.clone())),
+            ("id", "copy".into()),
+            ("accept", Value::Bool(accept)),
+        ]);
         install_outcome(c.invoke_one(&links, "install_backup", args).await.unwrap())
     };
-    let (ok, said) = restore(&c).await;
+    let (ok, said) = restore(&c, true).await;
     assert!(
         !ok && said.contains("runs from the package modbus"),
         "{said}"
@@ -150,8 +154,15 @@ async fn a_backup_with_a_built_in_driver_is_restored_onto_its_package() {
     .unwrap();
     let env = Env::start_in(&dir, &fields).await;
     let c = slow_client(&env).await;
-    for what in ["installed", "replaced"] {
-        let (ok, said) = restore(&c).await;
+    // it was in the broker; as a process it needs ports, and that is shown (ADR 0085)
+    let (ok, said) = restore(&c, false).await;
+    assert!(
+        !ok && said.contains("serial ports of this host; binding a TCP port"),
+        "{said}"
+    );
+    // over the link it made there is nothing new to accept
+    for (what, accept) in [("installed", true), ("replaced", false)] {
+        let (ok, said) = restore(&c, accept).await;
         assert!(ok && said.contains(&format!("link copy {what}")), "{said}");
         let def = env.ctl.registry().links["copy"].clone();
         assert_eq!(
