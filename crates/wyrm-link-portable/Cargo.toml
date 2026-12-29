@@ -15,7 +15,11 @@ wyrm-link-api.workspace = true
 thiserror.workspace = true
 wyrm-link-sdk.workspace = true
 wyrm-client.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "net", "io-util"] }
+# datagrams and serial ports of apps (ADR 0086)
+socket2.workspace = true
+serialport = { version = "4.10", default-features = false }
+tokio-serial = { version = "5.4", default-features = false }
 tracing.workspace = true
 hex.workspace = true
 zeroize.workspace = true

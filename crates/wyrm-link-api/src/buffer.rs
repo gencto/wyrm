@@ -4,12 +4,14 @@
 //! [`Command`]s. The runtime applies them after the event returns, and drops them all when the event
 //! fails. The type is owned and `'static`, so a WASM host can keep it in its `Store`.
 
+use core::net::IpAddr;
 use std::collections::{HashMap, HashSet};
 
 use wyrm_core::keyspace;
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Sample, Status, Value};
 
-use crate::{AppError, ConnId, Dot, Host, Level, ReqId, SubId, TimerId};
+use crate::io::{Datagram, Handle, ModemLines, PortId, SerialSettings, SockId, UdpOptions};
+use crate::{no_serial, no_udp, AppError, ConnId, Dot, Host, Level, ReqId, SubId, TimerId};
 
 fn exhausted(what: &str) -> AppError {
     AppError::new(Status::ResourceExhausted, what)
@@ -129,7 +131,114 @@ pub trait Services {
             "random_bytes: this host has no random source",
         ))
     }
-    /// The instance is gone: close every connection it opened.
+    /// Monotonic clock, microseconds from an unspecified start.
+    fn monotonic_us(&self) -> u64 {
+        self.now_us()
+    }
+
+    // datagrams, serial ports and readiness (ADR 0086): as the methods of [`Host`] with the
+    // same names; the buffer passes them on
+    fn udp_bind(&mut self, _o: &UdpOptions) -> Result<SockId, AppError> {
+        Err(no_udp())
+    }
+    fn udp_local_addr(&mut self, _s: SockId) -> Result<(IpAddr, u16), AppError> {
+        Err(no_udp())
+    }
+    fn udp_route(&mut self, _addr: IpAddr) -> Result<IpAddr, AppError> {
+        Err(no_udp())
+    }
+    fn udp_resolve(&mut self, _host: &str, _timeout_ms: u32) -> Result<Vec<IpAddr>, AppError> {
+        Err(no_udp())
+    }
+    fn udp_send(
+        &mut self,
+        _s: SockId,
+        _addr: IpAddr,
+        _port: u16,
+        _data: &[u8],
+    ) -> Result<(), AppError> {
+        Err(no_udp())
+    }
+    fn udp_recv(
+        &mut self,
+        _s: SockId,
+        _max: u32,
+        _timeout_ms: u32,
+    ) -> Result<Option<Datagram>, AppError> {
+        Err(no_udp())
+    }
+    fn udp_join(
+        &mut self,
+        _s: SockId,
+        _group: IpAddr,
+        _local: Option<IpAddr>,
+    ) -> Result<(), AppError> {
+        Err(no_udp())
+    }
+    fn udp_leave(
+        &mut self,
+        _s: SockId,
+        _group: IpAddr,
+        _local: Option<IpAddr>,
+    ) -> Result<(), AppError> {
+        Err(no_udp())
+    }
+    fn udp_multicast(&mut self, _s: SockId, _ttl: u8, _loopback: bool) -> Result<(), AppError> {
+        Err(no_udp())
+    }
+    fn udp_close(&mut self, _s: SockId) {}
+    fn serial_names(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+    fn serial_open(&mut self, _name: &str, _s: &SerialSettings) -> Result<PortId, AppError> {
+        Err(no_serial())
+    }
+    fn serial_configure(&mut self, _p: PortId, _s: &SerialSettings) -> Result<(), AppError> {
+        Err(no_serial())
+    }
+    fn serial_write(&mut self, _p: PortId, _data: &[u8], _timeout_ms: u32) -> Result<(), AppError> {
+        Err(no_serial())
+    }
+    fn serial_recv(
+        &mut self,
+        _p: PortId,
+        _max: u32,
+        _timeout_ms: u32,
+        _gap_us: u32,
+    ) -> Result<Vec<u8>, AppError> {
+        Err(no_serial())
+    }
+    fn serial_clear(&mut self, _p: PortId, _input: bool, _output: bool) -> Result<(), AppError> {
+        Err(no_serial())
+    }
+    fn serial_set_lines(
+        &mut self,
+        _p: PortId,
+        _rts: Option<bool>,
+        _dtr: Option<bool>,
+    ) -> Result<(), AppError> {
+        Err(no_serial())
+    }
+    fn serial_lines(&mut self, _p: PortId) -> Result<ModemLines, AppError> {
+        Err(no_serial())
+    }
+    fn serial_break(&mut self, _p: PortId, _ms: u32) -> Result<(), AppError> {
+        Err(no_serial())
+    }
+    fn serial_close(&mut self, _p: PortId) {}
+    fn watch(&mut self, _h: Handle) -> Result<(), AppError> {
+        Err(AppError::new(
+            Status::NotSupported,
+            "watch: this host has none",
+        ))
+    }
+    fn unwatch(&mut self, _h: Handle) {}
+    /// An `on_ready` for `h` is about to be given to the app: `false` when the handle was closed
+    /// or the app took its watch back meanwhile. The watch is used up either way.
+    fn take_ready(&mut self, _h: Handle) -> bool {
+        false
+    }
+    /// The instance is gone: close every connection, socket and port it opened.
     fn close_all(&mut self) {}
 }
 
@@ -184,6 +293,8 @@ pub struct BufferHost {
     counts: Counts,
     next_id: u64,
     site_prefix: String,
+    /// Values the current event carries ([`BufferHost::set_values`]), at least 1.
+    values: usize,
     // per-event state
     cmds: Vec<Command>,
     failed: Option<AppError>,
@@ -211,6 +322,7 @@ impl BufferHost {
             counts,
             next_id,
             site_prefix,
+            values: 1,
             cmds: Vec::new(),
             failed: None,
             added_timers: HashSet::new(),
@@ -247,6 +359,12 @@ impl BufferHost {
         self.counts = counts;
     }
 
+    /// The next event carries `n` values ([`crate::App::on_values`]): it may give the commands
+    /// that `n` events of one value could.
+    pub fn set_values(&mut self, n: usize) {
+        self.values = n.max(1);
+    }
+
     pub fn services_mut(&mut self) -> &mut dyn Services {
         &mut *self.services
     }
@@ -263,7 +381,7 @@ impl BufferHost {
 
     /// Room for one more command. At the cap the event is marked failed and the caller drops its command.
     fn room(&mut self) -> Result<(), AppError> {
-        if self.cmds.len() >= self.limits.max_commands {
+        if self.cmds.len() >= self.limits.max_commands.saturating_mul(self.values) {
             let e = exhausted("too many commands in one event");
             self.fail(e.clone());
             return Err(e);
@@ -558,6 +676,129 @@ impl Host for BufferHost {
             ));
         }
         self.services.random_bytes(n)
+    }
+
+    fn monotonic_us(&self) -> u64 {
+        self.services.monotonic_us()
+    }
+    fn udp_bind(&mut self, o: &UdpOptions) -> Result<SockId, AppError> {
+        self.services.udp_bind(o)
+    }
+
+    fn udp_local_addr(&mut self, s: SockId) -> Result<(IpAddr, u16), AppError> {
+        self.services.udp_local_addr(s)
+    }
+
+    fn udp_route(&mut self, addr: IpAddr) -> Result<IpAddr, AppError> {
+        self.services.udp_route(addr)
+    }
+
+    fn udp_resolve(&mut self, host: &str, timeout_ms: u32) -> Result<Vec<IpAddr>, AppError> {
+        self.services.udp_resolve(host, timeout_ms)
+    }
+
+    fn udp_send(
+        &mut self,
+        s: SockId,
+        addr: IpAddr,
+        port: u16,
+        data: &[u8],
+    ) -> Result<(), AppError> {
+        self.services.udp_send(s, addr, port, data)
+    }
+
+    fn udp_recv(
+        &mut self,
+        s: SockId,
+        max: u32,
+        timeout_ms: u32,
+    ) -> Result<Option<Datagram>, AppError> {
+        self.services.udp_recv(s, max, timeout_ms)
+    }
+
+    fn udp_join(
+        &mut self,
+        s: SockId,
+        group: IpAddr,
+        local: Option<IpAddr>,
+    ) -> Result<(), AppError> {
+        self.services.udp_join(s, group, local)
+    }
+
+    fn udp_leave(
+        &mut self,
+        s: SockId,
+        group: IpAddr,
+        local: Option<IpAddr>,
+    ) -> Result<(), AppError> {
+        self.services.udp_leave(s, group, local)
+    }
+
+    fn udp_multicast(&mut self, s: SockId, ttl: u8, loopback: bool) -> Result<(), AppError> {
+        self.services.udp_multicast(s, ttl, loopback)
+    }
+
+    fn udp_close(&mut self, s: SockId) {
+        self.services.udp_close(s)
+    }
+
+    fn serial_names(&mut self) -> Vec<String> {
+        self.services.serial_names()
+    }
+
+    fn serial_open(&mut self, name: &str, s: &SerialSettings) -> Result<PortId, AppError> {
+        self.services.serial_open(name, s)
+    }
+
+    fn serial_configure(&mut self, p: PortId, s: &SerialSettings) -> Result<(), AppError> {
+        self.services.serial_configure(p, s)
+    }
+
+    fn serial_write(&mut self, p: PortId, data: &[u8], timeout_ms: u32) -> Result<(), AppError> {
+        self.services.serial_write(p, data, timeout_ms)
+    }
+
+    fn serial_recv(
+        &mut self,
+        p: PortId,
+        max: u32,
+        timeout_ms: u32,
+        gap_us: u32,
+    ) -> Result<Vec<u8>, AppError> {
+        self.services.serial_recv(p, max, timeout_ms, gap_us)
+    }
+
+    fn serial_clear(&mut self, p: PortId, input: bool, output: bool) -> Result<(), AppError> {
+        self.services.serial_clear(p, input, output)
+    }
+
+    fn serial_set_lines(
+        &mut self,
+        p: PortId,
+        rts: Option<bool>,
+        dtr: Option<bool>,
+    ) -> Result<(), AppError> {
+        self.services.serial_set_lines(p, rts, dtr)
+    }
+
+    fn serial_lines(&mut self, p: PortId) -> Result<ModemLines, AppError> {
+        self.services.serial_lines(p)
+    }
+
+    fn serial_break(&mut self, p: PortId, ms: u32) -> Result<(), AppError> {
+        self.services.serial_break(p, ms)
+    }
+
+    fn serial_close(&mut self, p: PortId) {
+        self.services.serial_close(p)
+    }
+
+    fn watch(&mut self, h: Handle) -> Result<(), AppError> {
+        self.services.watch(h)
+    }
+
+    fn unwatch(&mut self, h: Handle) {
+        self.services.unwatch(h)
     }
 
     fn log(&mut self, level: Level, msg: &str) {

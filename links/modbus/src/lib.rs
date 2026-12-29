@@ -81,6 +81,7 @@ use tracing::debug;
 use wyrm_core::decode::{by_name, Record};
 use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
+use wyrm_link_api::serial::serial_path_ok;
 use wyrm_link_sdk::driver::params::{field, normalize, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
@@ -520,74 +521,6 @@ impl Params for Point {
             );
         }
         m
-    }
-}
-
-/// Only serial device paths may be opened: a `config` user must not make
-/// the link open another device file (some have side effects on open).
-pub(crate) fn serial_path_ok(p: &str) -> bool {
-    if p.contains("..") || p.contains('\0') {
-        return false;
-    }
-    let com = |s: &str| {
-        s.strip_prefix("COM")
-            .is_some_and(|n| !n.is_empty() && n.len() <= 3 && n.bytes().all(|b| b.is_ascii_digit()))
-    };
-    if cfg!(windows) {
-        return com(p) || p.strip_prefix(r"\\.\").is_some_and(com);
-    }
-    let Some(rest) = p.strip_prefix("/dev/") else {
-        return false;
-    };
-    let name_ok = |s: &str| {
-        !s.is_empty()
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':'))
-    };
-    // Known serial port names only: not `/dev/tty` (the controlling
-    // terminal), `/dev/ttyN` (consoles) or `/dev/ttyprintk` (kernel log).
-    let numbered = |s: &str, prefixes: &[&str]| {
-        prefixes.iter().any(|pre| {
-            s.strip_prefix(pre).is_some_and(|n| {
-                !n.is_empty() && n.len() <= 3 && n.bytes().all(|b| b.is_ascii_digit())
-            })
-        })
-    };
-    const LINUX: &[&str] = &[
-        "ttyS",
-        "ttyUSB",
-        "ttyACM",
-        "ttyAMA",
-        "ttyTHS",
-        "ttyXRUSB",
-        "ttymxc",
-        "ttyO",
-        "ttySAC",
-        "ttyLP",
-        "ttyGS",
-        "rfcomm",
-        "ttySC",
-        "ttyM",
-        "ttyMXUSB",
-        "ttyMI",
-        "ttyRP",
-        "ttyXR",
-        "ttyCH343USB",
-        "ttyHS",
-        "ttyMSM",
-    ];
-    match rest.split_once('/') {
-        None => {
-            numbered(rest, LINUX)
-                || ["tty.", "cu."]
-                    .iter()
-                    .any(|pre| rest.strip_prefix(pre).is_some_and(name_ok))
-        }
-        Some(("serial", sub)) => match sub.split_once('/') {
-            Some(("by-id" | "by-path", name)) => name_ok(name),
-            _ => false,
-        },
-        Some(_) => false,
     }
 }
 
@@ -1850,63 +1783,6 @@ mod null_tests {
         };
         assert_eq!(point(None).ok(), Some(DType::Binary));
         assert_eq!(point(Some(Value::Null)).ok(), Some(DType::Binary));
-    }
-}
-
-#[cfg(test)]
-mod serial_tests {
-    use super::serial_path_ok;
-
-    #[test]
-    #[cfg(not(windows))]
-    fn only_serial_device_paths() {
-        for ok in [
-            "/dev/ttyUSB0",
-            "/dev/ttyS1",
-            "/dev/ttyAMA0",
-            "/dev/cu.usbserial-1410",
-            "/dev/tty.usbmodem14101",
-            "/dev/rfcomm0",
-            // industrial gateways and SoC UARTs (Linux)
-            "/dev/ttySC0",
-            "/dev/ttyM0",
-            "/dev/ttyMXUSB3",
-            "/dev/ttyMI1",
-            "/dev/ttyRP12",
-            "/dev/ttyXR0",
-            "/dev/ttyCH343USB0",
-            "/dev/ttyHS1",
-            "/dev/ttyMSM0",
-            "/dev/serial/by-id/usb-FTDI_FT232R-if00-port0",
-            "/dev/serial/by-path/pci-0000:00:14.0-usb-0:2:1.0-port0",
-        ] {
-            assert!(serial_path_ok(ok), "{ok}");
-        }
-        for bad in [
-            "/dev/watchdog",
-            "/dev/tty",
-            "/dev/tty0",
-            "/dev/tty63",
-            "/dev/ttyprintk",
-            "/dev/ttyp0",
-            "/dev/ttyUSB",
-            "/dev/ttySC",
-            "/dev/ttyM",
-            "/dev/ttyMXUSB",
-            "/dev/ttyMSM1000",
-            "/dev/ttyHSx",
-            "/dev/cu.",
-            "/dev/sda",
-            "/dev/mem",
-            "/etc/passwd",
-            "/dev/tty/../sda",
-            "/dev/serial/by-id/../../sda",
-            "/dev/serial/other/x",
-            "ttyUSB0",
-            "",
-        ] {
-            assert!(!serial_path_ok(bad), "{bad}");
-        }
     }
 }
 

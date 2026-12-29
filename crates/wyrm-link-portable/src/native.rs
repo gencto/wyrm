@@ -5,10 +5,11 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use wyrm_core::{Status, Value};
 use wyrm_link_api::buffer::BufferHost;
-use wyrm_link_api::{App, AppError, Host};
+use wyrm_link_api::{App, AppError, Host, MAX_VALUES};
 use wyrm_link_sdk::{LinkCtx, LinkError};
 
 use crate::engine::{Engine, Event, Fault, MakeEngine};
+use crate::io::IoUse;
 use crate::PortableConfig;
 
 pub struct NativeEngine<A: App> {
@@ -89,8 +90,12 @@ impl<A: App + Send + 'static> Engine for NativeEngine<A> {
                 app.on_timer(host, t);
                 Ok(None)
             }
-            Event::Value(sub, key, sample) => {
-                app.on_value(host, sub, &key, sample);
+            Event::Values(values) => {
+                app.on_values(host, values);
+                Ok(None)
+            }
+            Event::Ready(h) => {
+                app.on_ready(host, h);
                 Ok(None)
             }
             Event::Reply(req, result) => {
@@ -113,6 +118,10 @@ impl<A: App + Send + 'static> Engine for NativeEngine<A> {
         r
     }
 
+    fn max_values(&self) -> usize {
+        MAX_VALUES
+    }
+
     fn reset(&mut self) {
         self.app = None;
     }
@@ -122,6 +131,10 @@ impl<A: App + Send + 'static> MakeEngine for NativeEngine<A> {
     const NAME: &'static str = A::NAME;
     const VERSION: &'static str = A::VERSION;
     const PLACE: bool = A::PLACE;
+    const USES: IoUse = IoUse {
+        udp: A::UDP,
+        serial: A::SERIAL,
+    };
     type E = Self;
 
     fn make(_cfg: &PortableConfig, _ctx: &LinkCtx) -> Result<Self, LinkError> {

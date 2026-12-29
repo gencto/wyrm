@@ -11,12 +11,15 @@ use std::time::{Duration, Instant};
 use wyrm_core::{Perm, Status};
 use wyrm_link_api::buffer::Services;
 use wyrm_link_api::net::NetPolicy;
-use wyrm_link_api::{AppError, ConnId};
+use wyrm_link_api::{
+    AppError, ConnId, Datagram, Handle, ModemLines, PortId, SerialSettings, SockId, UdpOptions,
+};
 use wyrm_net::tls::{self, TrustError};
 
+use crate::io::{IoSetup, IoTable};
 use crate::store::Store;
 
-/// Open connections per instance.
+/// Open handles per instance: connections, datagram sockets and serial ports together.
 pub const MAX_CONNS: usize = 4;
 /// Largest `recv`.
 pub const MAX_RECV: u32 = 64 << 10;
@@ -26,11 +29,13 @@ pub const MAX_SEND: usize = 64 << 10;
 /// The store, shared by the services (reads) and the engine thread (writes).
 pub type SharedStore = Arc<Mutex<Store>>;
 /// Set by the engine thread: the end of the current call (TCP waits never pass it), and whether
-/// the instance was dropped since the last call (its connections are then closed).
+/// the instance was dropped since the last call (its connections are then closed), and whether
+/// the call is a check, which does nothing: it gets no network and no port.
 #[derive(Debug, Default)]
 pub struct CallState {
     pub deadline: Option<Instant>,
     pub reset: bool,
+    pub check: bool,
 }
 
 pub type SharedCall = Arc<Mutex<CallState>>;
@@ -69,6 +74,16 @@ impl Conn {
             Conn::Tls(t) => &t.sock,
         }
     }
+
+    /// Decrypted data waits in the host, or the session ended: the socket does not show it.
+    fn has_plaintext(&mut self) -> bool {
+        match self {
+            Conn::Plain(_) => false,
+            Conn::Tls(t) => t.conn.process_new_packets().map_or(true, |s| {
+                s.plaintext_bytes_to_read() > 0 || s.peer_has_closed()
+            }),
+        }
+    }
 }
 
 impl Read for Conn {
@@ -101,7 +116,8 @@ pub struct RuntimeServices {
     grants: Vec<(String, Perm)>,
     policy: NetPolicy,
     conns: HashMap<u32, Conn>,
-    next_conn: u32,
+    /// Datagram sockets, serial ports and readiness; it numbers the connections too.
+    io: IoTable,
     call: SharedCall,
 }
 
@@ -120,7 +136,7 @@ fn tls_config(ca_pem: Option<&str>) -> Result<Arc<tls::ClientConfig>, AppError> 
 
 /// The addresses of `host` (an IP literal is itself), resolved on a thread of its own so a
 /// hung resolver costs the call no more than `wait`.
-fn resolve(host: &str, port: u16, wait: Duration) -> Result<Vec<SocketAddr>, AppError> {
+pub(crate) fn resolve(host: &str, port: u16, wait: Duration) -> Result<Vec<SocketAddr>, AppError> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
@@ -164,17 +180,53 @@ impl RuntimeServices {
         Self {
             store,
             grants,
+            io: IoTable::new(IoSetup::of(policy.clone())),
             policy,
             conns: HashMap::new(),
-            next_conn: 0,
             call,
         }
+    }
+
+    /// With serial ports, and somebody to tell of readiness (ADR 0086). `new` alone gives
+    /// datagrams within its policy.
+    pub fn with_io(mut self, setup: IoSetup) -> Self {
+        self.io = IoTable::new(setup);
+        self
+    }
+
+    /// The instance of the last call may be gone, and a check does no I/O at all.
+    fn acting(&mut self) -> Result<(), AppError> {
+        self.sweep();
+        if lock(&self.call).check {
+            return Err(net_err(
+                Status::NotSupported,
+                "a check does nothing: it has no network and no serial port",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The time left in the call; an error when none is left.
+    fn left(&self) -> Result<Duration, AppError> {
+        self.budget(u32::MAX)
+    }
+
+    /// Room for one more connection beside the sockets and ports.
+    fn room(&self) -> Result<(), AppError> {
+        if self.conns.len() + self.io.len() >= MAX_CONNS {
+            return Err(net_err(
+                Status::ResourceExhausted,
+                format!("at most {MAX_CONNS} connections, sockets and ports"),
+            ));
+        }
+        Ok(())
     }
 
     /// Connections of a dropped instance are closed before the new one uses the network.
     fn sweep(&mut self) {
         if std::mem::take(&mut lock(&self.call).reset) {
             self.conns.clear();
+            self.io.clear();
         }
     }
 
@@ -247,21 +299,20 @@ impl RuntimeServices {
     }
 
     fn keep(&mut self, c: Conn) -> ConnId {
-        self.next_conn = self.next_conn.wrapping_add(1);
-        let h = self.next_conn;
+        let h = self.io.next_id();
         self.conns.insert(h, c);
         ConnId(h)
     }
 
     fn conn(&mut self, c: ConnId) -> Result<&mut Conn, AppError> {
-        self.sweep();
+        self.acting()?;
         self.conns
             .get_mut(&c.0)
             .ok_or_else(|| net_err(Status::NotFound, format!("no connection {}", c.0)))
     }
 }
 
-fn timed_out(e: &std::io::Error) -> bool {
+pub(crate) fn timed_out(e: &std::io::Error) -> bool {
     matches!(
         e.kind(),
         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
@@ -306,13 +357,8 @@ impl Services for RuntimeServices {
     }
 
     fn tcp_connect(&mut self, addr: &str, port: u16, timeout_ms: u32) -> Result<ConnId, AppError> {
-        self.sweep();
-        if self.conns.len() >= MAX_CONNS {
-            return Err(net_err(
-                Status::ResourceExhausted,
-                format!("at most {MAX_CONNS} connections"),
-            ));
-        }
+        self.acting()?;
+        self.room()?;
         let to = self.reachable(addr, port, timeout_ms)?;
         let t = self.budget(timeout_ms)?;
         let s = TcpStream::connect_timeout(&to, t).map_err(|e| {
@@ -340,13 +386,8 @@ impl Services for RuntimeServices {
                 format!("{host}: a DNS name or an IP literal"),
             )
         })?;
-        self.sweep();
-        if self.conns.len() >= MAX_CONNS {
-            return Err(net_err(
-                Status::ResourceExhausted,
-                format!("at most {MAX_CONNS} connections"),
-            ));
-        }
+        self.acting()?;
+        self.room()?;
         let cfg = tls_config(ca_pem)?;
         let addr = self.reachable(host, port, timeout_ms)?;
         let t = self.budget(timeout_ms)?;
@@ -377,7 +418,7 @@ impl Services for RuntimeServices {
             )
         })?;
         let cfg = tls_config(ca_pem)?;
-        self.sweep();
+        self.acting()?;
         let sock = match self.conns.remove(&c.0) {
             Some(Conn::Plain(s)) => s,
             Some(tls) => {
@@ -448,8 +489,10 @@ impl Services for RuntimeServices {
     }
 
     fn tcp_close(&mut self, c: ConnId) {
-        self.sweep();
-        self.conns.remove(&c.0);
+        if self.acting().is_ok() {
+            self.io.unwatch(c.into());
+            self.conns.remove(&c.0);
+        }
     }
 
     /// From the OS (`getrandom`); the buffer has bounded `n` (ADR 0030).
@@ -462,6 +505,172 @@ impl Services for RuntimeServices {
 
     fn close_all(&mut self) {
         self.conns.clear();
+        self.io.clear();
+    }
+
+    fn monotonic_us(&self) -> u64 {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        let start = START.get_or_init(Instant::now);
+        u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX)
+    }
+
+    fn udp_bind(&mut self, o: &UdpOptions) -> Result<SockId, AppError> {
+        self.acting()?;
+        self.io.udp_bind(o, self.conns.len())
+    }
+
+    fn udp_local_addr(&mut self, s: SockId) -> Result<(IpAddr, u16), AppError> {
+        self.acting()?;
+        self.io.udp_local_addr(s)
+    }
+
+    fn udp_route(&mut self, addr: IpAddr) -> Result<IpAddr, AppError> {
+        self.acting()?;
+        self.io.udp_route(addr)
+    }
+
+    fn udp_resolve(&mut self, host: &str, timeout_ms: u32) -> Result<Vec<IpAddr>, AppError> {
+        self.acting()?;
+        let left = self.left()?;
+        self.io.udp_resolve(host, timeout_ms, left)
+    }
+
+    fn udp_send(
+        &mut self,
+        s: SockId,
+        addr: IpAddr,
+        port: u16,
+        data: &[u8],
+    ) -> Result<(), AppError> {
+        self.acting()?;
+        let left = self.left()?;
+        self.io.udp_send(s, addr, port, data, left)
+    }
+
+    fn udp_recv(
+        &mut self,
+        s: SockId,
+        max: u32,
+        timeout_ms: u32,
+    ) -> Result<Option<Datagram>, AppError> {
+        self.acting()?;
+        let left = self.left()?;
+        self.io.udp_recv(s, max, timeout_ms, left)
+    }
+
+    fn udp_join(
+        &mut self,
+        s: SockId,
+        group: IpAddr,
+        local: Option<IpAddr>,
+    ) -> Result<(), AppError> {
+        self.acting()?;
+        self.io.udp_join(s, group, local)
+    }
+
+    fn udp_leave(
+        &mut self,
+        s: SockId,
+        group: IpAddr,
+        local: Option<IpAddr>,
+    ) -> Result<(), AppError> {
+        self.acting()?;
+        self.io.udp_leave(s, group, local)
+    }
+
+    fn udp_multicast(&mut self, s: SockId, ttl: u8, loopback: bool) -> Result<(), AppError> {
+        self.acting()?;
+        self.io.udp_multicast(s, ttl, loopback)
+    }
+
+    fn udp_close(&mut self, s: SockId) {
+        if self.acting().is_ok() {
+            self.io.udp_close(s);
+        }
+    }
+
+    fn serial_names(&mut self) -> Vec<String> {
+        self.io.serial_names()
+    }
+
+    fn serial_open(&mut self, name: &str, s: &SerialSettings) -> Result<PortId, AppError> {
+        self.acting()?;
+        self.io.serial_open(name, s, self.conns.len())
+    }
+
+    fn serial_configure(&mut self, p: PortId, s: &SerialSettings) -> Result<(), AppError> {
+        self.acting()?;
+        self.io.serial_configure(p, s)
+    }
+
+    fn serial_write(&mut self, p: PortId, data: &[u8], timeout_ms: u32) -> Result<(), AppError> {
+        self.acting()?;
+        let left = self.left()?;
+        self.io.serial_write(p, data, timeout_ms, left)
+    }
+
+    fn serial_recv(
+        &mut self,
+        p: PortId,
+        max: u32,
+        timeout_ms: u32,
+        gap_us: u32,
+    ) -> Result<Vec<u8>, AppError> {
+        self.acting()?;
+        let left = self.left()?;
+        self.io.serial_recv(p, max, timeout_ms, gap_us, left)
+    }
+
+    fn serial_clear(&mut self, p: PortId, input: bool, output: bool) -> Result<(), AppError> {
+        self.acting()?;
+        self.io.serial_clear(p, input, output)
+    }
+
+    fn serial_set_lines(
+        &mut self,
+        p: PortId,
+        rts: Option<bool>,
+        dtr: Option<bool>,
+    ) -> Result<(), AppError> {
+        self.acting()?;
+        self.io.serial_set_lines(p, rts, dtr)
+    }
+
+    fn serial_lines(&mut self, p: PortId) -> Result<ModemLines, AppError> {
+        self.acting()?;
+        self.io.serial_lines(p)
+    }
+
+    fn serial_break(&mut self, p: PortId, ms: u32) -> Result<(), AppError> {
+        self.acting()?;
+        let left = self.left()?;
+        self.io.serial_break(p, ms, left)
+    }
+
+    fn serial_close(&mut self, p: PortId) {
+        if self.acting().is_ok() {
+            self.io.serial_close(p);
+        }
+    }
+
+    fn watch(&mut self, h: Handle) -> Result<(), AppError> {
+        self.acting()?;
+        let conn = self.conns.get_mut(&h.0).map(|c| {
+            let waits = c.has_plaintext();
+            (c.sock(), waits)
+        });
+        self.io.watch(h, conn)
+    }
+
+    fn unwatch(&mut self, h: Handle) {
+        if self.acting().is_ok() {
+            self.io.unwatch(h);
+        }
+    }
+
+    fn take_ready(&mut self, h: Handle) -> bool {
+        self.sweep();
+        self.io.take_ready(h)
     }
 }
 
@@ -491,7 +700,7 @@ mod tests {
             NetPolicy::parse("10.0.0.0/8:502").unwrap(),
             Arc::new(Mutex::new(CallState {
                 deadline: Some(Instant::now() + Duration::from_secs(1)),
-                reset: false,
+                ..CallState::default()
             })),
         );
         let e = s.tcp_connect("127.0.0.1", 502, 100).unwrap_err();
@@ -547,7 +756,7 @@ mod tests {
             NetPolicy::parse(net).unwrap(),
             Arc::new(Mutex::new(CallState {
                 deadline: Some(Instant::now() + Duration::from_secs(5)),
-                reset: false,
+                ..CallState::default()
             })),
         )
     }
@@ -620,7 +829,7 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         let call = Arc::new(Mutex::new(CallState {
             deadline: Some(Instant::now() + Duration::from_millis(300)),
-            reset: false,
+            ..CallState::default()
         }));
         let mut s = RuntimeServices::new(
             Arc::new(Mutex::new(Store::none())),
