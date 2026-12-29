@@ -178,8 +178,8 @@ pub(super) const BUILD: &str = if CARRIES_LINKS {
 };
 
 /// The drivers of this build (the rows of `builtin!` whose feature is on), embedded or as
-/// `wyrmd link <driver>`, and the two that every build has: `wasm` and `app`, embedded only,
-/// which run the components of `wasm` packages.
+/// `wyrmd link <driver>`, and the three that every build has: `wasm`, `app` and `driver`,
+/// embedded only, which run the components of `wasm` packages.
 pub struct Drivers;
 
 impl EmbeddedHost for Drivers {
@@ -187,6 +187,7 @@ impl EmbeddedHost for Drivers {
         let mut v = builtin_names();
         v.push(Framework::<Wasm>::NAME);
         v.push(wyrm_link_wasm::App::NAME);
+        v.push(DriverLink::NAME);
         v
     }
 
@@ -197,6 +198,7 @@ impl EmbeddedHost for Drivers {
         match driver {
             "wasm" => Tree::from_params(params).map(|_| ()),
             "app" => <wyrm_link_wasm::App as Link>::Config::from_params(params).map(|_| ()),
+            "driver" => DriverConfig::from_params(params).map(|_| ()),
             // a `wasm` package link, through the driver it runs on (as `start` picks it); the
             // admin does not ask for a process package, whose params its own binary parses
             d if d.starts_with("pkg:") => {
@@ -208,6 +210,9 @@ impl EmbeddedHost for Drivers {
                             params.clone(),
                         )?)
                         .map(|_| ())
+                    }
+                    Some(ComponentWorld::FrameworkDriver) => {
+                        DriverConfig::from_params(&app_component(name, params.clone())?).map(|_| ())
                     }
                     Some(_) => Tree::from_params(params).map(|_| ()),
                     None => Err(LinkError::invalid_parameter(format!(
@@ -259,6 +264,8 @@ impl EmbeddedHost for Drivers {
             match driver.as_str() {
                 // a portable link on a WASM component (ADR 0023)
                 "app" => start_boxed::<wyrm_link_wasm::App>(session, cfg, params).await,
+                // a driver of the framework in a component (ADR 0086)
+                "driver" => start_boxed::<DriverLink>(session, cfg, params).await,
                 // a `wasm` package link runs in the broker (ADR 0011, 0012); its component's
                 // exports tell an app from a point driver
                 d if d
@@ -268,6 +275,14 @@ impl EmbeddedHost for Drivers {
                 {
                     let params = app_component(&d["pkg:".len()..], params)?;
                     start_boxed::<wyrm_link_wasm::App>(session, cfg, params).await
+                }
+                d if d
+                    .strip_prefix("pkg:")
+                    .and_then(wyrm_link_wasm::package_world)
+                    == Some(ComponentWorld::FrameworkDriver) =>
+                {
+                    let params = app_component(&d["pkg:".len()..], params)?;
+                    start_boxed::<DriverLink>(session, cfg, params).await
                 }
                 d if d == "wasm" || d.starts_with("pkg:") => {
                     start_boxed::<Framework<Wasm>>(session, cfg, params).await

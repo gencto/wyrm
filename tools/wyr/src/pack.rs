@@ -356,8 +356,8 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<PackageForm>) -> Result<Plan, 
     })
 }
 
-/// The manifest `world` of a component: `wyrm:app@<v>` for an app (ADR 0030), else `driver` or
-/// `point`.
+/// The manifest `world` of a component: `wyrm:app@<v>` for an app (ADR 0030), `wyrm:driver@<v>`
+/// for a driver of the framework (ADR 0086), else `driver` or `point`.
 fn manifest_world(component: &[u8]) -> Result<PackageWorld, Error> {
     Ok(match wyrm_wasm_host::component_world(component)? {
         ComponentWorld::App => {
@@ -367,20 +367,26 @@ fn manifest_world(component: &[u8]) -> Result<PackageWorld, Error> {
         }
         ComponentWorld::Driver => PackageWorld::Driver,
         ComponentWorld::Point => PackageWorld::Point,
+        ComponentWorld::FrameworkDriver => PackageWorld::FrameworkDriver010,
     })
 }
 
-/// A core module built with `wyrm-link-guest` as a component, which must be of world `wyrm:app`.
+/// A core module built with `wyrm-link-guest` as a component, which must be of world `wyrm:app` or
+/// `wyrm:driver`.
 fn componentize(core: &[u8]) -> Result<Vec<u8>, Error> {
     let component = wit_component::ComponentEncoder::default()
         .module(core)
-        .map_err(|e| format!("component type: {e:#} (is `wyrm_link_guest::export!` in the lib?)"))?
+        .map_err(|e| format!("component type: {e:#} (is `wyrm_link_guest::export!` or `export_driver!` in the lib?)"))?
         .validate(true)
         .encode()
         .map_err(|e| format!("componentize: {e:#}"))?;
     match wyrm_wasm_host::component_world(&component) {
-        Ok(ComponentWorld::App) => Ok(component),
-        Ok(w) => Err(format!("the component is of world {}, not app", w.name()).into()),
+        Ok(ComponentWorld::App | ComponentWorld::FrameworkDriver) => Ok(component),
+        Ok(w) => Err(format!(
+            "the component is of world {}, not app or framework-driver",
+            w.name()
+        )
+        .into()),
         Err(e) => Err(format!("the component: {e}").into()),
     }
 }
@@ -432,6 +438,15 @@ fn pack_component(
             "the app uses serial ports (`App::SERIAL`): set `capabilities.serial` to their number"
                 .into(),
         );
+    }
+    if m.world == Some(PackageWorld::FrameworkDriver010) {
+        wyrm_wasm_host::check_framework_imports(&component)?;
+        if m.capabilities
+            .as_ref()
+            .is_some_and(|c| c.store_mb.is_some())
+        {
+            return Err("capabilities.store_mb: a driver has no store".into());
+        }
     }
     let m = &m;
     let zip = package::pack(

@@ -327,6 +327,8 @@ mod guest {
         let conn: D::Conn = params("connection", conn)?;
         key.with_borrow_mut(|c| {
             c.transport = None;
+            // the host sends the plans of a new connection anew
+            c.plans.clear();
             let opened = run(D::open(&conn), NO_LIMIT);
             c.conn = Some(conn);
             let (done, cut) = match opened {

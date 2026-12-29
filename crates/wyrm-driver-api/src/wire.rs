@@ -28,6 +28,8 @@ pub const MAX_POINT_META: usize = 16 << 10;
 pub const MAX_OUTCOMES: usize = 4096;
 /// Devices that one answer may bring.
 pub const MAX_CAME: usize = 64;
+/// Readings of one poll.
+pub const MAX_READINGS: usize = 100_000;
 /// Connections or folders that one `convert` may build.
 pub const MAX_BRANCHES: usize = 256;
 
@@ -635,6 +637,9 @@ impl<'b, C> Decode<'b, C> for Readings {
         if n > left / 3 {
             return Err(de::Error::end_of_input());
         }
+        if n > MAX_READINGS {
+            return Err(de::Error::message("too many readings"));
+        }
         let mut out = Vec::with_capacity(n);
         for _ in 0..n {
             let parts = d.array()?;
@@ -719,6 +724,11 @@ mod tests {
         let mut huge = vec![0x9b];
         huge.extend((1u64 << 40).to_be_bytes());
         assert!(decode::<Readings>("poll", &huge, MAX_REPLY).is_err());
+        // as many as said, one more than taken
+        let mut many = vec![0x9a];
+        many.extend((MAX_READINGS as u32 + 1).to_be_bytes());
+        many.extend([0x82, 0x60, 0xf6].repeat(MAX_READINGS + 1));
+        assert!(decode::<Readings>("poll", &many, MAX_REPLY).is_err());
         let long = |n: usize, value| {
             encode(&Readings(vec![Reading {
                 point: "p".repeat(n),

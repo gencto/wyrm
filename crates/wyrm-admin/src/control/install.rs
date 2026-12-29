@@ -505,6 +505,7 @@ impl Admin {
         unpacked.def.official = trust == Trust::Official;
         let def = unpacked.def.clone();
         let app = unpacked.app.clone();
+        let params = unpacked.link_params();
         let note = unpacked.note.clone();
         if def.kind == PackageKind::Process && self.ctl.cfg.link_endpoint.is_none() {
             return Err(InstallError::NoListener);
@@ -595,7 +596,6 @@ impl Admin {
             }
         };
         if !reg.links.contains_key(link) {
-            let params = packages::link_params(&def.name, def.kind, app.as_ref());
             let no_params = || Value::Map(Default::default());
             let (mode, params) = match def.kind {
                 // a portable app as a process: its capabilities as params, as
@@ -603,7 +603,8 @@ impl Admin {
                 PackageKind::Process if app.is_some() => (Mode::Process, params),
                 PackageKind::Process => (Mode::Process, no_params()),
                 // Embedded: an app component (ADR 0023) runs as driver
-                // `app` with its capabilities as params; a driver or
+                // `app` with its capabilities as params, a driver of the
+                // framework as driver `driver` (ADR 0086); a driver or
                 // point component gets one connection on it, devices and
                 // points come from its own Add actions (ADR 0012).
                 PackageKind::Wasm => (Mode::Embedded, params),

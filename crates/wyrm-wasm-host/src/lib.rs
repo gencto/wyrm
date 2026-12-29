@@ -1785,6 +1785,18 @@ pub fn component_imports(bytes: &[u8]) -> Result<Vec<Import>, Error> {
         .collect())
 }
 
+/// What a load of a framework driver refuses by its imports ([`Error::Denied`]), without
+/// compiling it: an install says it, not the first start.
+pub fn check_framework_imports(bytes: &[u8]) -> Result<(), Error> {
+    let (_, imports) = top_level(bytes)?;
+    match imports.iter().find(|i| {
+        !Import::from_name(i).is_some_and(|i| <FrameworkWorld as World>::IMPORTS.contains(&i))
+    }) {
+        Some(i) => Err(Error::Denied(i.clone())),
+        None => Ok(()),
+    }
+}
+
 /// The component's top-level export and import names.
 fn top_level(bytes: &[u8]) -> Result<(HashSet<String>, HashSet<String>), Error> {
     use wasmparser::{Encoding, Parser, Payload};

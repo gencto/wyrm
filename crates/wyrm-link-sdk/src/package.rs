@@ -51,7 +51,7 @@ pub enum PackageError {
     NoEntry,
     #[error("world: only a wasm package has one")]
     World,
-    #[error("capabilities: only an app component has them, world is \"{0}\"")]
+    #[error("capabilities: only an app or a framework driver has them, world is \"{0}\"")]
     CapabilitiesWorld(PackageWorld),
     #[error("host: only a process package has it")]
     HostKind,
@@ -224,7 +224,7 @@ wyrm_core::name_enum! {
 
 wyrm_core::name_enum! {
     /// The world a `wasm` package's component may name: without a version, or an app
-    /// world with its version (ADR 0023, 0025, 0030, 0086).
+    /// world or the framework driver world with its version (ADR 0023, 0025, 0030, 0086).
     pub enum PackageWorld as "package world" {
         /// `wyrm:app`, any version.
         App => "app",
@@ -234,13 +234,23 @@ wyrm_core::name_enum! {
         App020 => "wyrm:app@0.2.0",
         App030 => "wyrm:app@0.3.0",
         App040 => "wyrm:app@0.4.0",
+        /// A driver of the framework (ADR 0004) as a component (ADR 0086).
+        FrameworkDriver010 => "wyrm:driver@0.1.0",
     }
 }
 
 impl PackageWorld {
     /// An app world: `app` or one with its version.
     pub fn is_app(self) -> bool {
-        !matches!(self, PackageWorld::Driver | PackageWorld::Point)
+        !matches!(
+            self,
+            PackageWorld::Driver | PackageWorld::Point | PackageWorld::FrameworkDriver010
+        )
+    }
+
+    /// A package of this world asks for [`Capabilities`]: an app, or a driver of the framework.
+    pub fn has_capabilities(self) -> bool {
+        self.is_app() || self == PackageWorld::FrameworkDriver010
     }
 
     /// The `wyrm:app/host` version of an app world with its version.
@@ -250,7 +260,10 @@ impl PackageWorld {
             PackageWorld::App020 => Some("0.2.0"),
             PackageWorld::App030 => Some("0.3.0"),
             PackageWorld::App040 => Some("0.4.0"),
-            PackageWorld::App | PackageWorld::Driver | PackageWorld::Point => None,
+            PackageWorld::App
+            | PackageWorld::Driver
+            | PackageWorld::Point
+            | PackageWorld::FrameworkDriver010 => None,
         }
     }
 
@@ -287,7 +300,8 @@ pub struct Capabilities {
     /// (ADR 0086); none: no network.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub net: Vec<String>,
-    /// Store size, MiB (default 1, at most 64; 0 refuses every write).
+    /// Store size, MiB (default 1, at most 64; 0 refuses every write). Not for a driver of the
+    /// framework: it has no store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store_mb: Option<u32>,
     /// Linear memory of an instance, MiB (default 64, 1 to 512).
@@ -499,7 +513,7 @@ impl Manifest {
         // a process package may carry them too: a portable app run as a process takes the
         // same params as its WASM twin (ADR 0023, one source for all modes)
         if let Some(c) = &self.capabilities {
-            if let Some(w) = self.world.filter(|w| !w.is_app()) {
+            if let Some(w) = self.world.filter(|w| !w.has_capabilities()) {
                 return Err(PackageError::CapabilitiesWorld(w));
             }
             c.check()?;

@@ -337,6 +337,24 @@ mod tests {
         }
     }
 
+    /// ADR 0086: a driver of the framework has the lists of an app, and its code is the
+    /// component it names; what its connections have is not a runtime's.
+    #[test]
+    fn a_framework_driver_opens_what_its_link_says() {
+        let conn = map(&[("host", "10.0.0.9".into()), ("devices", map(&[]))]);
+        let params = map(&[
+            ("component", "snmp".into()),
+            ("net", "udp:10.0.0.0/8:161".into()),
+            ("serial", "bus=/dev/ttyUSB0".into()),
+            ("connections", map(&[("c", conn)])),
+        ]);
+        let r = ParamsReach::of(&def("driver", params), &["driver"]).unwrap();
+        assert_eq!(r.net, ["udp:10.0.0.0/8:161"]);
+        assert_eq!(r.serial, ["bus=/dev/ttyUSB0"]);
+        assert_eq!(r.own.as_deref(), Some("snmp"));
+        assert!(r.code.is_empty());
+    }
+
     fn package(name: &str, version: &str) -> PackageDef {
         PackageDef {
             name: name.into(),
