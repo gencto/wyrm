@@ -454,7 +454,7 @@ impl Admin {
         if self.unlink(id, sub).await? {
             self.ctl.schedule_reload(Rebuild::Links, id);
         }
-        Ok(())
+        self.clean_link(id, sub).await
     }
 
     /// DSA `clearConns`: forget the runtime-installed external links that
@@ -489,17 +489,33 @@ impl Admin {
             })
             .map(|d| d.id.clone())
             .collect();
-        let mut reload = false;
+        let (mut reload, mut failed) = (false, None);
+        let mut unlinked = Vec::new();
         for id in &gone {
-            reload |= self.unlink(id, sub).await?;
+            match self.unlink(id, sub).await {
+                Ok(r) => reload |= r,
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+            unlinked.push(id);
         }
         if reload {
             self.ctl.schedule_reload(Rebuild::Links, "clear_conns");
         }
+        for id in unlinked {
+            self.clean_link(id, sub).await?;
+        }
+        if let Some(e) = failed {
+            return Err(e);
+        }
         Ok((!gone.is_empty()).then(|| Value::Array(gone.into_iter().map(Value::Str).collect())))
     }
 
-    /// Remove a runtime-installed link; `true` if the ACL must be rebuilt.
+    /// Remove a runtime-installed link with its rights; `true` if the ACL must be rebuilt.
+    /// The caller asks for that, and then for [`Self::clean_link`]: files that do not go
+    /// neither keep a right nor delay its end.
     async fn unlink(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<bool> {
         let def = self.def(id)?;
         if def.origin == Origin::Config {
@@ -517,26 +533,29 @@ impl Admin {
         self.ctl
             .apply(Op::Remove(id.to_owned()))
             .map_err(rejected)?;
-        if let Ok(dir) = self.ctl.link_dir(id) {
-            self.ctl.remove_left(sub, AuditOp::Remove, id, &dir);
-        }
-        if let Some(dir) = crate::restore_point::dir_of_link(&self.ctl.restore_root(), id) {
-            self.ctl.remove_left(sub, AuditOp::Remove, id, &dir);
-        }
-        self.ctx.remove_node(&format!("links/{id}")).await?;
-        updates::publish_count(&self.ctx, &self.ctl).await;
-        self.ctl.supervisor.forget_log(id);
-        self.ctl.held.forget(id);
-        if let Some(lc) = crate::logs::global() {
-            let _ = lc.set_link_level(id, None);
-        }
-        self.ctl.record(sub, AuditOp::Remove, id, Status::Ok, "");
         self.revoke_link_grants(id, sub);
+        self.ctl.record(sub, AuditOp::Remove, id, Status::Ok, "");
         Ok(
             def.mode.is_remote()
                 || def.driver == AGENT_DRIVER
                 || self.ctl.cfg.per_link_router_rules,
         )
+    }
+
+    /// What a removed link leaves: its node, its log and its files.
+    async fn clean_link(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
+        self.ctl.supervisor.forget_log(id);
+        self.ctl.held.forget(id);
+        if let Some(lc) = crate::logs::global() {
+            let _ = lc.set_link_level(id, None);
+        }
+        let node = self.ctx.remove_node(&format!("links/{id}")).await;
+        updates::publish_count(&self.ctx, &self.ctl).await;
+        let points = crate::restore_point::dir_of_link(&self.ctl.restore_root(), id);
+        for dir in self.ctl.link_dir(id).ok().into_iter().chain(points) {
+            self.ctl.clean_left(sub, AuditOp::Remove, id, dir).await;
+        }
+        node
     }
 
     /// When a link goes (Deauthorize, Remove): revoke every gateway grant

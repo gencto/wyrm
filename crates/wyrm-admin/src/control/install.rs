@@ -726,7 +726,8 @@ impl Admin {
             self.ctl.component_store().join(format!("{name}.wasm")),
         ] {
             self.ctl
-                .remove_left(sub, AuditOp::PackageRemove, name, &path);
+                .clean_left(sub, AuditOp::PackageRemove, name, path)
+                .await;
         }
         self.ctl
             .record(sub, AuditOp::PackageRemove, name, Status::Ok, &def.version);

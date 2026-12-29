@@ -725,6 +725,23 @@ impl Control {
             self.record(sub, op, key, Status::InternalError, &what);
         }
     }
+
+    /// [`Self::remove_left`] from the runtime, for a directory that may be large: on a
+    /// blocking thread, which goes on when nobody waits any more. What takes rights away is
+    /// done before it.
+    pub(crate) async fn clean_left(
+        self: &Arc<Self>,
+        sub: &str,
+        op: AuditOp,
+        key: &str,
+        path: PathBuf,
+    ) {
+        let (ctl, sub, key) = (self.clone(), sub.to_owned(), key.to_owned());
+        let work = move || ctl.remove_left(&sub, op, &key, &path);
+        if let Err(e) = tokio::task::spawn_blocking(work).await {
+            error!("{}: the removal of its files ended: {e}", op.name());
+        }
+    }
 }
 
 /// Delete the history store of the old disk format under `dir` (ADR 0053,

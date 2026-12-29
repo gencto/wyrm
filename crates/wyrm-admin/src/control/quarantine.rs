@@ -460,18 +460,21 @@ impl Admin {
                 seen,
             })
             .map_err(rejected)?;
+        // its rights go first: no failure below keeps them
+        self.revoke_link_grants(&def.id, sub);
+        self.ctl.schedule_reload(Rebuild::Links, id);
+        self.ctl
+            .record(sub, AuditOp::Deauthorize, id, Status::Ok, "");
         self.ctl
             .secrets
             .drop_link(id)
             .map_err(|e| LinkError::internal(e.to_string()))?;
-        if let Ok(dir) = self.ctl.link_dir(id) {
-            self.ctl.remove_left(sub, AuditOp::Deauthorize, id, &dir);
-        }
         self.ctx.remove_node(&format!("links/{id}")).await?;
-        self.ctl
-            .record(sub, AuditOp::Deauthorize, id, Status::Ok, "");
-        self.revoke_link_grants(&def.id, sub);
-        self.ctl.schedule_reload(Rebuild::Links, id);
+        if let Ok(dir) = self.ctl.link_dir(id) {
+            self.ctl
+                .clean_left(sub, AuditOp::Deauthorize, id, dir)
+                .await;
+        }
         Ok(None)
     }
 

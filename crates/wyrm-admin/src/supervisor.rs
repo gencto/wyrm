@@ -256,6 +256,19 @@ fn terminate(pid: u32) {
     }
 }
 
+/// Kills what is left of the process group that `pid` led: a child that the link started ends
+/// with it, also after a crash, and does not work on its files when the next one starts.
+#[cfg(unix)]
+fn end_group(pid: u32) {
+    use nix::sys::signal::{killpg, Signal};
+    use nix::unistd::Pid;
+    // 0 and 1 are not a link's
+    if let Some(pid) = i32::try_from(pid).ok().filter(|p| *p > 1) {
+        // no such group: nothing is left
+        let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+    }
+}
+
 impl Supervisor {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
@@ -442,6 +455,8 @@ async fn run_once(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(false);
+    #[cfg(unix)]
+    cmd.process_group(0);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -458,6 +473,20 @@ async fn run_once(
     }
     info!(link = %spec.id, pid, "link process started");
     set(state, ProcState::Running(pid));
+    let ended = ends(spec, stop, state, &mut child, pid).await;
+    #[cfg(unix)]
+    end_group(pid);
+    ended
+}
+
+/// Waits for the end of `child`, by itself or because it was told to stop.
+async fn ends(
+    spec: &ProcSpec,
+    stop: &mut watch::Receiver<bool>,
+    state: &Mutex<ProcState>,
+    child: &mut tokio::process::Child,
+    pid: u32,
+) -> Ended {
     tokio::select! {
         status = child.wait() => {
             warn!(link = %spec.id, ?status, "link process exited");
@@ -638,6 +667,38 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(300)).await;
         tokio::time::timeout(max, s.stop_all()).await.unwrap();
         assert!(file.exists() && s.state("a").is_none());
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    /// A child of the link ends with it, when it is stopped and when it ends by itself.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_child_outlives_the_link() {
+        use nix::{errno::Errno, sys::signal::kill, unistd::Pid};
+        let file = std::env::temp_dir().join(format!("wyrm-child-{}", std::process::id()));
+        for (id, then) in [("stopped", "exec sleep 60"), ("crashed", "exit 3")] {
+            std::fs::remove_file(&file).ok();
+            let s = Supervisor::new();
+            let child = format!(
+                "(trap '' TERM; exec sleep 61) & echo $! > {f}.p; mv {f}.p {f}; {then}",
+                f = file.display()
+            );
+            s.start(spec(id, &child, 0));
+            let until = Instant::now() + Duration::from_secs(10);
+            let pid: i32 = loop {
+                if let Ok(t) = std::fs::read_to_string(&file) {
+                    break t.trim().parse().unwrap();
+                }
+                assert!(Instant::now() < until, "{id}: not started");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            };
+            if id == "stopped" {
+                s.stop(id).await;
+            }
+            while kill(Pid::from_raw(pid), None) != Err(Errno::ESRCH) {
+                assert!(Instant::now() < until, "{id}: its child lives");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
         std::fs::remove_file(&file).unwrap();
     }
 

@@ -136,7 +136,8 @@ impl Ready {
         let files = |what| move |source| NotReady::Files { what, source };
         let rel = Path::new("links").join(&self.id);
         // the link decides what is in it: removed as what it is, never followed
-        crate::nofollow::remove_any(&self.data_dir.join(&rel).join(TMP)).map_err(files(TMP))?;
+        let tmp = self.data_dir.join(&rel).join(TMP);
+        crate::nofollow::remove_any_within(&tmp, TMP_MAX).map_err(files(TMP))?;
         for d in [TMP, "data"] {
             secret::private_dir(&self.data_dir, &rel.join(d)).map_err(files("directory"))?;
         }
@@ -171,6 +172,8 @@ impl Ready {
 
 /// `links/<id>/tmp`, the link's `TMPDIR`: emptied before each start, in no backup.
 pub(super) const TMP: &str = "tmp";
+/// How long the removal of [`TMP`] may take; the next try goes on with what is left.
+const TMP_MAX: Duration = Duration::from_secs(30);
 /// `links/<id>/ca.pem`: the copy of the site's CA certificate the link reads.
 pub(super) const CA: &str = "ca.pem";
 
