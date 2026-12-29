@@ -780,7 +780,7 @@ impl Env {
     /// refused alone. When the time for that is spent, the rest has no answer.
     fn verdicts(&self, tier: Tier, wires: &[&[u8]]) -> Vec<Verdict> {
         let mut out: Vec<Option<Verdict>> = vec![None; wires.len()];
-        let mut todo = vec![0..wires.len()];
+        let mut todo: Vec<_> = std::iter::once(0..wires.len()).collect();
         let mut late = Vec::new();
         while let Some(part) = todo.pop() {
             let most = lock(&self.config).batch;
