@@ -526,6 +526,7 @@ A package is a zip with `wyrm-link.json` at its root.
 | `entry` | `wasm` | The component file. |
 | `world` | no | `wasm`: `app`, `driver` or `point`, or an app world with its version: `wyrm:app@0.1.0`, `wyrm:app@0.2.0` or `wyrm:app@0.3.0` (`wyr link pack` writes the version). Informational: the broker reads the world (and an app's version) from the component and refuses a package whose `world` says otherwise; plain `app` takes any version. |
 | `capabilities` | no | A portable app (`wasm` app component or `process`): `{"net": ["10.0.5.0/24:502"], "store_mb": 4, "memory_mb": 64, "call_ms": 2000}` (section 9). |
+| `host` | no | `process` only: what the link needs of the host (ADR 0085): `{"serial": true, "listen": true, "paths_param": "allowed_roots"}`. `serial`: the ports in `/dev`; `listen`: binding a TCP port; `paths_param`: the link parameter that lists directories to read and write, one absolute path a line. The installer sees it and accepts it. See "What the process reaches" in section 7. |
 | `state` | no | The format of the link's private data (its store, its saved tree) that this version writes: an integer from 1, default 1. Raise it when an older version could not read what this one writes. |
 | `reads_state` | no | The formats this version reads (and moves to `state`): 1 to 32 integers, default `[state]`. It must hold the package's own `state`. |
 
@@ -563,9 +564,10 @@ The broker starts it with a cleared environment (only `RUST_LOG`,
 | `WYRM_SITE`, `WYRM_LINK_ID` | Site and link id. |
 | `WYRM_ENDPOINT` | The broker's `tls/` listener on loopback. A link started by hand (an external link, a package on another host) may list several endpoints, comma-separated, in the order to try: `tls/10.0.0.1:7448,tls/10.0.0.2:7448` (a site with a standby broker, ADR 0036). One session per endpoint: the link connects to the first that answers, and serves it only when the site's broker is there (the liveliness token `wy/<site>/sys/broker`); a router without it, or whose broker has been gone for `WYRM_BROKER_WAIT_S`, is left for the next endpoint. A broker whose term (`hello`, ADR 0036) is lower than one the link served is passed over too, at most once per endpoint in a row. |
 | `WYRM_BROKER_WAIT_S` | With several endpoints: seconds a router without the site's broker is kept before the next endpoint (15 by default). |
-| `WYRM_CA`, `WYRM_CERT`, `WYRM_KEY` | mTLS files: broker CA, the link's certificate (CN = link id) and key. |
+| `WYRM_CA`, `WYRM_CERT`, `WYRM_KEY` | mTLS files: broker CA, the link's certificate (CN = link id) and key. All paths are absolute. |
 | `WYRM_TOKEN_FILE` | The link token for `hello`. |
-| `WYRM_DATA_DIR` | The link's private directory (`<data_dir>/links/<id>/data`, mode 0700). |
+| `WYRM_DATA_DIR` | The link's private directory (`<data_dir>/links/<id>/data`, mode 0700); also its working directory. |
+| `TMPDIR` | `<data_dir>/links/<id>/tmp`, emptied before each start, in no backup. |
 | `WYRM_PARENT_PID` | The broker; the link exits when it is gone. |
 | `WYRM_LIMIT_MEMORY_MB`, `WYRM_LIMIT_OPEN_FILES` | Limits the binary applies to itself (`link_limits` in `wyrmd.json5`). |
 
@@ -582,6 +584,27 @@ the caller sends it again. Requests without a token are served as before.
 
 Process mode needs a `tls/` listener in `wyrmd.json5`.
 
+### What the process reaches (ADR 0085)
+
+On Linux with Landlock the broker holds each process link to its own files.
+What is not in this list is refused with "permission denied":
+
+- read and execute: the directory of its package, `/usr`, `/lib`, `/lib64`, `/bin`;
+- read, write, make, rename and remove: `WYRM_DATA_DIR` and `TMPDIR`. No
+  symbolic links, sockets or FIFOs there, and nothing there is executed;
+- read: its certificate, key and token, the system's TLS roots, name resolution
+  and time zone files, `/proc`;
+- what `host` of the manifest asks for and the installer accepted.
+
+Outgoing connections and UDP are not limited; binding a TCP port needs
+`listen`. A program that the link starts is held to the same. So bring
+everything the link runs in the package. An operator can add directories for
+one link in `link_isolation.extra` (`docs/operations.md`). `sys/links/<id>/isolation`
+says how the link is held, what it was granted and what waits.
+
+Test your link on a kernel with Landlock before you publish it: elsewhere
+(macOS, some boards) nothing is refused and a missing grant does not show.
+
 ### Pack it with `wyr link pack` (ADR 0021)
 
 Describe the package in the crate's `Cargo.toml`; `wyrm-link.json` is
@@ -595,6 +618,7 @@ features = ["bin"]                # Cargo features to build with
 bin = "wyrm-example-recorder"     # default: the crate's only binary
 args = []
 requester = [{ path = "wy/{site}/downstream/mock", level = "read" }]
+host = { serial = true }          # default: nothing (section 6)
 state = 2                         # default 1 (section 6)
 reads_state = [1, 2]              # default [state]
 ```

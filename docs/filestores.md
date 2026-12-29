@@ -267,8 +267,11 @@ What it guarantees:
   link deletes the link, not its target.
 - `root` may not overlap the broker's data directory (registry, keys, link
   data), nor contain it. The link reads and writes with the permissions of
-  its process: for least privilege run it as a process link under its own
-  OS user that may see only the directories it serves.
+  its process. As a process package it reaches only `allowed_roots` where
+  the kernel has Landlock (ADR 0085): restart it after a disk is mounted
+  below one, and make an allowed root yourself, `create_root` works below
+  it. A root that overlaps the broker's own files is refused. The strongest
+  separation is an external link under its own OS user.
 - Names for new files and folders are valid on every system: no `/ \ < >
   : " | ? *`, no `CON`, `NUL`, `COM1` …, no `.` or space at the end.
 - An upload with `overwrite` goes to a hidden temporary file

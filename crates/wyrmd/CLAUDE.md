@@ -29,3 +29,7 @@ Fault tolerance (ADR 0036, 2026-11-05, owner choice 1 + 2 + 3; 4 router mesh and
 ## First plan
 
 4. `wyrmd` minimal: config → `zenoh::Config` built programmatically, router mode, storage-manager (`mem` on `**/~val`, `rocksdb` on `{dataflows,pub,sys}/**`), embedded `mock`. No admin/flow/TLS yet.
+
+## ADR 0085, process links held to their own files
+
+`link-exec` (`link_exec.rs`) is handled first in `cli::main`, before logs and threads: it sets the limits, restricts itself with `landlock` (`HardRequirement`, never a silent downgrade) and calls `exec`. `isolation.rs`: the section `link_isolation`, the probe, the protected places (a new config field that names a secret file goes into `protected`), the lines of `check`. Tests: `tests/link_exec.rs` (a shell), `tests/e2e_isolation.rs` (a package with `src/bin/isolation_probe.rs` in a whole broker); both run in the lean build, too. On macOS the refusals are skipped: run them in a Linux container. The packages of the other suites are scripts that run the tested `wyrmd`, so `e2e_support` sets `mode: "off"` for them.

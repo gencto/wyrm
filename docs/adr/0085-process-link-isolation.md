@@ -1,6 +1,6 @@
 # ADR 0085 — A process link reaches only its own files
 
-- **Status:** accepted · 2026-12-29. Steps 1 to 4 of the build plan are built; steps 5 to 7 are open.
+- **Status:** accepted · 2026-12-29. Steps 1 to 4 of the build plan are built (see "Differences of the build"); steps 5 to 7 are open.
 - **Asked by:** the owner, 2026-12-28: process links must be separated from the broker and from each other. Open since the security review of 2026-10-31 as ADM-1 (ADR 0031).
 - **Touches:** ADR 0006 (process links), ADR 0011, 0012 and 0043 (packages, rights asked at install, official links), ADR 0027 (file stores), ADR 0048 (package updates), ADR 0051 (board images), ADR 0083 (links are packages).
 
@@ -492,6 +492,42 @@ pid namespace would break `WYRM_PARENT_PID`, so none is used.
 - A broker older than this one refuses a package with `host` (unknown fields
   are refused) and a configuration with `link_isolation`. Official packages that
   ask raise `min_broker`; for a downgrade take the section out first.
+
+## Differences of the build
+
+What the code does otherwise than the plan above, and why.
+
+- **The supervisor sets the working directory**, not the launcher: one place for
+  every way a link is started.
+- **`mode: "off"` still starts a link through the launcher.** The resource limits,
+  `no_new_privs`, the working directory and `TMPDIR` are then the same in every
+  mode, and only the rules are missing.
+- **`/etc/hosts` is watched** like `/etc/resolv.conf`: its rule holds one file, too.
+- **`serial` also reads `/sys/class/tty` and `/sys/devices`.** Links list the ports
+  of the host with their adapters from there.
+- **A directory of a link's parameter that overlaps a protected place gets no
+  rule**, and the node names it in `left_out`; installs, edits and restores refuse
+  it before. Only `extra` and the base list lead to the level `none`: there the
+  rule is given, as §2 says.
+- **What the broker fetched from the official index is marked by a file**
+  (`<zip>.official` with the SHA-256) beside the zip, not in the registry. The check
+  of a self-update fetches packages in another process, for a registry that is not
+  there yet.
+- **A driver of the build in process mode has what the list of the broker names,
+  at each start.** The registry's record counts for package links only.
+- **A restore asks, too.** The plan names installs and updates. The parameters of a
+  backup are not written by the person who restores it, so each directory is shown
+  by its path, for one link and for a whole broker. The words are computed from
+  what the next start will enforce.
+- **A person who installs an official package from the repository still confirms**
+  what it asks for, as the first row of the table says.
+- **An official package that a file replaces while nobody is there** gives its
+  links what the list names for the new version.
+- **`min_broker` is not raised yet.** The version that has `host` is not released
+  and has no number. A test in `wyrm-packages` fails from version 0.4.4 on until
+  the packages with `host` name it.
+- **Steps 2 and 4 were built in the other order**, so that no commit takes a serial
+  port away.
 
 ## Not done here
 

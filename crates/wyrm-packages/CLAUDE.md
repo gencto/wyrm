@@ -6,3 +6,4 @@ Detail for this directory; the root `CLAUDE.md` holds the rules of the whole rep
 - `link`: ids of links, the broker's own links (`OwnLink`), what a package may reach (`Section`, `LinkGrant`). `def`: what the registry keeps of a package; it is on disk, so a new field takes the next CBOR key and a `Registry::SCHEMA` step in `wyrm-admin`. `packages`: a zip checked and unpacked. `fetch`, `git`, `official`: where one comes from.
 - No registry, no session, nothing that runs a link: installing one is `wyrm-admin` (`control/install.rs`).
 - Feature `testkit`: `packages::testkit::zip_of`.
+- Host grants (ADR 0085): `PackageDef.host` is what the manifest asks for, `PackageDef.official` says that the bytes are the project's (the official index, or beside the binary), never the name alone. `official::host_asked` is what a package asks; `host_unasked` what it gets with no person there. An official name without `host` (packed before) asks what the compiled list names.

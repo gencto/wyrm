@@ -75,7 +75,15 @@ jobs:
           else
             git fetch -q --depth=1 origin main:refs/remotes/origin/main
           fi
+      - name: What this kernel offers to hold process links (ADR 0085)
+        if: matrix.part == 'wyrmd'
+        run: |
+          uname -r
+          cat /sys/kernel/security/lsm || true
       - run: cargo test ${{ matrix.packages }} --all-features --no-fail-fast
+        env:
+          # tests/link_exec.rs and e2e_isolation.rs print the ABI; without Landlock they fail
+          WYRM_TEST_REQUIRE_LANDLOCK: "1"
       - name: The released broker (core and agent only, ADR 0083)
         if: matrix.part == 'wyrmd'
         run: cargo test -p wyrmd --no-default-features --features release --test released
