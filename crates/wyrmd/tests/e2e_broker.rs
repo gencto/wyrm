@@ -1672,7 +1672,12 @@ fn check_says_what_a_start_would() {
         host: "127.0.0.1", username: "u", auth_ref: "pw" } } } }"#;
     for links in [&tree(""), by_ref] {
         let (ok, said) = check(links);
-        assert!(ok && said.trim() == "ok", "{links}: {said}");
+        // the first line is how this host holds process links (ADR 0085)
+        let lines: Vec<&str> = said.lines().collect();
+        assert!(
+            ok && matches!(lines[..], [first, "ok"] if first.starts_with("link isolation: ")),
+            "{links}: {said}"
+        );
     }
 
     // refused at a start, so here too

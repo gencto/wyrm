@@ -278,7 +278,6 @@ impl Shown {
 pub(super) fn host_node(iso: &Isolation) -> NodeMeta {
     NodeMeta::leaf(TypeCode::Enum)
         .enum_values(Level::NAMES.iter().copied())
-        .display("Link isolation")
         .attr(
             "description",
             "What this host offers to hold process links to their own files (ADR 0085); the \

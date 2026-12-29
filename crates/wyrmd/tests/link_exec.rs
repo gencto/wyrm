@@ -68,7 +68,9 @@ fn no_descriptor_is_left_open() {
     let mut direct = Command::new("/bin/sh");
     direct.args(["-c", "ls /dev/fd/"]);
     let direct = open(direct);
-    assert!(direct.starts_with("0\n1\n2\n"), "{direct}");
+    // a CI runner hands more of them to all its children
+    let has = |fd| direct.lines().any(|l| l == fd);
+    assert!(has("0") && has("1") && has("2"), "{direct}");
     assert_eq!(open(sh(&Policy::default(), "ls /dev/fd/")), direct);
 }
 
