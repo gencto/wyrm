@@ -517,6 +517,23 @@ fn unread_input_is_bounded() {
     let now = Instant::now();
     assert!(r.take_in(&vec![0; MAX_SERIAL_BYTES], now));
     assert!(!r.take_in(&[0], now));
+    // parts of an echo that turn out to be none count too
+    let mut r = Rx::default();
+    let part = vec![7; 1 << 10];
+    let mut request = part.clone();
+    request.push(8);
+    let mut taken = 0;
+    loop {
+        r.expect(&request);
+        let ok = r.take_in(&part, now);
+        r.no_echo();
+        assert!(r.buf.len() <= MAX_SERIAL_BYTES);
+        if !ok {
+            break;
+        }
+        taken += 1;
+    }
+    assert_eq!(taken, MAX_SERIAL_BYTES >> 10);
 }
 
 #[test]

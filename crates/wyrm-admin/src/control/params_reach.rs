@@ -12,7 +12,12 @@ pub(super) struct ParamsReach {
     pub net: Vec<String>,
     /// `<name>=<path>` pairs.
     pub serial: Vec<String>,
-    /// The packages whose code gets this: `component` of the link and of each connection.
+    /// `net` again, each entry with who gets it: `None` the link's own code, else the component of
+    /// a connection.
+    pub nets: BTreeSet<(Option<String>, String)>,
+    /// `component` of the link, a package.
+    pub own: Option<String>,
+    /// `component` of each connection.
     pub code: BTreeSet<String>,
 }
 
@@ -23,13 +28,13 @@ impl ParamsReach {
             v => Record::new(v)?,
         };
         let mut out = Self::default();
-        out.add_net(r.opt::<String>("net")?);
+        out.add_net(None, r.opt::<String>("net")?);
         if let Some(text) = r.opt::<String>("serial")? {
             out.serial = wyrm_link_api::serial::pairs(&text)
                 .map(str::to_owned)
                 .collect();
         }
-        out.code.extend(r.opt::<String>("component")?);
+        out.own = r.opt::<String>("component")?;
         // the driver `wasm` (`links/wasm`), under its name or as a package
         if def.driver == "wasm" || def.driver.starts_with(packages::DRIVER_PREFIX) {
             let all = r.opt::<BTreeMap<String, Value>>("connections")?;
@@ -38,17 +43,20 @@ impl ParamsReach {
                 let Ok(mut c) = Record::new(c) else {
                     continue;
                 };
-                out.add_net(c.opt::<String>("net").unwrap_or_default());
-                out.code
-                    .extend(c.opt::<String>("component").unwrap_or_default());
+                let net = c.opt::<String>("net").unwrap_or_default();
+                let code = c.opt::<String>("component").unwrap_or_default();
+                let code = code.unwrap_or_default();
+                out.add_net(Some(&code), net);
+                out.code.insert(code);
             }
         }
         Ok(out)
     }
 
-    fn add_net(&mut self, text: Option<String>) {
+    fn add_net(&mut self, code: Option<&str>, text: Option<String>) {
         let text = text.unwrap_or_default();
         for e in wyrm_link_api::net::entries(&text) {
+            self.nets.insert((code.map(str::to_owned), e.to_owned()));
             if !self.net.iter().any(|h| h == e) {
                 self.net.push(e.to_owned());
             }
@@ -59,8 +67,8 @@ impl ParamsReach {
 /// What the links of `restored`, the registry of a broker backup, may do that the links here
 /// (`here`) with the same id and driver may not, in words: grants, network entries, serial ports.
 /// The backup says it itself, so a person must see it. What a link has here was given to the code
-/// it runs here: with other code (another package, or one of `changed`, whose files the backup
-/// replaces) all of it is shown.
+/// it runs here: another package, or one of `changed`, whose files the backup replaces, has none of it.
+/// A network entry was given to one component, a grant and a serial port to all code of the link.
 pub(super) fn opened_by(
     restored: &Registry,
     here: &Registry,
@@ -77,27 +85,30 @@ pub(super) fn opened_by(
     let mut asks = Vec::new();
     for (id, def) in &restored.links {
         let new = ParamsReach::of(def);
-        let mut code = new.as_ref().map(|r| r.code.clone()).unwrap_or_default();
-        code.extend(
-            def.driver
-                .strip_prefix(packages::DRIVER_PREFIX)
-                .map(str::to_owned),
-        );
         let old = here.links.get(id).filter(|l| {
             l.driver == def.driver
-                && code.iter().all(|c| same_package(c))
-                && match (&new, ParamsReach::of(l)) {
-                    (Ok(new), Ok(old)) => new.code == old.code,
-                    // shown as unreadable, or nothing to compare with
-                    _ => true,
-                }
+                && def
+                    .driver
+                    .strip_prefix(packages::DRIVER_PREFIX)
+                    .is_none_or(same_package)
         });
+        let old_reach = old.and_then(|l| ParamsReach::of(l).ok());
+        // params that cannot be read do not say whose code it is
+        let same_code = match (&new, &old_reach) {
+            (Ok(n), Some(o)) => {
+                n.own == o.own
+                    && n.code == o.code
+                    && n.own.iter().chain(&n.code).all(|c| same_package(c))
+            }
+            _ => false,
+        };
         let had = |g: &crate::registry::LinkGrant| {
-            old.is_some_and(|l| {
-                l.grants
-                    .iter()
-                    .any(|h| h.path == g.path && h.perm >= g.perm)
-            })
+            same_code
+                && old.is_some_and(|l| {
+                    l.grants
+                        .iter()
+                        .any(|h| h.path == g.path && h.perm >= g.perm)
+                })
         };
         for g in def.grants.iter().filter(|g| !had(g)) {
             asks.push(format!("link {id}: {} on {}", g.perm.name(), g.path));
@@ -109,14 +120,24 @@ pub(super) fn opened_by(
                 continue;
             }
         };
-        let had = old
-            .and_then(|l| ParamsReach::of(l).ok())
-            .unwrap_or_default();
-        for e in new.net.iter().filter(|e| !had.net.contains(e)) {
-            asks.push(format!("link {id}: network {e}"));
+        let had = old_reach.unwrap_or_default();
+        for (code, e) in &new.nets {
+            let same = match code {
+                Some(c) => same_package(c),
+                None => new.own == had.own && new.own.as_deref().is_none_or(same_package),
+            };
+            if same && had.nets.contains(&(code.clone(), e.clone())) {
+                continue;
+            }
+            asks.push(match code {
+                Some(c) => format!("link {id}: network {e} for component {c}"),
+                None => format!("link {id}: network {e}"),
+            });
         }
-        for e in new.serial.iter().filter(|e| !had.serial.contains(e)) {
-            asks.push(format!("link {id}: serial port {e}"));
+        for e in &new.serial {
+            if !(same_code && had.serial.contains(e)) {
+                asks.push(format!("link {id}: serial port {e}"));
+            }
         }
     }
     asks
@@ -176,7 +197,8 @@ mod tests {
                 ["10.0.0.1:1", "10.0.0.2:2", "10.0.0.3:3", "[fd00::]/64:4"]
             );
             assert_eq!(r.serial, ["bus=/dev/ttyUSB0", "m=/dev/ttyUSB1"]);
-            assert_eq!(r.code, BTreeSet::from(["c".to_owned()]));
+            // a connection that names none has none
+            assert_eq!(r.code, BTreeSet::from([String::new(), "c".to_owned()]));
         }
         let none = ParamsReach::of(&def("wasm", Value::Null)).unwrap();
         assert_eq!(none, ParamsReach::default());
@@ -245,5 +267,33 @@ mod tests {
                 assert_eq!(opened_by(&other, &here, &none), all, "{driver}");
             }
         }
+    }
+
+    /// Security review of PR 301: a network entry belongs to the component of its connection.
+    #[test]
+    fn a_network_moved_to_another_component_is_shown() {
+        let reg = |x: &str, y: &str| {
+            let conn = |c: &str, net: &str| map(&[("component", c.into()), ("net", net.into())]);
+            let conns = map(&[("x", conn("p", x)), ("y", conn("q", y))]);
+            let mut r = Registry::default();
+            r.links
+                .insert("a".into(), def("wasm", map(&[("connections", conns)])));
+            r
+        };
+        let here = reg("10.0.0.1:1", "10.0.0.2:2");
+        let none = BTreeSet::new();
+        assert!(opened_by(&here, &here, &none).is_empty());
+        assert_eq!(
+            opened_by(&reg("10.0.0.2:2", "10.0.0.1:1"), &here, &none),
+            [
+                "link a: network 10.0.0.2:2 for component p",
+                "link a: network 10.0.0.1:1 for component q",
+            ]
+        );
+        // other files of one component: its entry only
+        assert_eq!(
+            opened_by(&here, &here, &BTreeSet::from(["q".to_owned()])),
+            ["link a: network 10.0.0.2:2 for component q"]
+        );
     }
 }

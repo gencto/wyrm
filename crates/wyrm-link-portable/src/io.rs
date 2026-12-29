@@ -289,6 +289,10 @@ impl Rx {
     fn take_in(&mut self, data: &[u8], now: Instant) -> bool {
         self.last = Some(now);
         for b in data {
+            // what is held back as an echo counts: it may turn out to be none
+            if self.buf.len() + self.came >= MAX_SERIAL_BYTES {
+                return false;
+            }
             match self.echo.get(self.came) {
                 Some(e) if e == b => {
                     self.came += 1;
@@ -300,9 +304,6 @@ impl Rx {
                     // not what we sent: another sender, or no echo at all
                     if other.is_some() {
                         self.no_echo();
-                    }
-                    if self.buf.len() >= MAX_SERIAL_BYTES {
-                        return false;
                     }
                     self.buf.push_back(*b);
                 }

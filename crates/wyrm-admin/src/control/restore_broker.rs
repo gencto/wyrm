@@ -1608,10 +1608,12 @@ impl Control {
         if st.has(SectionName::Packages) {
             st.packages(&self.registry(), d)?;
         }
-        if let Some(restored) = &st.restored {
-            let open = super::params_reach::opened_by(restored, &self.registry(), &st.changed);
-            st.asks.extend(open);
-        }
+        // against the registry that will be in place: packages alone bring other code for the
+        // links that are here
+        let here = self.registry();
+        let after = st.restored.as_ref().unwrap_or(&here);
+        st.asks
+            .extend(super::params_reach::opened_by(after, &here, &st.changed));
         if !st.asks.is_empty() && !accept {
             return Err(BrokerRestoreError::Asks { asks: st.asks });
         }
@@ -3510,20 +3512,23 @@ mod tests {
         .unwrap();
         let sections = [SectionName::Control, SectionName::Packages];
         let path = made(&ctl, "code.wyrm-backup", &sections);
-        let stage = || {
+        let stage = |sections: &[SectionName]| {
             let mut r = format::Reader::open(&path, MAX_UPLOAD).unwrap();
             let c = ctl.check_broker_backup(&mut r, None).unwrap();
-            ctl.stage_replace(&mut r, &c, &sections, false, "user:a")
+            ctl.stage_replace(&mut r, &c, sections, false, "user:a")
         };
-        stage().unwrap();
+        stage(&sections).unwrap();
         std::fs::remove_dir_all(d.join(PENDING)).unwrap();
         put(&dir, "bin/run", b"#!/bin/sh\n# as installed here\n");
-        let e = stage().unwrap_err();
-        let BrokerRestoreError::Asks { asks } = &e else {
-            panic!("{e:?}")
-        };
-        assert_eq!(asks, &["link a: serial port bus=/dev/ttyUSB0"]);
-        assert!(!d.join(PENDING).exists());
+        // the packages alone too: the link is the one here
+        for sections in [&sections[..], &[SectionName::Packages]] {
+            let e = stage(sections).unwrap_err();
+            let BrokerRestoreError::Asks { asks } = &e else {
+                panic!("{e:?}")
+            };
+            assert_eq!(asks, &["link a: serial port bus=/dev/ttyUSB0"]);
+            assert!(!d.join(PENDING).exists());
+        }
     }
 
     /// Review 2026-11-16: a plan's sections are typed. One written as text then reads the
