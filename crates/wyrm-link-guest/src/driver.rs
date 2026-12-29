@@ -107,8 +107,8 @@ mod system {
         }
     }
 
-    /// The level of a log line that a panic writes (`wyrm:io/log`: 0 trace … 4 error).
-    const ERROR: u8 = 4;
+    /// The level `error` of `wyrm:io/log` (`wyrm_link_api::Level`).
+    const ERROR: u8 = 0;
 
     pub fn install() {
         static ONCE: std::sync::Once = std::sync::Once::new();

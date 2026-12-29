@@ -7988,6 +7988,7 @@ dependencies = [
  "wat",
  "wit-component 0.263.0",
  "wyrm-core",
+ "wyrm-driver-api",
  "wyrm-link-api",
  "wyrm-link-portable",
  "wyrm-link-sdk",
