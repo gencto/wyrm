@@ -76,6 +76,9 @@ jobs:
             git fetch -q --depth=1 origin main:refs/remotes/origin/main
           fi
       - run: cargo test ${{ matrix.packages }} --all-features --no-fail-fast
+      - name: The released broker (core and agent only, ADR 0083)
+        if: matrix.part == 'wyrmd'
+        run: cargo test -p wyrmd --no-default-features --features release --test released
   armv7:
     # 32-bit ARM (packaging/wyrmd/README.md): wyrmd must build for it on every pull request, and the
     # core, state and flow tests run on it as a Cortex-A7 under qemu-user. An instruction above
