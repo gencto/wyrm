@@ -8,10 +8,21 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[lib]
+# cdylib: `mockdev` as a WebAssembly component (`--no-default-features --features wasm`,
+# wasm32-unknown-unknown, ADR 0086); rlib: everything else
+crate-type = ["cdylib", "rlib"]
+
 [features]
-bin = ["dep:clap", "dep:hex", "dep:tracing-subscriber", "zenoh/transport_tcp", "zenoh/transport_unixsock-stream", "tokio/rt-multi-thread", "tokio/signal"]
+default = ["native"]
+# The mock connector and what runs drivers natively. Without it the crate is `df`, the driver
+# `mockdev`, on what a component has.
+native = ["dep:wyrm-link-sdk", "dep:zenoh", "dep:tokio", "dep:tracing"]
+# The component: `wyrm_link_guest::export_driver!(MockDev)`.
+wasm = ["dep:wyrm-link-guest"]
+bin = ["native", "dep:clap", "dep:hex", "dep:tracing-subscriber", "zenoh/transport_tcp", "zenoh/transport_unixsock-stream", "tokio/rt-multi-thread", "tokio/signal"]
 # The framework mock (mockdev) as a package binary (ADR 0021).
-process = ["wyrm-link-sdk/process"]
+process = ["native", "wyrm-link-sdk/process"]
 
 [[bin]]
 name = "wyrm-link-mock"
@@ -19,13 +30,19 @@ required-features = ["bin"]
 
 [dependencies]
 wyrm-core.workspace = true
-wyrm-link-sdk.workspace = true
-zenoh.workspace = true
-tokio = { workspace = true, features = ["rt", "time", "macros", "sync"] }
-tracing.workspace = true
+# These two and `wyrm-core` build for wasm32: keep the others optional.
+wyrm-driver-api.workspace = true
+wyrm-link-io.workspace = true
+wyrm-link-sdk = { workspace = true, optional = true }
+zenoh = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt", "time", "macros", "sync"], optional = true }
+tracing = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wyrm-link-guest = { workspace = true, optional = true }
 
 [dev-dependencies]
 wyrm-link-sdk = { workspace = true, features = ["harness"] }

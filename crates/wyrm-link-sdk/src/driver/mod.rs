@@ -14,11 +14,12 @@ pub mod framework;
 pub mod persist;
 
 pub use framework::{Framework, Tree};
+// From `params`, where only the traits are: the derives of a crate that names the SDK are the SDK's.
+pub use wyrm_driver_api::params::{ParamEnum, ParamSpec, Params};
 pub use wyrm_driver_api::{branch, params};
 pub use wyrm_driver_api::{
     Arrival, Changed, Converted, Counter, Counters, Driver, DriverError, FolderImport, Later,
-    Level, Outcome, ParamEnum, ParamSpec, Params, PointId, Reading, Remote, ReportKey, Served,
-    Target,
+    Level, Outcome, PointId, Reading, Remote, ReportKey, Served, Target,
 };
 
 use std::time::Duration;

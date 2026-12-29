@@ -1,0 +1,39 @@
+// A driver of the framework as a component (ADR 0086, decision 3): the framework stays in the
+// broker, the component is what `wyrm_driver_api::Driver` is natively. Every list<u8> is CBOR of a
+// type of `wyrm_driver_api::wire`; an error is `Fault` ([status, text]) there. The host knows the
+// world by its exports `describe` and `set-plan`. An import that the code never calls is left out by
+// the toolchain. The host serves clock, random, log and poll; a component that imports tcp, udp or
+// serial is refused until the host has the grants of a driver (ADR 0086, "Step 2 as built").
+package wyrm:driver@0.1.0;
+
+world framework-driver {
+  import wyrm:io/clock@0.1.0;
+  import wyrm:io/random@0.1.0;
+  import wyrm:io/log@0.1.0;
+  import wyrm:io/poll@0.1.0;
+  import wyrm:io/tcp@0.1.0;
+  import wyrm:io/udp@0.1.0;
+  import wyrm:io/serial@0.1.0;
+
+  // Pure: a wait in one of these ends at once, as cut.
+  export describe: func() -> list<u8>;                                   // Describe
+  // level: 0 connection, 1 device, 2 point; at most 256 configs -> list of Checked
+  export check: func(level: u8, configs: list<u8>) -> result<list<u8>, list<u8>>;
+  export convert: func(action: string, args: list<u8>, folder: bool) -> result<list<u8>, list<u8>>;
+
+  // On the instance of one connection. An answer is a Reply; the inner `err` is a call that did
+  // not reach the driver.
+  export open: func(conn: list<u8>) -> result<list<u8>, list<u8>>;
+  export set-plan: func(id: u32, dev: list<u8>, points: list<u8>) -> result<_, list<u8>>;
+  export drop-plan: func(id: u32);
+  export ping: func(dev: list<u8>) -> result<list<u8>, list<u8>>;
+  export poll: func(plan: u32) -> result<list<u8>, list<u8>>;            // all readings at once
+  export write: func(dev: list<u8>, id: string, point: list<u8>, value: list<u8>)
+      -> result<list<u8>, list<u8>>;
+  export invoke: func(target: list<u8>, action: string, args: list<u8>)
+      -> result<list<u8>, list<u8>>;
+  // Run the tasks of the driver, and wait for a device that comes, until `poll.wait` says `asked`
+  // or `timeout-ms` passed.
+  export idle: func(timeout-ms: u32) -> result<list<u8>, list<u8>>;
+  export close: func();
+}

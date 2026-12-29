@@ -8,9 +8,11 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[dependencies]
+wyrm-core.workspace = true
+
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { workspace = true, features = ["rt", "time"] }
-wyrm-core.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["sync"] }

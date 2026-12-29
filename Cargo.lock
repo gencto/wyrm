@@ -7401,7 +7401,9 @@ dependencies = [
  "wasmparser 0.263.0",
  "wit-bindgen 0.63.0",
  "wyrm-core",
+ "wyrm-driver-api",
  "wyrm-link-api",
+ "wyrm-link-io",
 ]
 
 [[package]]
@@ -7558,6 +7560,9 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "wyrm-core",
+ "wyrm-driver-api",
+ "wyrm-link-guest",
+ "wyrm-link-io",
  "wyrm-link-sdk",
  "zenoh",
 ]

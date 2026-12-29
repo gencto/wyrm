@@ -14,6 +14,10 @@
 //! module carries the world's component type in a custom section, so `wit-component` can make it a
 //! component without the WIT files.
 
+//!
+//! A protocol driver (`wyrm_driver_api::Driver`) becomes a component with [`export_driver!`], of
+//! world `wyrm:driver/framework-driver@0.1.0` (ADR 0086).
+
 #![deny(unsafe_code)]
 
 // The generated bindings name this crate by its path, also from inside it.
@@ -37,7 +41,24 @@ pub mod bindings {
         default_bindings_module: "wyrm_link_guest::bindings",
         runtime_path: "wyrm_link_guest::__rt",
     });
+
+    /// The same for world `wyrm:driver/framework-driver` ([`export_driver!`](crate::export_driver)).
+    pub mod driver {
+        wit_bindgen::generate!({
+            path: "../wyrm-wasm-host/wit/driver",
+            world: "wyrm:driver/framework-driver",
+            generate_all,
+            pub_export_macro: true,
+            export_macro_name: "export_framework_driver",
+            default_bindings_module: "wyrm_link_guest::bindings::driver",
+            runtime_path: "wyrm_link_guest::__rt",
+        });
+    }
 }
+
+/// A driver of the framework as a component (ADR 0086).
+#[doc(hidden)]
+pub mod driver;
 
 #[doc(hidden)]
 pub use wit_bindgen::rt as __rt;

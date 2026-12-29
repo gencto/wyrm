@@ -19,8 +19,6 @@ use std::time::Duration;
 pub trait System: Sync {
     /// Microseconds from an unspecified start; never goes back.
     fn monotonic_us(&self) -> u64;
-    /// Microseconds since the Unix epoch.
-    fn now_us(&self) -> u64;
     /// Sleep at most `timeout_ms`, less when a flag comes up.
     fn wait(&self, timeout_ms: u32) -> Flags;
 }
@@ -86,11 +84,6 @@ pub fn install(system: &'static dyn System) {
 /// Tasks that have not ended.
 pub fn tasks() -> usize {
     RT.with_borrow(|rt| rt.tasks.len())
-}
-
-/// Microseconds since the Unix epoch (the unit of a sample's `t`); 0 without a host.
-pub fn now_us() -> u64 {
-    SYSTEM.get().map_or(0, System::now_us)
 }
 
 fn monotonic_us() -> u64 {
@@ -252,11 +245,15 @@ impl Instant {
     }
 
     pub fn checked_add(&self, d: Duration) -> Option<Self> {
-        self.0.checked_add(u64::try_from(d.as_micros()).ok()?).map(Self)
+        self.0
+            .checked_add(u64::try_from(d.as_micros()).ok()?)
+            .map(Self)
     }
 
     pub fn checked_sub(&self, d: Duration) -> Option<Self> {
-        self.0.checked_sub(u64::try_from(d.as_micros()).ok()?).map(Self)
+        self.0
+            .checked_sub(u64::try_from(d.as_micros()).ok()?)
+            .map(Self)
     }
 }
 
@@ -494,9 +491,6 @@ mod tests {
     impl System for Fake {
         fn monotonic_us(&self) -> u64 {
             NOW.get()
-        }
-        fn now_us(&self) -> u64 {
-            1_000_000 + NOW.get()
         }
         fn wait(&self, timeout_ms: u32) -> Flags {
             NOW.set(NOW.get() + u64::from(timeout_ms) * 1000);

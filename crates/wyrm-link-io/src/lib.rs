@@ -13,9 +13,6 @@ mod native {
     pub use tokio::task::{JoinError, JoinHandle};
     pub use tokio::time::error::Elapsed;
     pub use tokio::time::{sleep, sleep_until, timeout, Instant, Sleep, Timeout};
-    /// Microseconds since the Unix epoch (the unit of a sample's `t`).
-    pub use wyrm_core::clock::now_us;
-
     /// Run `f` beside the caller: `tokio::spawn`.
     pub fn spawn<F>(f: F) -> JoinHandle<F::Output>
     where
@@ -28,8 +25,11 @@ mod native {
 #[cfg(not(target_family = "wasm"))]
 pub use native::*;
 
+/// Microseconds since the Unix epoch (the unit of a sample's `t`).
+pub use wyrm_core::clock::now_us;
+
 // Its tests run natively, over a clock they move themselves.
 #[cfg(any(target_family = "wasm", test))]
-mod guest;
+pub mod guest;
 #[cfg(target_family = "wasm")]
 pub use guest::*;

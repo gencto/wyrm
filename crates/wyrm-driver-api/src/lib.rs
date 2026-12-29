@@ -11,6 +11,7 @@ extern crate self as wyrm_driver_api;
 pub mod branch;
 pub mod error;
 pub mod params;
+pub mod wire;
 
 pub use error::{LinkError, Result as LinkResult};
 pub use params::{ParamEnum, ParamSpec, Params};
@@ -123,6 +124,11 @@ impl Counter {
     /// The counter's leaf name.
     pub fn name(self) -> &'static str {
         self.set.get(self.slot).copied().unwrap_or_default()
+    }
+
+    /// The counter `slot` of the names `set`, as a component gives it; `None` past their end.
+    pub fn at(set: &'static [&'static str], slot: usize) -> Option<Self> {
+        (slot < set.len()).then_some(Self { set, slot })
     }
 
     /// The counter's place among the counters `of`; `None` for a counter of

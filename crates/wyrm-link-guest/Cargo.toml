@@ -14,6 +14,11 @@ wyrm-link-api.workspace = true
 wit-bindgen.workspace = true
 minicbor.workspace = true
 
+# `export_driver!`: the driver and its executor (ADR 0086)
+[target.'cfg(target_family = "wasm")'.dependencies]
+wyrm-driver-api.workspace = true
+wyrm-link-io.workspace = true
+
 [dev-dependencies]
 wasmparser.workspace = true
 
