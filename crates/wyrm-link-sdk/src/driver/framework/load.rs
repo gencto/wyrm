@@ -8,9 +8,7 @@ impl<D: Driver> Framework<D> {
     /// loads as `Failed`). A tree that does not load at all is the one line that says so; the
     /// `Err` is params that are no tree.
     pub fn check_tree(params: &Value) -> Result<Vec<String>> {
-        let tree = Tree::from_params(params)?;
-        let wrong = check(erased::<D>(), &tree.0);
-        Ok(wrong.unwrap_or_else(|e| vec![format!("the link does not start: {}", e.message)]))
+        check_tree(erased::<D>(), params)
     }
 }
 
@@ -28,6 +26,13 @@ pub(super) fn root(params: &Value) -> Result<(bool, Map)> {
         ))),
         None => Ok((poll_unsubscribed, conns)),
     }
+}
+
+/// The tree `params` checked against `drv` ([`Framework::check_tree`]).
+pub(super) fn check_tree(drv: Drv, params: &Value) -> Result<Vec<String>> {
+    let tree = Tree::from_params(params)?;
+    let wrong = check(drv, &tree.0);
+    Ok(wrong.unwrap_or_else(|e| vec![format!("the link does not start: {}", e.message)]))
 }
 
 fn check(drv: Drv, params: &Value) -> Result<Vec<String>> {
@@ -105,6 +110,15 @@ pub(super) fn load_dev(drv: Drv, cn: &str, dn: &str, dv: &Value) -> Result<DevEn
     })
 }
 
+/// Ends a [`Lvl::prepare`] on every way out of the load.
+struct Settle(&'static dyn Lvl);
+
+impl Drop for Settle {
+    fn drop(&mut self) {
+        self.0.settle();
+    }
+}
+
 /// Load `{points, folders?}` of `folder` from `m` (the device map, or a
 /// folder's), taking those keys out: the points into `points` (an id twice
 /// on a device is an error), folders only with [`Driver::FOLDERS`].
@@ -118,6 +132,8 @@ pub(super) fn load_branch(
 ) -> Result<()> {
     let at = below(dev, folder);
     let pts = take(m, "points").map(|v| map_of(&v)).unwrap_or_default();
+    drv.point().prepare(&mut pts.values());
+    let _settle = Settle(drv.point());
     for (pn, pv) in pts {
         valid_name(&pn)?;
         if let Some(p) = points.get(&pn) {

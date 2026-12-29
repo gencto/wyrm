@@ -13,7 +13,7 @@ mod diag;
 pub mod framework;
 pub mod persist;
 
-pub use framework::{Framework, Tree};
+pub use framework::{erased, DynFramework, Framework, Tree};
 // From `params`, where only the traits are: the derives of a crate that names the SDK are the SDK's.
 pub use wyrm_driver_api::params::{ParamEnum, ParamSpec, Params};
 pub use wyrm_driver_api::{branch, params};

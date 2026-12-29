@@ -54,6 +54,50 @@ impl<D: Driver> Link for Framework<D> {
     }
 }
 
+/// The framework of one link whose driver is an [`Erased`] object and no
+/// type: a driver in a WebAssembly component (ADR 0086). Its functions are
+/// those of [`Link`], for the link that made the driver to call.
+pub struct DynFramework {
+    core: Core,
+}
+
+impl DynFramework {
+    /// [`Link::start`]. The driver stays the framework's until
+    /// [`DynFramework::stop`] has returned.
+    pub async fn start(drv: Drv, tree: Tree, ctx: LinkCtx) -> Result<Self> {
+        Ok(Self {
+            core: Core::start(drv, tree, ctx).await?,
+        })
+    }
+
+    pub async fn on_set(&mut self, path: &str, value: Value) -> Result<()> {
+        self.core.on_set(path, value).await
+    }
+
+    pub async fn on_invoke(
+        &mut self,
+        path: &str,
+        action: &str,
+        args: Value,
+        out: ReplySink,
+    ) -> Result<()> {
+        self.core.on_invoke(path, action, args, out).await
+    }
+
+    pub async fn on_events(&mut self, evs: Vec<crate::ctx::LinkEvent>) {
+        self.core.on_events(evs).await;
+    }
+
+    pub async fn stop(&mut self) {
+        self.core.stop().await;
+    }
+
+    /// [`Framework::check_tree`] of `drv`.
+    pub fn check_tree(drv: Drv, params: &Value) -> Result<Vec<String>> {
+        check_tree(drv, params)
+    }
+}
+
 impl Core {
     async fn start(drv: Drv, tree: Tree, ctx: LinkCtx) -> Result<Self> {
         // Runtime edits kept in `data_dir` win over the bootstrap params

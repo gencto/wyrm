@@ -22,6 +22,10 @@
 //!   (`wit/app3`; `tls-connect`, `tls-upgrade`, `random-bytes`, ADR 0030);
 //!   [`app_version`] tells which.
 //!
+//! - `wyrm:driver/framework-driver` (`wit/driver/driver.wit`, ADR 0086): a driver of the
+//!   framework. It imports interfaces of `wyrm:io`; the host serves clock, random, log and poll
+//!   ([`DriverRunner`]).
+//!
 //! # Sandbox
 //! - **No imports** but `wyrm:link/tcp` for the `driver` world and
 //!   `wyrm:app/host` for the `app` world (whose clock, TLS and random bytes
@@ -229,7 +233,7 @@ impl Limits {
 pub enum Error {
     #[error("invalid component: {0}")]
     Invalid(String),
-    #[error("import {0} denied: only wyrm:link/tcp for link drivers, wyrm:app/host and wyrm:io/clock, udp and serial for apps")]
+    #[error("import {0} denied: only wyrm:link/tcp for link drivers, wyrm:app/host and wyrm:io/clock, udp and serial for apps, wyrm:io/clock, random, log and poll for framework drivers")]
     Denied(String),
     #[error("fuel limit of {0} exhausted")]
     Fuel(u64),
@@ -255,6 +259,21 @@ pub struct Ctx {
     net: Net,
     /// `app` world: the caller's buffer during a call, a placeholder between calls.
     app: Option<BufferHost>,
+    /// `framework-driver` world: its host and the call that runs.
+    driver: Option<driver::DriverCtx>,
+}
+
+impl Ctx {
+    fn new(memory_bytes: usize) -> Self {
+        Self {
+            memory_bytes,
+            memory_hit: false,
+            memory_used: 0,
+            net: Net::default(),
+            app: None,
+            driver: None,
+        }
+    }
 }
 
 // ---------- network (ADR 0012) ----------
@@ -434,6 +453,10 @@ wyrm_core::name_enum! {
         IoClock => "wyrm:io/clock@0.1.0",
         IoUdp => "wyrm:io/udp@0.1.0",
         IoSerial => "wyrm:io/serial@0.1.0",
+        IoRandom => "wyrm:io/random@0.1.0",
+        IoLog => "wyrm:io/log@0.1.0",
+        IoPoll => "wyrm:io/poll@0.1.0",
+        IoTcp => "wyrm:io/tcp@0.1.0",
     }
 }
 
@@ -712,6 +735,22 @@ impl<W: World> Slot<W> {
 
 // ---------- runner ----------
 
+/// A store of one instance. `passed`: what one call from the guest may make the host allocate for
+/// its arguments, and one answer of the guest. The engine counts host-side sizes; for the `string`
+/// and `list<u8>` of the worlds here that is one unit per byte the guest holds.
+fn new_store(engine: &Engine, ctx: Ctx, passed: usize) -> Store<Ctx> {
+    let mut store = Store::new(engine, ctx);
+    store.limiter(|c| c);
+    store.set_hostcall_fuel(passed);
+    store.set_max_component_handles(MAX_COMPONENT_HANDLES);
+    store
+}
+
+/// The epoch deadline of a call.
+fn ticks(limits: &Limits) -> u64 {
+    limits.time.as_millis().div_ceil(TICK.as_millis()) as u64 + 1
+}
+
 /// A fresh budget before a call: fuel, epoch deadline, the end of host I/O.
 fn arm(store: &mut Store<Ctx>, limits: &Limits) -> Result<(), Error> {
     store.data_mut().memory_hit = false;
@@ -720,7 +759,7 @@ fn arm(store: &mut Store<Ctx>, limits: &Limits) -> Result<(), Error> {
     store
         .set_fuel(limits.fuel)
         .map_err(|e| Error::Trap(format!("fuel: {e:#}")))?;
-    store.set_epoch_deadline(limits.time.as_millis().div_ceil(TICK.as_millis()) as u64 + 1);
+    store.set_epoch_deadline(ticks(limits));
     Ok(())
 }
 
@@ -785,25 +824,14 @@ impl<W: World> Runner<W> {
             return Ok(());
         }
         self.live = None;
-        let mut store = Store::new(
-            &art.engine,
-            Ctx {
-                memory_bytes: self.limits.memory_bytes,
-                memory_hit: false,
-                memory_used: 0,
-                net: Net {
-                    policy: self.net.clone(),
-                    ..Net::default()
-                },
-                app: None,
+        let ctx = Ctx {
+            net: Net {
+                policy: self.net.clone(),
+                ..Net::default()
             },
-        );
-        store.limiter(|c| c);
-        // What one call from the guest may make the host allocate for its arguments: the
-        // memory limit. The engine counts host-side sizes; for the `string` and `list<u8>`
-        // arguments of the worlds here that is one unit per byte the guest holds.
-        store.set_hostcall_fuel(self.limits.memory_bytes);
-        store.set_max_component_handles(MAX_COMPONENT_HANDLES);
+            ..Ctx::new(self.limits.memory_bytes)
+        };
+        let mut store = new_store(&art.engine, ctx, self.limits.memory_bytes);
         Self::arm(&mut store, &self.limits)?;
         let world = match W::instantiate(&art.pre, &mut store) {
             Ok(w) => w,
@@ -1282,7 +1310,9 @@ app_host_tls_impl!(app4_world::wyrm::app::host::Host, {
     }
 });
 
+mod driver;
 mod io;
+pub use driver::*;
 
 /// What a placeholder buffer serves: nothing. It only holds the place of the caller's buffer
 /// in a store between calls.
@@ -1401,22 +1431,11 @@ impl AppRunner {
     pub fn start(&mut self, host: &mut BufferHost, config: &[u8]) -> Result<AppResult<()>, Error> {
         self.live = None;
         let (generation, art) = self.slot.current();
-        let mut store = Store::new(
-            &art.engine,
-            Ctx {
-                memory_bytes: self.limits.memory_bytes,
-                memory_hit: false,
-                memory_used: 0,
-                net: Net::default(),
-                app: Some(placeholder()),
-            },
-        );
-        store.limiter(|c| c);
-        // What one call from the guest may make the host allocate for its arguments: the
-        // memory limit. The engine counts host-side sizes; for the `string` and `list<u8>`
-        // arguments of the worlds here that is one unit per byte the guest holds.
-        store.set_hostcall_fuel(self.limits.memory_bytes);
-        store.set_max_component_handles(MAX_COMPONENT_HANDLES);
+        let ctx = Ctx {
+            app: Some(placeholder()),
+            ..Ctx::new(self.limits.memory_bytes)
+        };
+        let mut store = new_store(&art.engine, ctx, self.limits.memory_bytes);
         arm(&mut store, &self.limits)?;
         let world = match AppWorld::instantiate(&art.pre, &mut store) {
             Ok(w) => w,
@@ -1642,6 +1661,8 @@ pub enum ComponentWorld {
     Driver,
     /// `wyrm:link/point`.
     Point,
+    /// `wyrm:driver/framework-driver` (ADR 0086): a driver of the framework.
+    FrameworkDriver,
 }
 
 impl ComponentWorld {
@@ -1652,6 +1673,7 @@ impl ComponentWorld {
             ComponentWorld::App => "app",
             ComponentWorld::Driver => "driver",
             ComponentWorld::Point => "point",
+            ComponentWorld::FrameworkDriver => "framework-driver",
         }
     }
 }
@@ -1666,6 +1688,24 @@ wyrm_core::name_enum! {
         OnTimer => "on-timer",
         OnReply => "on-reply",
         Stop => "stop",
+    }
+}
+
+wyrm_core::name_enum! {
+    /// The functions every framework driver exports (`wyrm:driver/framework-driver`).
+    enum FrameworkExport as "framework driver export" without codec {
+        Describe => "describe",
+        Check => "check",
+        Convert => "convert",
+        Open => "open",
+        SetPlan => "set-plan",
+        DropPlan => "drop-plan",
+        Ping => "ping",
+        Poll => "poll",
+        Write => "write",
+        Invoke => "invoke",
+        Idle => "idle",
+        Close => "close",
     }
 }
 
@@ -1696,7 +1736,8 @@ wyrm_core::name_enum! {
 
 /// Reads the component's top-level exports and imports (no compilation): an `app` exports
 /// `start`, `on-set`, `on-invoke`, `on-timer`, `on-reply`, `stop` and `on-value` (or `on-values`); a `point`
-/// `init`, `read` and `write`; a `driver` is a `point` that imports `wyrm:link/tcp@0.1.0`.
+/// `init`, `read` and `write`; a `driver` is a `point` that imports `wyrm:link/tcp@0.1.0`; a
+/// framework driver exports all of [`FrameworkExport`], `describe` and `set-plan` among them.
 /// Anything else is [`Error::Invalid`].
 pub fn component_world(bytes: &[u8]) -> Result<ComponentWorld, Error> {
     let (exports, imports) = top_level(bytes)?;
@@ -1787,6 +1828,8 @@ fn world_of(exports: &HashSet<String>, imports: &HashSet<String>) -> Result<Comp
     let has = |names: &[&str]| names.iter().all(|n| exports.contains(*n));
     if has(AppExport::NAMES) && (has(&[ON_VALUE]) || has(&[ON_VALUES])) {
         Ok(ComponentWorld::App)
+    } else if has(FrameworkExport::NAMES) {
+        Ok(ComponentWorld::FrameworkDriver)
     } else if has(PointExport::NAMES) {
         Ok(if imports.contains(Import::Tcp.name()) {
             ComponentWorld::Driver
@@ -1795,7 +1838,9 @@ fn world_of(exports: &HashSet<String>, imports: &HashSet<String>) -> Result<Comp
         })
     } else {
         Err(Error::Invalid(
-            "neither an app (wyrm:app/app) nor a point driver (wyrm:link/point, driver)".into(),
+            "neither an app (wyrm:app/app) nor a driver (wyrm:driver/framework-driver, \
+             wyrm:link/point, driver)"
+                .into(),
         ))
     }
 }
@@ -1807,13 +1852,7 @@ mod tests {
     /// M2: the memory limit holds for the instance, all its memories together.
     #[test]
     fn the_memory_limit_is_the_sum_of_all_memories() {
-        let mut c = Ctx {
-            memory_bytes: 64 << 20,
-            memory_hit: false,
-            memory_used: 0,
-            net: Net::default(),
-            app: None,
-        };
+        let mut c = Ctx::new(64 << 20);
         // a first memory of 40 MiB, then a second one of 40 MiB: 80 MiB in all
         assert!(c.memory_growing(0, 40 << 20, None).unwrap());
         assert!(c.memory_growing(0, 40 << 20, None).is_err());

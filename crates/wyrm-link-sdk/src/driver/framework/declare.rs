@@ -161,7 +161,8 @@ pub(super) fn folder_name(drv: Drv, name: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn valid_name(name: &str) -> Result<()> {
+/// `name` may be the key of a node of the tree.
+pub fn valid_name(name: &str) -> Result<()> {
     wyrm_core::keyspace::validate_segment(name)?;
     if name == STATUS || name == ERROR {
         return Err(LinkError::invalid_parameter(format!(

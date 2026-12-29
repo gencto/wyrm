@@ -124,17 +124,24 @@ pub(super) fn multi_kind(lvl: &dyn Lvl) -> bool {
     lvl.kinds().len() > 1
 }
 
+/// The params of a stored or imported node `raw` of level `lvl` as
+/// [`Lvl::parse`] takes them: its name for people, the kind given (`""`:
+/// none), and what is the driver's.
+pub fn params_of(lvl: &dyn Lvl, raw: &Value) -> (Option<String>, String, Value) {
+    // `kind` is structural only on levels with several kinds (their
+    // params may not use that name); elsewhere it is a driver param.
+    let mut m = map_of(raw);
+    // A stored or imported name that is not text is dropped, not fatal.
+    let display = take_display(&mut m).ok().flatten().flatten();
+    // A stored kind that is not text is dropped too: the first kind is tried.
+    let given = take_kind(lvl, &mut m).ok().flatten().unwrap_or_default();
+    (display, given, Value::Map(m))
+}
+
 impl Slot {
     /// The node of level `lvl` with the params `raw`.
     pub(super) fn parse(lvl: &'static dyn Lvl, raw: Value) -> Self {
-        // `kind` is structural only on levels with several kinds (their
-        // params may not use that name); elsewhere it is a driver param.
-        let mut m = map_of(&raw);
-        // A stored or imported name that is not text is dropped, not fatal.
-        let display = take_display(&mut m).ok().flatten().flatten();
-        // A stored kind that is not text is dropped too: the first kind is tried.
-        let given = take_kind(lvl, &mut m).ok().flatten().unwrap_or_default();
-        let raw = Value::Map(m);
+        let (display, given, raw) = params_of(lvl, &raw);
         match lvl.parse(&given, &raw) {
             Ok(cfg) => Self {
                 lvl,

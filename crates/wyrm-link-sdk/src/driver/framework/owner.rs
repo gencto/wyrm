@@ -718,12 +718,13 @@ async fn serve(
     let server = o.server;
     let listens = !server && drv.listens(cfg);
     loop {
+        let waits = listens || (!server && drv.has_background(t));
         // The far side: a server's remote requests or the devices that come
         // to a listening connection (never both: a server does not listen).
         let far = async {
             if server {
                 Next::Remote(drv.remote(t).await)
-            } else if listens {
+            } else if waits {
                 Next::Arrival(drv.arrivals(t).await)
             } else {
                 std::future::pending().await

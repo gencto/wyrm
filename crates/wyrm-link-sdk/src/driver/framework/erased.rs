@@ -14,26 +14,31 @@
 //! planned, so a cast in [`Shim`] always finds its type. Were a value of
 //! another driver to get there, the call answers as a driver that knows
 //! nothing of the node: an error, or what the hook answers by default.
+//!
+//! [`Shim`] is one way to be an [`Erased`]. The other is a driver that runs
+//! in a WebAssembly component (ADR 0086, `links/wasm`): it implements
+//! [`Erased`] itself and runs on [`DynFramework`]. This module is public for
+//! it alone; a driver implements [`Driver`].
 
 use super::*;
 use std::any::Any;
 use std::marker::PhantomData;
 
 /// A driver's future, boxed: the framework does not know its type.
-pub(super) use crate::link::Fut;
+pub use crate::link::Fut;
 
 /// The open connection ([`Driver::Transport`]).
-pub(super) type Port = dyn Any + Send;
+pub type Port = dyn Any + Send;
 
 /// A poll plan ([`Driver::Plan`]).
-pub(super) type Plan = dyn Any + Send + Sync;
+pub type Plan = dyn Any + Send + Sync;
 
 /// The driver of a framework.
-pub(super) type Drv = &'static dyn Erased;
+pub type Drv = &'static dyn Erased;
 
 /// A valid config of one node: a [`Driver::Conn`], [`Driver::Dev`] or
 /// [`Driver::Point`].
-pub(super) trait Cfg: Any + Send + Sync {
+pub trait Cfg: Any + Send + Sync {
     /// [`Params::kind`].
     fn kind(&self) -> &'static str;
     /// [`Params::to_value`].
@@ -45,7 +50,7 @@ pub(super) trait Cfg: Any + Send + Sync {
 }
 
 /// A config as the tree and a running plan share it.
-pub(super) type CfgRef = Arc<dyn Cfg>;
+pub type CfgRef = Arc<dyn Cfg>;
 
 impl<P: Params> Cfg for P {
     fn kind(&self) -> &'static str {
@@ -73,7 +78,7 @@ fn cast<T: 'static>(c: &dyn Cfg) -> Option<&T> {
 
 /// The params type of one level, without its values: what the framework
 /// asks of [`Driver::Conn`], [`Driver::Dev`] and [`Driver::Point`].
-pub(super) trait Lvl: Send + Sync + 'static {
+pub trait Lvl: Send + Sync + 'static {
     /// [`Params::kinds`].
     fn kinds(&self) -> Vec<Kind>;
     /// [`Params::kind_schema`].
@@ -82,6 +87,12 @@ pub(super) trait Lvl: Send + Sync + 'static {
     fn parse(&self, kind: &str, v: &Value) -> Result<CfgRef>;
     /// [`all_secret_names`].
     fn all_secret_names(&self) -> Vec<&'static str>;
+    /// The nodes with these stored params ([`params_of`]) are parsed next,
+    /// each with [`Lvl::parse`], and then [`Lvl::settle`] is called. A level
+    /// for which a check costs a call of a component makes them in one here.
+    fn prepare(&self, _raw: &mut dyn Iterator<Item = &Value>) {}
+    /// The nodes of [`Lvl::prepare`] are parsed.
+    fn settle(&self) {}
 }
 
 struct LvlOf<P>(PhantomData<fn() -> P>);
@@ -111,7 +122,7 @@ impl<P: Params> Lvl for LvlOf<P> {
 
 /// [`Target`] with the configs as the framework holds them.
 #[derive(Clone, Copy)]
-pub(super) enum Aim<'a> {
+pub enum Aim<'a> {
     Connection,
     Device {
         id: &'a str,
@@ -126,21 +137,21 @@ pub(super) enum Aim<'a> {
 }
 
 /// [`Served`] with the configs as the framework holds them.
-pub(super) struct ServedDev<'a> {
-    pub(super) name: &'a str,
-    pub(super) dev: &'a dyn Cfg,
-    pub(super) points: &'a BTreeMap<PointId, CfgRef>,
+pub struct ServedDev<'a> {
+    pub name: &'a str,
+    pub dev: &'a dyn Cfg,
+    pub points: &'a BTreeMap<PointId, CfgRef>,
 }
 
 /// A device that came ([`Driver::arrivals`]).
-pub(super) type Came = super::super::Arrival<CfgRef>;
+pub type Came = super::super::Arrival<CfgRef>;
 
 /// The actions a driver declares somewhere.
-pub(super) type Actions = Vec<(&'static str, ActionMeta)>;
+pub type Actions = Vec<(&'static str, ActionMeta)>;
 
 /// A [`Driver`] behind one object: every function and constant of the
 /// trait, the configs, transport and plan with their types erased.
-pub(super) trait Erased: Send + Sync + 'static {
+pub trait Erased: Send + Sync + 'static {
     /// [`Driver::NAME`].
     fn name(&self) -> &'static str;
     /// [`Driver::RESCAN`].
@@ -228,6 +239,13 @@ pub(super) trait Erased: Send + Sync + 'static {
     fn take_outcomes(&self, t: &mut Port) -> Vec<Outcome>;
     fn serve(&self, t: &mut Port, devs: &[ServedDev<'_>]) -> Vec<(String, String)>;
     fn status_note(&self, t: &Port) -> Option<String>;
+    /// The driver has work on `t` between two operations that runs only
+    /// while [`Erased::arrivals`] is waited for, on a connection that does
+    /// not listen too: the tasks of a component. A native driver's run on
+    /// their own.
+    fn has_background(&self, _t: &Port) -> bool {
+        false
+    }
 }
 
 /// The [`Erased`] of driver `D`.
@@ -247,7 +265,7 @@ fn ready<'a, T: Send + 'a>(v: T) -> Fut<'a, T> {
     Box::pin(std::future::ready(v))
 }
 
-struct Shim<D>(PhantomData<fn() -> D>);
+pub(super) struct Shim<D>(PhantomData<fn() -> D>);
 
 impl<D: Driver> Shim<D> {
     const IT: Self = Shim(PhantomData);
