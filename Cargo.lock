@@ -6929,6 +6929,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-driver-api"
+version = "0.4.3"
+dependencies = [
+ "minicbor",
+ "serde_json",
+ "thiserror 2.0.21",
+ "wyrm-core",
+ "wyrm-link-io",
+ "wyrm-link-sdk-derive",
+]
+
+[[package]]
 name = "wyrm-example-average"
 version = "1.0.0"
 dependencies = [
@@ -7448,6 +7460,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-link-io"
+version = "0.4.3"
+dependencies = [
+ "tokio",
+ "wyrm-core",
+]
+
+[[package]]
 name = "wyrm-link-knx"
 version = "0.4.3"
 dependencies = [
@@ -7787,6 +7807,8 @@ dependencies = [
  "wyrm-bench",
  "wyrm-client",
  "wyrm-core",
+ "wyrm-driver-api",
+ "wyrm-link-io",
  "wyrm-link-sdk",
  "wyrm-link-sdk-derive",
  "wyrm-net",

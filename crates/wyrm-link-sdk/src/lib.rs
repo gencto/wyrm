@@ -15,7 +15,6 @@ pub mod agent;
 pub mod auth;
 pub mod ctx;
 pub mod driver;
-pub mod error;
 pub mod feed;
 pub mod guard;
 #[cfg(feature = "harness")]
@@ -42,7 +41,7 @@ pub use auth::{Caller, LimitedKey, Signer, Subject};
 pub use ctx::{LinkCtx, PointPublisher};
 /// Admin `ptok` public key type (Ed25519).
 pub use ed25519_dalek::VerifyingKey;
-pub use error::{LinkError, Result};
+pub use wyrm_driver_api::error::{self, LinkError, Result};
 #[cfg(feature = "harness")]
 pub use harness::TestHarness;
 pub use keys::{LONGEST_LIST, LONGEST_PATH, MOST_FOLDERS, MOST_TOLD, WIDEST};

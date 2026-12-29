@@ -160,7 +160,7 @@ pub fn to_text(driver: &str, node: &Node) -> Result<String> {
 }
 
 /// Parse branch text of `driver` whose top node is one of `top`.
-/// `folders`: the driver has folders ([`super::Driver::FOLDERS`]).
+/// `folders`: the driver has folders ([`crate::Driver::FOLDERS`]).
 pub fn parse(text: &str, driver: &str, folders: bool, top: &[Level]) -> Result<Node> {
     if text.len() > MAX_BYTES {
         return Err(LinkError::invalid_parameter(format!(

@@ -267,16 +267,59 @@ pub fn derive_args(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// `#[derive(Params)]` on a struct with named fields.
-#[proc_macro_derive(Params, attributes(param))]
-pub fn derive_params(input: TokenStream) -> TokenStream {
+/// The crate the generated code names: a native link depends on the SDK, a portable driver on
+/// the driver API alone (ADR 0086). One type under two paths.
+#[derive(Clone, Copy)]
+enum Root {
+    Sdk,
+    Api,
+}
+
+impl Root {
+    fn params(self) -> Tokens {
+        match self {
+            Root::Sdk => quote!(::wyrm_link_sdk::driver::params),
+            Root::Api => quote!(::wyrm_driver_api::params),
+        }
+    }
+
+    /// Where `LinkError` and its `Result` are.
+    fn api(self) -> Tokens {
+        match self {
+            Root::Sdk => quote!(::wyrm_link_sdk),
+            Root::Api => quote!(::wyrm_driver_api::error),
+        }
+    }
+}
+
+/// `#[derive(Params)]` of `wyrm-driver-api`, which exports it under that name.
+#[proc_macro_derive(DriverParams, attributes(param))]
+pub fn derive_driver_params(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    expand_params(&input)
+    expand_params(Root::Api, &input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
 
-fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
+/// `#[derive(ParamEnum)]` of `wyrm-driver-api`, which exports it under that name.
+#[proc_macro_derive(DriverParamEnum, attributes(param))]
+pub fn derive_driver_param_enum(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    expand_enum(Root::Api, &input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// `#[derive(Params)]` on a struct with named fields.
+#[proc_macro_derive(Params, attributes(param))]
+pub fn derive_params(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    expand_params(Root::Sdk, &input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+fn expand_params(root: Root, input: &DeriveInput) -> syn::Result<Tokens> {
     if !input.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(
             &input.generics,
@@ -285,7 +328,7 @@ fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
     }
     let data = match &input.data {
         Data::Struct(d) => d,
-        Data::Enum(e) => return expand_kinds(input, e),
+        Data::Enum(e) => return expand_kinds(root, input, e),
         Data::Union(_) => {
             return Err(syn::Error::new_spanned(
                 &input.ident,
@@ -299,7 +342,8 @@ fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
             "#[derive(Params)] needs named fields",
         ));
     };
-    let params = quote!(::wyrm_link_sdk::driver::params);
+    let params = root.params();
+    let api = root.api();
     let (mut specs, mut reads, mut writes) = (Vec::new(), Vec::new(), Vec::new());
     for f in &fields.named {
         let Some(ident) = f.ident.as_ref() else {
@@ -413,7 +457,7 @@ fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
             }
             fn from_map(
                 m: &::std::collections::BTreeMap<::std::string::String, ::wyrm_core::Value>,
-            ) -> ::wyrm_link_sdk::Result<Self> {
+            ) -> #api::Result<Self> {
                 ::std::result::Result::Ok(Self { #(#reads),* })
             }
             fn to_map(&self) -> ::std::collections::BTreeMap<::std::string::String, ::wyrm_core::Value> {
@@ -426,8 +470,9 @@ fn expand_params(input: &DeriveInput) -> syn::Result<Tokens> {
 }
 
 /// `#[derive(Params)]` on an enum: one node kind per newtype variant.
-fn expand_kinds(input: &DeriveInput, e: &syn::DataEnum) -> syn::Result<Tokens> {
-    let params = quote!(::wyrm_link_sdk::driver::params);
+fn expand_kinds(root: Root, input: &DeriveInput, e: &syn::DataEnum) -> syn::Result<Tokens> {
+    let params = root.params();
+    let api = root.api();
     let ident = &input.ident;
     let mut kinds = Vec::new();
     let mut ids = Vec::new();
@@ -475,7 +520,7 @@ fn expand_kinds(input: &DeriveInput, e: &syn::DataEnum) -> syn::Result<Tokens> {
             }
             fn from_map(
                 m: &::std::collections::BTreeMap<::std::string::String, ::wyrm_core::Value>,
-            ) -> ::wyrm_link_sdk::Result<Self> {
+            ) -> #api::Result<Self> {
                 ::std::result::Result::Ok(Self::#first_var(<#first_inner as #params::Params>::from_map(m)?))
             }
             fn to_map(&self) -> ::std::collections::BTreeMap<::std::string::String, ::wyrm_core::Value> {
@@ -494,10 +539,10 @@ fn expand_kinds(input: &DeriveInput, e: &syn::DataEnum) -> syn::Result<Tokens> {
             fn from_kind_map(
                 kind: &str,
                 m: &::std::collections::BTreeMap<::std::string::String, ::wyrm_core::Value>,
-            ) -> ::wyrm_link_sdk::Result<Self> {
+            ) -> #api::Result<Self> {
                 match kind {
                     #(#ids => ::std::result::Result::Ok(Self::#vars(<#inners as #params::Params>::from_map(m)?)),)*
-                    other => ::std::result::Result::Err(::wyrm_link_sdk::LinkError::invalid_parameter(
+                    other => ::std::result::Result::Err(#api::LinkError::invalid_parameter(
                         ::std::format!("kind: unknown {other:?}"),
                     )),
                 }
@@ -529,12 +574,12 @@ fn snake(s: &str) -> String {
 #[proc_macro_derive(ParamEnum, attributes(param))]
 pub fn derive_param_enum(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    expand_enum(&input)
+    expand_enum(Root::Sdk, &input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
 
-fn expand_enum(input: &DeriveInput) -> syn::Result<Tokens> {
+fn expand_enum(root: Root, input: &DeriveInput) -> syn::Result<Tokens> {
     let Data::Enum(data) = &input.data else {
         return Err(syn::Error::new_spanned(
             &input.ident,
@@ -572,7 +617,7 @@ fn expand_enum(input: &DeriveInput) -> syn::Result<Tokens> {
         idents.push(&v.ident);
     }
     let ident = &input.ident;
-    let params = quote!(::wyrm_link_sdk::driver::params);
+    let params = root.params();
     Ok(quote! {
         impl #params::ParamEnum for #ident {
             const NAMES: &'static [&'static str] = &[#(#names),*];

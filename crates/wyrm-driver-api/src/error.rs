@@ -26,7 +26,8 @@ impl LinkError {
 
     /// A refusal of the token or of the caller's level (spec 04): what the
     /// message says is logged, not sent.
-    pub(crate) fn quiet(status: Status, message: impl Into<String>) -> Self {
+    #[doc(hidden)]
+    pub fn quiet(status: Status, message: impl Into<String>) -> Self {
         Self {
             quiet: true,
             ..Self::new(status, message)
@@ -81,8 +82,9 @@ impl From<wyrm_core::keyspace::KeyError> for LinkError {
     }
 }
 
-impl From<zenoh::Error> for LinkError {
-    fn from(e: zenoh::Error) -> Self {
+/// A failure of the transport: `zenoh::Error` is this type.
+impl From<Box<dyn std::error::Error + Send + Sync>> for LinkError {
+    fn from(e: Box<dyn std::error::Error + Send + Sync>) -> Self {
         Self::new(Status::Disconnected, e.to_string())
     }
 }
