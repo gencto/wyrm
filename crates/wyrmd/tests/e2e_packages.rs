@@ -1051,12 +1051,13 @@ async fn portable_app_installs_as_wasm() {
         "{msg}"
     );
 
+    // ADR 0086: the serial port it asks for is shown, nothing installed until accepted
+    let (ok, msg) = install_zip_with(&c, "e1", zip("1.0.0", "app"), false).await;
+    assert!(!ok && msg.contains("asks for: 1 serial port"), "{msg}");
+    assert!(!env.ctl.registry().packages.contains_key("echoapp"));
+
     let t = std::time::Instant::now();
-    let (ok, msg) = outcome(
-        c.invoke_one(&links, "install_zip", install(zip("1.0.0", "app")))
-            .await
-            .unwrap(),
-    );
+    let (ok, msg) = install_zip_with(&c, "e1", zip("1.0.0", "app"), true).await;
     eprintln!("install_zip of the app took {:?}", t.elapsed());
     assert!(ok, "{msg}");
     assert!(
