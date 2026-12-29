@@ -396,9 +396,87 @@ pub fn new_private_dir(dir: &Path) -> Result<(), NofollowError> {
 /// holds state (restored data, opened secrets, a package).
 pub fn remove_any(path: &Path) -> std::io::Result<()> {
     match std::fs::symlink_metadata(path) {
-        Ok(m) if m.is_dir() => std::fs::remove_dir_all(path),
+        Ok(m) if m.is_dir() => {
+            clear_dir(path)?;
+            std::fs::remove_dir(path)
+        }
         Ok(_) => std::fs::remove_file(path),
         Err(e) => wyrm_core::files::gone_ok(e),
+    }
+}
+
+#[cfg(not(unix))]
+fn clear_dir(path: &Path) -> std::io::Result<()> {
+    std::fs::remove_dir_all(path)?;
+    std::fs::create_dir(path)
+}
+
+/// Remove all that is in the directory `path`. The tree may be as deep as its owner likes: it
+/// is walked with a few directories open and without recursion, by names relative to the one
+/// it is in. The way back up is `..`, which must be the directory it came from.
+#[cfg(unix)]
+fn clear_dir(path: &Path) -> std::io::Result<()> {
+    use rustix::fs::{fstat, openat, unlinkat, AtFlags, Dir, FileType, Mode, OFlags};
+    use rustix::io::Errno;
+    use std::ffi::CString;
+    use std::os::fd::OwnedFd;
+
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let id = |d: &OwnedFd| fstat(d).map(|s| (s.st_dev, s.st_ino));
+    // `true`: nothing is there now
+    let gone = |r: Result<(), Errno>| match r {
+        Ok(()) | Err(Errno::NOENT) => Ok(true),
+        Err(Errno::NOTEMPTY | Errno::EXIST) => Ok(false),
+        Err(e) => Err(e),
+    };
+    let mut here = OwnedFd::from(open_nofollow(path, true)?);
+    // the directories above `here`, each with the name of the one below it
+    let mut above = Vec::new();
+    loop {
+        let mut below: Option<CString> = None;
+        let mut empty = true;
+        for e in Dir::read_from(&here)? {
+            let e = e?;
+            let name = e.file_name();
+            if matches!(name.to_bytes(), b"." | b"..") {
+                continue;
+            }
+            empty = false;
+            // some file systems do not say what an entry is
+            let dir = match e.file_type() {
+                FileType::Directory => true,
+                FileType::Unknown => {
+                    let s = rustix::fs::statat(&here, name, AtFlags::SYMLINK_NOFOLLOW)?;
+                    FileType::from_raw_mode(s.st_mode).is_dir()
+                }
+                _ => false,
+            };
+            if !dir {
+                gone(unlinkat(&here, name, AtFlags::empty()))?;
+            } else if !gone(unlinkat(&here, name, AtFlags::REMOVEDIR))? {
+                below = Some(name.to_owned());
+                break;
+            }
+        }
+        if let Some(name) = below {
+            let next = openat(&here, &name, flags, Mode::empty())?;
+            above.push((id(&here)?, name));
+            here = next;
+        } else if empty {
+            let Some((parent, name)) = above.pop() else {
+                return Ok(());
+            };
+            let up = openat(&here, "..", flags, Mode::empty())?;
+            if id(&up)? != parent {
+                return Err(std::io::Error::other(
+                    "a directory was moved while it was removed",
+                ));
+            }
+            here = up;
+            // not empty again: the next look at the list finds it
+            gone(unlinkat(&here, &name, AtFlags::REMOVEDIR))?;
+        }
+        // what was listed is gone, and a list changes while it is worked on: look again
     }
 }
 
@@ -406,6 +484,43 @@ pub fn remove_any(path: &Path) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    /// A tree deeper than a stack, the limit of open files and the longest path would take:
+    /// removed on a thread with a small stack, and what a symlink in it names stays.
+    #[test]
+    #[cfg(unix)]
+    fn a_deep_tree_is_removed() {
+        use rustix::fs::{mkdirat, openat, symlinkat, Mode, OFlags};
+        // macOS follows the whole way up at each open
+        const DEPTH: usize = if cfg!(target_os = "linux") {
+            20_000
+        } else {
+            2_000
+        };
+        let d = tmp("deep");
+        write(&d.join("outside/kept"), b"x");
+        let root = d.join("tree");
+        for wide in 0..300 {
+            write(&root.join(format!("d{wide}/a/f")), b"x");
+        }
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let mut at = std::os::fd::OwnedFd::from(open_nofollow(&root, true).unwrap());
+        for _ in 0..DEPTH {
+            mkdirat(&at, "deeper", Mode::RWXU).unwrap();
+            symlinkat(d.join("outside"), &at, "link").unwrap();
+            at = openat(&at, "deeper", flags, Mode::empty()).unwrap();
+        }
+        drop(at);
+        let work = {
+            let root = root.clone();
+            move || remove_any(&root)
+        };
+        let small = std::thread::Builder::new().stack_size(128 << 10);
+        small.spawn(work).unwrap().join().unwrap().unwrap();
+        assert!(std::fs::symlink_metadata(&root).is_err());
+        assert_eq!(std::fs::read(d.join("outside/kept")).unwrap(), b"x");
+        remove_any(&root).unwrap();
+    }
 
     /// A file asked for by name (replication to a standby): a symlink
     /// anywhere below the root is refused, never read through.
