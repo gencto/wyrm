@@ -801,7 +801,7 @@ async fn a_preview_reports_sent_and_never_an_answer() {
                         ("path", s("downstream/mock")),
                         ("action", s("count")),
                         ("args", map(&[("n", Value::UInt(2))])),
-                        ("interval_ms", Value::UInt(100)),
+                        ("interval_ms", Value::UInt(500)),
                     ],
                 ),
             ),
@@ -813,7 +813,7 @@ async fn a_preview_reports_sent_and_never_an_answer() {
                     &[
                         ("path", s("downstream/mock/p0")),
                         ("auto_run", Value::Bool(false)),
-                        ("interval_ms", Value::UInt(100)),
+                        ("interval_ms", Value::UInt(500)),
                     ],
                 ),
             ),
@@ -830,6 +830,7 @@ async fn a_preview_reports_sent_and_never_an_answer() {
         .await
         .unwrap();
     let first = st.next().await.unwrap().unwrap().unwrap();
+    // the timers are 500 ms: a loaded runner took over 100 ms to the first row, which then held a run
     assert_eq!(at(&first, &["snapshot"]), Some(&Value::Bool(true)));
     assert_eq!(at(&first, &["sinks"]), None, "nothing runs at the start");
     let (mut called, mut wrote) = (0, 0);
