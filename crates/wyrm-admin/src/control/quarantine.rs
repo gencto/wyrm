@@ -153,7 +153,7 @@ pub(super) struct Admission {
 /// approved from quarantine, or on first sight with `allow_all_links`.
 /// Returns the link token once (also kept in `links/<cn>/token`, 0600).
 pub(super) async fn admit(
-    ctl: &Arc<Control>,
+    ctl: &Control,
     ctx: &LinkCtx,
     cn: &str,
     how: Admission,
@@ -177,7 +177,7 @@ pub(super) async fn admit(
     }
     crate::secrets::lint_params(&params, "params")
         .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
-    ctl.clear_link_dir(cn, sub)?;
+    // `links/<cn>` may be there: the certificate that `cn` came with was issued into it
     let (token_hash, token) = ctl.new_token_for(cn, Mode::External)?;
     let queued = reg.quarantine.contains_key(cn);
     if queued {
