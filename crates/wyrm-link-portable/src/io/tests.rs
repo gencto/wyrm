@@ -519,7 +519,7 @@ fn unread_input_is_bounded() {
     assert!(!r.take_in(&[0], now));
     // parts of an echo that turn out to be none count too
     let mut r = Rx::default();
-    let part = vec![7; 1 << 10];
+    let part = vec![7; 1_000];
     let mut request = part.clone();
     request.push(8);
     let mut taken = 0;
@@ -533,7 +533,7 @@ fn unread_input_is_bounded() {
         }
         taken += 1;
     }
-    assert_eq!(taken, MAX_SERIAL_BYTES >> 10);
+    assert_eq!(taken, MAX_SERIAL_BYTES / 1_000);
 }
 
 #[test]
