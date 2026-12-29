@@ -1082,9 +1082,7 @@ mod tests {
 
         // and of a start: no owner ran, or it is told. Nobody subscribes, so
         // nothing is polled and a stop is quick
-        let Value::Map(mut quiet) = tree.clone() else {
-            unreachable!("a map")
-        };
+        let mut quiet = map_of(&tree);
         quiet.insert("poll_unsubscribed".into(), Value::Bool(false));
         let mut c = Core::start(erased::<Stuck>(), Tree(Value::Map(quiet)), h.ctx().clone())
             .await
