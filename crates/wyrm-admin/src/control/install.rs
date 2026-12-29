@@ -375,6 +375,7 @@ impl Admin {
         let host = ask.decide(&driver, mode, package.as_ref())?;
         let (of, new) = (host.clone(), params.clone());
         ctl.looks(move |ctl| ctl.check_roots(&of, &new)).await??;
+        ctl.clear_link_dir(&id, sub)?;
         let (token_hash, token) = ctl.new_token_for(&id, mode)?;
         let def = LinkDef {
             id: id.clone(),
@@ -718,19 +719,17 @@ impl Admin {
             .get(name)
             .cloned()
             .ok_or_else(|| LinkError::not_found(name.to_owned()))?;
-        self.ctl
-            .apply(Op::RemovePackage(name.to_owned()))
-            .map_err(rejected)?;
-        for path in [
+        let files = [
             self.ctl.packages_root().join(name),
             self.ctl.component_store().join(format!("{name}.wasm")),
-        ] {
-            self.ctl
-                .clean_left(sub, AuditOp::PackageRemove, name, path)
-                .await;
-        }
+        ];
+        let trash = self
+            .ctl
+            .apply_and_set_aside(Op::RemovePackage(name.to_owned()), files)
+            .map_err(rejected)?;
         self.ctl
             .record(sub, AuditOp::PackageRemove, name, Status::Ok, &def.version);
+        self.ctl.empty(trash, sub, AuditOp::PackageRemove, name);
         self.ctx.remove_node(&format!("packages/{name}")).await?;
         Ok(None)
     }

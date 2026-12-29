@@ -264,8 +264,11 @@ fn end_group(pid: u32) {
     use nix::unistd::Pid;
     // 0 and 1 are not a link's
     if let Some(pid) = i32::try_from(pid).ok().filter(|p| *p > 1) {
-        // no such group: nothing is left
-        let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+        match killpg(Pid::from_raw(pid), Signal::SIGKILL) {
+            // no such group: nothing is left
+            Ok(()) | Err(nix::errno::Errno::ESRCH) => {}
+            Err(e) => warn!(pid, "what the link started may still run: {e}"),
+        }
     }
 }
 

@@ -82,6 +82,7 @@ mod quarantine;
 mod running;
 mod runtime;
 mod sys_values;
+mod trash;
 pub use agent::*;
 use audit::*;
 pub(crate) use declare::*;
@@ -582,6 +583,7 @@ impl Control {
         // before any link runs: what a broker that ended in the middle of a
         // restore of a link's data or of a rollback left (ADR 0048 §1.6, §3.5)
         ctl.recover_link_data();
+        ctl.sweep_trash();
         ctl.complete_rollbacks();
         // and what an install that ended before its registry record left
         let orphans = packages::clean_orphans(&ctl.packages_root(), &ctl.registry().packages);
@@ -705,6 +707,11 @@ impl Control {
     }
 
     pub(crate) fn apply(&self, op: Op) -> Result<(), StateError> {
+        self.apply_then(op, || {})
+    }
+
+    /// [`Self::apply`] and, when `op` is stored, `then`, before any other change.
+    fn apply_then(&self, op: Op, then: impl FnOnce()) -> Result<(), StateError> {
         #[cfg(test)]
         if self.refuses.load(std::sync::atomic::Ordering::SeqCst) && matches!(op, Op::PutPackage(_))
         {
@@ -712,7 +719,7 @@ impl Control {
         }
         let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
         *self.snapshot.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        store.apply(op).map(|_| ())
+        store.apply(op).map(|_| then())
     }
 
     /// Remove `path`, the files of something removed, after the state change that
@@ -723,23 +730,6 @@ impl Control {
             let what = format!("{} stays: {e}", path.display());
             error!(key, "{}: {what}", op.name());
             self.record(sub, op, key, Status::InternalError, &what);
-        }
-    }
-
-    /// [`Self::remove_left`] from the runtime, for a directory that may be large: on a
-    /// blocking thread, which goes on when nobody waits any more. What takes rights away is
-    /// done before it.
-    pub(crate) async fn clean_left(
-        self: &Arc<Self>,
-        sub: &str,
-        op: AuditOp,
-        key: &str,
-        path: PathBuf,
-    ) {
-        let (ctl, sub, key) = (self.clone(), sub.to_owned(), key.to_owned());
-        let work = move || ctl.remove_left(&sub, op, &key, &path);
-        if let Err(e) = tokio::task::spawn_blocking(work).await {
-            error!("{}: the removal of its files ended: {e}", op.name());
         }
     }
 }

@@ -153,7 +153,7 @@ pub(super) struct Admission {
 /// approved from quarantine, or on first sight with `allow_all_links`.
 /// Returns the link token once (also kept in `links/<cn>/token`, 0600).
 pub(super) async fn admit(
-    ctl: &Control,
+    ctl: &Arc<Control>,
     ctx: &LinkCtx,
     cn: &str,
     how: Admission,
@@ -177,6 +177,7 @@ pub(super) async fn admit(
     }
     crate::secrets::lint_params(&params, "params")
         .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+    ctl.clear_link_dir(cn, sub)?;
     let (token_hash, token) = ctl.new_token_for(cn, Mode::External)?;
     let queued = reg.quarantine.contains_key(cn);
     if queued {
@@ -454,27 +455,25 @@ impl Admin {
         }
         let def = self.def(id)?;
         let seen = now_s();
-        self.ctl
-            .apply(Op::Deauthorize {
-                id: id.to_owned(),
-                seen,
-            })
+        let op = Op::Deauthorize {
+            id: id.to_owned(),
+            seen,
+        };
+        let trash = self
+            .ctl
+            .apply_and_set_aside(op, self.ctl.link_dir(id))
             .map_err(rejected)?;
         // its rights go first: no failure below keeps them
         self.revoke_link_grants(&def.id, sub);
         self.ctl.schedule_reload(Rebuild::Links, id);
         self.ctl
             .record(sub, AuditOp::Deauthorize, id, Status::Ok, "");
+        self.ctl.empty(trash, sub, AuditOp::Deauthorize, id);
         self.ctl
             .secrets
             .drop_link(id)
             .map_err(|e| LinkError::internal(e.to_string()))?;
         self.ctx.remove_node(&format!("links/{id}")).await?;
-        if let Ok(dir) = self.ctl.link_dir(id) {
-            self.ctl
-                .clean_left(sub, AuditOp::Deauthorize, id, dir)
-                .await;
-        }
         Ok(None)
     }
 

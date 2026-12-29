@@ -535,6 +535,10 @@ What the code does otherwise than the plan above, and why.
 - **Each start notes the files its rules hold**, and the watcher compares each link with
   its own. It takes a link as an update or a restore does, so only one of them stops and
   starts it.
+- **A link leads a process group.** What it started ends with it, when it is stopped and
+  when it ends by itself. A program that makes a session of its own is not in the group.
+- **The files of a removed link or package** leave their place in the step that removes
+  the entry (into `data_dir/.trash`), and are deleted there later. The rights go first.
 - **A person who installs an official package from the repository still confirms**
   what it asks for, as the first row of the table says.
 - **An official package that a file replaces while nobody is there** gives its
