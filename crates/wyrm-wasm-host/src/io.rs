@@ -17,7 +17,17 @@ fn answer<T>(r: Result<T, AppError>) -> Answer<T> {
     Ok(r.map_err(|e| e.to_cbor()))
 }
 
+/// More than the longest IP literal.
+const MAX_IP_LEN: usize = 64;
+
 fn ip(s: &str) -> Result<IpAddr, AppError> {
+    // the component's text may be as long as its memory: not repeated before it is measured
+    if s.len() > MAX_IP_LEN {
+        return Err(AppError::new(
+            Status::InvalidParameter,
+            "an address: an IP literal",
+        ));
+    }
     s.parse().map_err(|_not_an_address| {
         AppError::new(Status::InvalidParameter, format!("{s:?}: an IP literal"))
     })
@@ -196,5 +206,24 @@ impl serial::Host for Ctx {
     fn close(&mut self, port: u32) -> wasmtime::Result<()> {
         self.app()?.serial_close(PortId(port));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    reason = "test code: a failed step fails the test"
+)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_address_is_not_repeated() {
+        assert_eq!(ip("10.0.0.1").unwrap(), IpAddr::from([10, 0, 0, 1]));
+        assert!(ip("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255").is_ok());
+        assert!(ip("a.example").unwrap_err().msg.contains("a.example"));
+        let e = ip(&"x".repeat(10 << 20)).unwrap_err();
+        assert_eq!(e.status, Status::InvalidParameter);
+        assert!(e.msg.len() < 100, "{} bytes", e.msg.len());
     }
 }

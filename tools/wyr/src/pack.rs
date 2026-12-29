@@ -5,7 +5,7 @@
 //! `kind = "wasm"` (ADR 0023): the crate's cdylib built for
 //! `wasm32-unknown-unknown` with feature `wasm`, made a component of world
 //! `wyrm:app` in-process (`wit-component`), packed with its `capabilities` and its world with
-//! the version the component was built for (`wyrm:app@0.3.0`, ADR 0030).
+//! the version the component was built for (`wyrm:app@0.4.0`, ADR 0086).
 //!
 //! `wyr repo check|build|index` ([`official`], ADR 0043): the official links
 //! manifest `links/official.json` against the workspace, its packages, its
@@ -417,6 +417,17 @@ fn pack_component(
     // the version the component was built for, not just `app`
     let mut m = plan.manifest.clone();
     m.world = Some(manifest_world(&component).map_err(|e| format!("{}: {e}", wasm.display()))?);
+    // the broker refuses it at the install (ADR 0086)
+    let asked = m.capabilities.as_ref().map_or(0, |c| c.serial());
+    if asked == 0
+        && wyrm_wasm_host::component_imports(&component)?
+            .contains(&wyrm_wasm_host::Import::IoSerial)
+    {
+        return Err(
+            "the app uses serial ports (`App::SERIAL`): set `capabilities.serial` to their number"
+                .into(),
+        );
+    }
     let m = &m;
     let zip = package::pack(
         m,

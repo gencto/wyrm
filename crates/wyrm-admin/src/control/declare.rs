@@ -29,8 +29,8 @@ fn link_node(def: &LinkDef) -> NodeMeta {
 
 /// What the link reaches, for whoever reads `sys/links/<id>` (administrators; never in the
 /// link's own `~meta`, which operators read): `grants`, one `{path, level}` per grant
-/// (`{site}` as stored), and `net`, the network allowlist of a portable or WASM link, as its
-/// params give it. Absent when empty.
+/// (`{site}` as stored), `net`, the network allowlist of a portable or WASM link, and `serial`,
+/// its serial ports (ADR 0086), as its params give them. Absent when empty.
 fn link_reach(mut node: NodeMeta, def: &LinkDef) -> NodeMeta {
     if !def.grants.is_empty() {
         let rows = def
@@ -46,10 +46,14 @@ fn link_reach(mut node: NodeMeta, def: &LinkDef) -> NodeMeta {
         node = node.attr("grants", Value::Array(rows));
     }
     match StoredParams::read(&def.params) {
-        Ok(StoredParams { net: Some(net), .. }) if !net.trim().is_empty() => {
-            node = node.attr("net", net.as_str());
+        Ok(p) => {
+            if let Some(serial) = p.serial() {
+                node = node.attr("serial", serial);
+            }
+            if let Some(net) = p.net.filter(|n| !n.trim().is_empty()) {
+                node = node.attr("net", net);
+            }
         }
-        Ok(_) => {}
         Err(e) => warn!(link = %def.id, "params: {e}"),
     }
     node

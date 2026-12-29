@@ -34,12 +34,45 @@ pub fn store_cost(key_len: usize, value_len: usize) -> u64 {
     n.div_ceil(STORE_BLOCK).max(1).saturating_mul(STORE_BLOCK)
 }
 
+/// Longest address or name an app gives for a host or a serial port: a DNS name has at most 253
+/// characters.
+pub const MAX_NAME_LEN: usize = 255;
+/// Longest line of the app's log, bytes; the rest is cut.
+pub const MAX_LOG_LEN: usize = 4096;
+/// Longest text of the app that an error repeats, bytes.
+const MAX_SHOWN_LEN: usize = 256;
+
+/// The start of `s`, at most `max` bytes, on a character's border.
+fn cut(s: &str, max: usize) -> &str {
+    let end = (0..=max.min(s.len()))
+        .rev()
+        .find(|i| s.is_char_boundary(*i))
+        .unwrap_or(0);
+    s.get(..end).unwrap_or_default()
+}
+
+/// A text of the app for an error: as long as the app likes, so cut before it is copied.
+fn shown(s: &str) -> &str {
+    cut(s, MAX_SHOWN_LEN)
+}
+
+/// A host or port name of the app, before anything repeats it.
+fn check_name(what: &str, s: &str) -> Result<(), AppError> {
+    if s.len() > MAX_NAME_LEN {
+        return Err(AppError::new(
+            Status::InvalidParameter,
+            format!("{what}: at most {MAX_NAME_LEN} bytes"),
+        ));
+    }
+    Ok(())
+}
+
 /// An action name: one key segment, not `.` or `..` (it becomes `~act/<name>`).
 pub fn check_action_name(name: &str) -> Result<(), AppError> {
     if Dot::from_name(name).is_some() || keyspace::validate_segment(name).is_err() {
         return Err(AppError::new(
             Status::InvalidParameter,
-            format!("{name:?} is not an action name (one key segment)"),
+            format!("{:?} is not an action name (one key segment)", shown(name)),
         ));
     }
     Ok(())
@@ -415,7 +448,7 @@ impl BufferHost {
             _ => {
                 return Err(AppError::new(
                     Status::PermissionDenied,
-                    format!("{key} is outside {}", self.site_prefix),
+                    format!("{} is outside {}", shown(key), self.site_prefix),
                 ))
             }
         };
@@ -424,13 +457,13 @@ impl BufferHost {
         {
             return Err(AppError::new(
                 Status::InvalidParameter,
-                format!("{key} is not a node key"),
+                format!("{} is not a node key", shown(key)),
             ));
         }
         if !self.services.may(key, perm) {
             return Err(AppError::new(
                 Status::PermissionDenied,
-                format!("no grant on {key}"),
+                format!("no grant on {}", shown(key)),
             ));
         }
         Ok(())
@@ -630,6 +663,7 @@ impl Host for BufferHost {
     }
 
     fn tcp_connect(&mut self, addr: &str, port: u16, timeout_ms: u32) -> Result<ConnId, AppError> {
+        check_name("address", addr)?;
         self.services.tcp_connect(addr, port, timeout_ms)
     }
 
@@ -652,6 +686,7 @@ impl Host for BufferHost {
         timeout_ms: u32,
         ca_pem: Option<&str>,
     ) -> Result<ConnId, AppError> {
+        check_name("host", host)?;
         self.services.tls_connect(host, port, timeout_ms, ca_pem)
     }
 
@@ -662,6 +697,11 @@ impl Host for BufferHost {
         timeout_ms: u32,
         ca_pem: Option<&str>,
     ) -> Result<(), AppError> {
+        if let Err(e) = check_name("host", host) {
+            // as every error of it: the connection is closed
+            self.services.tcp_close(c);
+            return Err(e);
+        }
         self.services.tls_upgrade(c, host, timeout_ms, ca_pem)
     }
 
@@ -681,6 +721,7 @@ impl Host for BufferHost {
     fn monotonic_us(&self) -> u64 {
         self.services.monotonic_us()
     }
+
     fn udp_bind(&mut self, o: &UdpOptions) -> Result<SockId, AppError> {
         self.services.udp_bind(o)
     }
@@ -694,6 +735,7 @@ impl Host for BufferHost {
     }
 
     fn udp_resolve(&mut self, host: &str, timeout_ms: u32) -> Result<Vec<IpAddr>, AppError> {
+        check_name("host", host)?;
         self.services.udp_resolve(host, timeout_ms)
     }
 
@@ -747,6 +789,7 @@ impl Host for BufferHost {
     }
 
     fn serial_open(&mut self, name: &str, s: &SerialSettings) -> Result<PortId, AppError> {
+        check_name("port name", name)?;
         self.services.serial_open(name, s)
     }
 
@@ -802,7 +845,7 @@ impl Host for BufferHost {
     }
 
     fn log(&mut self, level: Level, msg: &str) {
-        self.push(Command::Log(level, msg.to_owned()));
+        self.push(Command::Log(level, cut(msg, MAX_LOG_LEN).to_owned()));
     }
 }
 
@@ -866,6 +909,40 @@ mod tests {
             1,
             "wy/s/".into(),
         )
+    }
+
+    /// Security review of PR 301: a text of the app is as long as its memory lets it, so no
+    /// error and no log line repeats it whole.
+    #[test]
+    fn a_long_text_of_the_app_is_not_repeated() {
+        let mut h = host(0, true, Limits::default());
+        let long = "x".repeat(1 << 20);
+        let name = "x".repeat(MAX_NAME_LEN + 1);
+        let errors = [
+            h.tcp_connect(&name, 1, 1).unwrap_err(),
+            h.tls_connect(&name, 1, 1, None).unwrap_err(),
+            h.tls_upgrade(ConnId(1), &name, 1, None).unwrap_err(),
+            h.udp_resolve(&name, 1).unwrap_err(),
+            h.serial_open(&name, &SerialSettings::default())
+                .unwrap_err(),
+        ];
+        for e in errors {
+            assert_eq!(e.status, Status::InvalidParameter, "{e:?}");
+            assert!(e.msg.contains("at most 255"), "{e:?}");
+        }
+        for e in [
+            h.subscribe(&long).unwrap_err(),
+            h.subscribe(&format!("wy/s/{long}*")).unwrap_err(),
+            h.invoke("wy/s/a", &format!("{long}/"), Value::Null)
+                .unwrap_err(),
+        ] {
+            assert!(e.msg.len() < 400, "{} bytes", e.msg.len());
+        }
+        h.log(Level::Info, &"\u{20ac}".repeat(1 << 20));
+        let Some(Command::Log(_, line)) = h.cmds.last() else {
+            panic!("a line")
+        };
+        assert_eq!(line.len(), MAX_LOG_LEN - 1, "cut on a border");
     }
 
     fn sample() -> Sample {

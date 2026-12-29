@@ -447,6 +447,7 @@ impl Admin {
         };
         let def = unpacked.def.clone();
         let app = unpacked.app.clone();
+        let note = unpacked.note.clone();
         if def.kind == PackageKind::Process && self.ctl.cfg.link_endpoint.is_none() {
             return Err(InstallError::NoListener);
         }
@@ -474,6 +475,7 @@ impl Admin {
             if let Some(c) = app.as_ref().filter(|c| !c.net.is_empty()) {
                 asks.push(format!("network {}", c.net.join(", ")));
             }
+            asks.extend(app.as_ref().and_then(|c| c.serial_ask()));
             for g in &def.requester {
                 asks.push(format!("{} on {}", g.perm.name(), g.path));
             }
@@ -550,6 +552,12 @@ impl Admin {
             // what the app link may use, shown (ADR 0023)
             if let Some(c) = &app {
                 message.push_str(&format!("; capabilities {}", c.describe()));
+                if c.serial() > 0 {
+                    message.push_str("; name its serial ports in the link's param serial");
+                }
+            }
+            if let Some(n) = note {
+                message.push_str(&format!("; {n}"));
             }
             // the grants the package asks for, shown and audited; one restart for all of them
             let mut changed = false;

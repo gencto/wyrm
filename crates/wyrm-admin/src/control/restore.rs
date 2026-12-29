@@ -1087,6 +1087,9 @@ pub(super) fn package_asks(p: &packages::Unpacked) -> Vec<String> {
             c.net.join(", ")
         ));
     }
+    if let Some(s) = p.app.as_ref().and_then(|c| c.serial_ask()) {
+        asks.push(format!("package {}: {s}", p.def.name));
+    }
     for g in &p.def.requester {
         asks.push(format!(
             "package {}: {} on {}",
@@ -1117,16 +1120,52 @@ fn history_row(path: String, v: Value) -> Result<(String, u64, Value, Quality), 
 fn asks_of(def: &LinkDef, package: Option<&packages::Unpacked>) -> Vec<String> {
     let mut asks = package.map(package_asks).unwrap_or_default();
     match StoredParams::read(&def.params) {
-        Ok(StoredParams { net: Some(net), .. }) if !net.is_empty() => {
-            asks.push(format!("network {net}"));
+        Ok(p) => {
+            if let Some(serial) = p.serial() {
+                asks.push(format!("serial port {serial}"));
+            }
+            if let Some(net) = p.net.filter(|n| !n.is_empty()) {
+                asks.push(format!("network {net}"));
+            }
         }
-        Ok(_) => {}
         // shown, so the installer does not accept a link whose network it
         // could not read
         Err(e) => asks.push(format!("network: {e}")),
     }
     for g in &def.grants {
         asks.push(format!("{} on {}", g.perm.name(), g.path));
+    }
+    asks
+}
+
+/// What the params of the links of `restored`, the registry of a broker backup, open that the
+/// links of `here` with the same id do not: network entries and serial ports (ADR 0086).
+pub(super) fn params_open(restored: &Registry, here: &Registry) -> Vec<String> {
+    let mut asks = Vec::new();
+    for (id, def) in &restored.links {
+        let new = match StoredParams::read(&def.params) {
+            Ok(p) => p,
+            Err(e) => {
+                asks.push(format!("link {id}: params: {e}"));
+                continue;
+            }
+        };
+        let old = here
+            .links
+            .get(id)
+            .filter(|l| l.driver == def.driver)
+            .and_then(|l| StoredParams::read(&l.params).ok());
+        let has = old.as_ref().map(StoredParams::net_list).unwrap_or_default();
+        for e in new.net_list().iter().filter(|e| !has.contains(e)) {
+            asks.push(format!("link {id}: network {e}"));
+        }
+        let has = old
+            .as_ref()
+            .map(StoredParams::serial_list)
+            .unwrap_or_default();
+        for e in new.serial_list().iter().filter(|e| !has.contains(e)) {
+            asks.push(format!("link {id}: serial port {e}"));
+        }
     }
     asks
 }
@@ -2040,10 +2079,10 @@ mod tests {
 
     #[test]
     fn a_backup_says_what_its_link_asks_for() {
-        let params = Value::Map(BTreeMap::from([(
-            "net".to_owned(),
-            Value::from("plc.example:502"),
-        )]));
+        let params = Value::Map(BTreeMap::from([
+            ("net".to_owned(), Value::from("plc.example:502")),
+            ("serial".to_owned(), Value::from("bus=/dev/ttyUSB0")),
+        ]));
         let def = LinkDef {
             id: "a".into(),
             driver: "pkg:demo".into(),
@@ -2064,6 +2103,7 @@ mod tests {
         assert_eq!(
             asks_of(&def, None),
             [
+                "serial port bus=/dev/ttyUSB0",
                 "network plc.example:502",
                 "write on wy/{site}/downstream/plc"
             ]

@@ -200,6 +200,8 @@ pub const MAX_MEMORY_MB: u32 = 512;
 pub const DEFAULT_CALL_MS: u32 = 2000;
 /// Longest time of one app call, ms.
 pub const MAX_CALL_MS: u32 = 10_000;
+/// Most serial ports of an app link (ADR 0086).
+pub const MAX_SERIAL: u32 = 2;
 wyrm_core::name_enum! {
     /// What a package is (`kind` of `wyrm-link.json` and of an index entry). The default is
     /// what `wyr link pack` makes of a crate that names no kind; a manifest always names one.
@@ -215,7 +217,7 @@ wyrm_core::name_enum! {
 
 wyrm_core::name_enum! {
     /// The world a `wasm` package's component may name: without a version, or an app
-    /// world with its version (ADR 0023, 0025, 0030).
+    /// world with its version (ADR 0023, 0025, 0030, 0086).
     pub enum PackageWorld as "package world" {
         /// `wyrm:app`, any version.
         App => "app",
@@ -224,6 +226,7 @@ wyrm_core::name_enum! {
         App010 => "wyrm:app@0.1.0",
         App020 => "wyrm:app@0.2.0",
         App030 => "wyrm:app@0.3.0",
+        App040 => "wyrm:app@0.4.0",
     }
 }
 
@@ -239,6 +242,7 @@ impl PackageWorld {
             PackageWorld::App010 => Some("0.1.0"),
             PackageWorld::App020 => Some("0.2.0"),
             PackageWorld::App030 => Some("0.3.0"),
+            PackageWorld::App040 => Some("0.4.0"),
             PackageWorld::App | PackageWorld::Driver | PackageWorld::Point => None,
         }
     }
@@ -272,7 +276,8 @@ impl PackageWorld {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
-    /// TCP allowlist entries, `<ip>[/<prefix>]:<port>` (ADR 0012); none: no network.
+    /// Allowlist entries: TCP `<ip>[/<prefix>]:<port>` (ADR 0012), and UDP with the mark `udp:`
+    /// (ADR 0086); none: no network.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub net: Vec<String>,
     /// Store size, MiB (default 1, at most 64; 0 refuses every write).
@@ -284,6 +289,10 @@ pub struct Capabilities {
     /// Time of one call, ms (default 2000, 1 to 10000).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub call_ms: Option<u32>,
+    /// Serial ports the app asks for (default 0, at most 2; ADR 0086). A package cannot know a
+    /// path, so it never names one: a person gives each in the link's `serial` param.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<u32>,
 }
 
 impl Capabilities {
@@ -305,7 +314,8 @@ impl Capabilities {
         };
         bound("store_mb", self.store_mb, 0, MAX_STORE_MB)?;
         bound("memory_mb", self.memory_mb, 1, MAX_MEMORY_MB)?;
-        bound("call_ms", self.call_ms, 1, MAX_CALL_MS)
+        bound("call_ms", self.call_ms, 1, MAX_CALL_MS)?;
+        bound("serial", self.serial, 0, MAX_SERIAL)
     }
 
     /// The store size in MiB, the default when unset.
@@ -323,6 +333,20 @@ impl Capabilities {
         self.call_ms.unwrap_or(DEFAULT_CALL_MS)
     }
 
+    /// The serial ports it asks for, none when unset.
+    pub fn serial(&self) -> u32 {
+        self.serial.unwrap_or(0)
+    }
+
+    /// The ask for serial ports in words, `None` for none.
+    pub fn serial_ask(&self) -> Option<String> {
+        match self.serial() {
+            0 => None,
+            1 => Some("1 serial port".into()),
+            n => Some(format!("{n} serial ports")),
+        }
+    }
+
     /// One line for an install result: `net none, store 1 MiB, memory 64 MiB, call 2000 ms`.
     pub fn describe(&self) -> String {
         let net = if self.net.is_empty() {
@@ -330,12 +354,17 @@ impl Capabilities {
         } else {
             self.net.join(" ")
         };
-        format!(
+        let mut text = format!(
             "net {net}, store {} MiB, memory {} MiB, call {} ms",
             self.store_mb(),
             self.memory_mb(),
             self.call_ms()
-        )
+        );
+        if let Some(s) = self.serial_ask() {
+            text.push_str(", ");
+            text.push_str(&s);
+        }
+        text
     }
 }
 
@@ -739,6 +768,7 @@ mod tests {
             store_mb: Some(64),
             memory_mb: Some(512),
             call_ms: Some(10_000),
+            serial: Some(2),
         };
         assert!(app(ok.clone()).check().is_ok());
         assert!(app(Capabilities::default()).check().is_ok());
@@ -746,7 +776,15 @@ mod tests {
             Capabilities::default().describe(),
             "net none, store 1 MiB, memory 64 MiB, call 2000 ms"
         );
+        assert!(ok.describe().ends_with("call 10000 ms, 2 serial ports"));
         for (caps, field) in [
+            (
+                Capabilities {
+                    serial: Some(3),
+                    ..ok.clone()
+                },
+                "serial 3",
+            ),
             (
                 Capabilities {
                     store_mb: Some(65),
@@ -831,14 +869,19 @@ mod tests {
             .unwrap_err()
             .contains("app, driver, point"));
         // an app world with its version (ADR 0030), and capabilities with it
-        for w in ["wyrm:app@0.1.0", "wyrm:app@0.2.0", "wyrm:app@0.3.0"] {
+        for w in [
+            "wyrm:app@0.1.0",
+            "wyrm:app@0.2.0",
+            "wyrm:app@0.3.0",
+            "wyrm:app@0.4.0",
+        ] {
             let m = with("world", w).unwrap();
             assert!(m.world.is_some_and(PackageWorld::is_app), "{w}");
             assert!(m.check().is_ok(), "{w}");
         }
         assert!(with("world", "wyrm:app@9.9.9")
             .unwrap_err()
-            .contains("wyrm:app@0.3.0"));
+            .contains("wyrm:app@0.4.0"));
         // a manifest keeps its text: kind and world write back as they were read
         let text = serde_json::to_string(&app(Capabilities::default())).unwrap();
         assert!(text.contains(r#""kind":"wasm""#) && text.contains(r#""world":"app""#));
@@ -848,6 +891,19 @@ mod tests {
         let text = r#"{"name":"a","version":"1","wyrm_link":1,"kind":"wasm","entry":"a.wasm",
             "capabilities":{"limits":{"call_ms":5}}}"#;
         assert!(serde_json::from_str::<Manifest>(text).is_err());
+        // a package asks for a number of serial ports, never for a path (ADR 0086)
+        for bad in [
+            r#""/dev/ttyUSB0""#,
+            r#"["/dev/ttyUSB0"]"#,
+            r#""a=/dev/ttyUSB0""#,
+            "-1",
+        ] {
+            let text = format!(
+                r#"{{"name":"a","version":"1","wyrm_link":1,"kind":"wasm","entry":"a.wasm",
+                "capabilities":{{"serial":{bad}}}}}"#
+            );
+            assert!(serde_json::from_str::<Manifest>(&text).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -1055,7 +1111,7 @@ mod tests {
     #[test]
     fn worlds_admit_their_components() {
         use PackageWorld::*;
-        for v in ["0.1.0", "0.2.0", "0.3.0"] {
+        for v in ["0.1.0", "0.2.0", "0.3.0", "0.4.0"] {
             let w = PackageWorld::of_app_version(v).unwrap();
             assert_eq!(w.name(), format!("wyrm:app@{v}"));
             assert!(App.admits(w) && w.admits(w) && w.plain() == App);

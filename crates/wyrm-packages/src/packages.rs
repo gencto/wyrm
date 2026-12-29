@@ -20,7 +20,7 @@ use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use wyrm_core::Value;
 use wyrm_link_sdk::package::{Capabilities, Manifest, PackageForm, PackageWorld};
-use wyrm_wasm_host::ComponentWorld;
+use wyrm_wasm_host::{ComponentWorld, Import};
 
 // The format is the SDK's (ADR 0021): `wyr` builds what this checks.
 pub use wyrm_link_sdk::package::{platform, RepoEntry, MANIFEST, MAX_INDEX, MAX_ZIP};
@@ -150,6 +150,13 @@ pub enum PackageError {
     /// `capabilities.net` does not parse as the link will parse it.
     #[error("invalid_parameter: capabilities.net: {0}")]
     Net(String),
+    /// The component calls for serial ports and the manifest does not say so (ADR 0086): the
+    /// person who installs it would not be asked.
+    #[error(
+        "invalid_parameter: the component uses {0}, the manifest does not ask for it: \
+         capabilities.serial is the number of ports"
+    )]
+    SerialNotAsked(&'static str),
     /// A requested grant with no level; the level's name.
     #[error("requester level {0:?}: list, read or write")]
     RequesterLevel(String),
@@ -345,6 +352,8 @@ pub struct Unpacked {
     /// `process` package when its manifest names them (a portable app).
     /// `None`: a driver/point component or a process package without them.
     pub app: Option<Capabilities>,
+    /// What the person who installs it reads beside the asks; nothing refused.
+    pub note: Option<String>,
     /// The store formats this version reads (`wyrm-link.json` `reads_state`,
     /// ADR 0048); what it writes is `def.state`.
     pub reads_state: Vec<u32>,
@@ -353,7 +362,8 @@ pub struct Unpacked {
 
 /// The params of a new link on the package `name`: for an app (`app` = its
 /// capabilities) `net` (the allowlist joined by `,`), `store_mb`,
-/// `memory_mb` and `call_ms`, which the portable runtime takes out of the
+/// `memory_mb` and `call_ms`, with `serial` (empty: a person names the
+/// ports, ADR 0086) when it asks for ports, which the portable runtime takes out of the
 /// params, so the app's own config starts empty, plus `component` for a
 /// `wasm` one; for a driver or point component one connection `main` on it
 /// (ADR 0012); `Null` for a process package without capabilities.
@@ -374,6 +384,9 @@ pub fn link_params(name: &str, kind: PackageKind, app: Option<&Capabilities>) ->
                 ("memory_mb", Value::UInt(c.memory_mb().into())),
                 ("call_ms", Value::UInt(c.call_ms().into())),
             ];
+            if c.serial() > 0 {
+                v.push(("serial", Value::from("")));
+            }
             if kind == PackageKind::Wasm {
                 v.push(("component", Value::from(name)));
             }
@@ -468,7 +481,31 @@ fn wasm_world(
     }
     let caps = m.capabilities.clone().unwrap_or_default();
     check_net(&caps)?;
+    let imports = wyrm_wasm_host::component_imports(&bytes).map_err(component)?;
+    if caps.serial() == 0 && imports.contains(&Import::IoSerial) {
+        return Err(PackageError::SerialNotAsked(Import::IoSerial.name()));
+    }
     Ok(Some(caps))
+}
+
+/// Said at the install, not refused: a person may add the entry to the link's `net` (ADR 0086).
+fn udp_note(path: &Path, caps: &Capabilities) -> Option<String> {
+    let imports = std::fs::read(path)
+        .ok()
+        .and_then(|b| wyrm_wasm_host::component_imports(&b).ok())?;
+    let asked = wyrm_wasm_host::NetPolicy::parse(&caps.net.join(",")).is_ok_and(|p| p.has_udp());
+    (imports.contains(&Import::IoUdp) && !asked)
+        .then(|| "the app can use UDP, and its net list has no udp: entry".to_owned())
+}
+
+/// The serial ports that the installed package in `dir` asks for: what a person was shown. A
+/// manifest that cannot be read gives 0, so an update asks again.
+pub fn serial_asked(dir: &Path) -> u32 {
+    std::fs::read(dir.join(MANIFEST))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Manifest>(&b).ok())
+        .and_then(|m| m.capabilities)
+        .map_or(0, |c| c.serial())
 }
 
 /// `capabilities.net` parses as the link will parse it.
@@ -539,6 +576,7 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
             last_update: None,
         },
         app: None,
+        note: None,
         reads_state: vec![wyrm_link_sdk::package::DEFAULT_STATE],
         tmp,
     };
@@ -604,6 +642,7 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
     }
     if kind == PackageKind::Wasm {
         out.app = wasm_world(&m, &entry_path, &entry)?;
+        out.note = out.app.as_ref().and_then(|c| udp_note(&entry_path, c));
     } else if let Some(caps) = &m.capabilities {
         check_net(caps)?;
         out.app = Some(caps.clone());
@@ -793,9 +832,13 @@ mod tests {
     /// A component exporting `exports` (names are all `component_world` reads), importing
     /// `wyrm:link/tcp` when `tcp`.
     fn component(exports: &[&str], tcp: bool) -> Vec<u8> {
+        component_with(exports, if tcp { &["wyrm:link/tcp@0.1.0"] } else { &[] })
+    }
+
+    fn component_with(exports: &[&str], imports: &[&str]) -> Vec<u8> {
         let mut text = String::from("(component ");
-        if tcp {
-            text += r#"(import "wyrm:link/tcp@0.1.0" (instance)) "#;
+        for i in imports {
+            text += &format!(r#"(import "{i}" (instance)) "#);
         }
         text += r#"(core module $m (func (export "f"))) (core instance $i (instantiate $m))"#;
         for e in exports {
@@ -817,6 +860,67 @@ mod tests {
             ],
             false,
         )
+    }
+
+    /// An app of `wyrm:app@0.4.0` that imports these interfaces.
+    fn app4_component(imports: &[&str]) -> Vec<u8> {
+        component_with(
+            &[
+                "start",
+                "on-set",
+                "on-invoke",
+                "on-check",
+                "on-timer",
+                "on-values",
+                "on-reply",
+                "on-list",
+                "on-ready",
+                "stop",
+            ],
+            imports,
+        )
+    }
+
+    /// ADR 0086: a component that calls for serial ports is refused when the manifest does not
+    /// ask for one, for every way in (an install, an update, a backup): the person who accepts
+    /// would not see it. UDP without an entry is said.
+    #[test]
+    fn the_manifest_asks_for_what_the_component_imports() {
+        const SERIAL: &str = "wyrm:io/serial@0.1.0";
+        const UDP: &str = "wyrm:io/udp@0.1.0";
+        let root = root("imports");
+        let open = |imports: &[&str], caps: &str| {
+            let extra = format!(r#", "capabilities": {{ {caps} }}"#);
+            unpack(&wasm_zip(&app4_component(imports), &extra), &root, "zip", 0)
+        };
+        for caps in ["", r#""serial": 0"#, r#""net": ["udp:10.0.0.0/8:161"]"#] {
+            let e = open(&[SERIAL], caps).err().expect("refused");
+            assert!(
+                matches!(e, PackageError::SerialNotAsked(i) if i == SERIAL),
+                "{caps}: {e:?}"
+            );
+            assert!(e.to_string().contains("uses wyrm:io/serial@0.1.0"), "{e}");
+        }
+        // "from WASM" has no manifest, so nothing asks
+        let zip = wrap_component("demo", &app4_component(&[SERIAL])).unwrap();
+        assert!(matches!(
+            unpack(&zip, &root, "wasm", 0).err(),
+            Some(PackageError::SerialNotAsked(_))
+        ));
+        let u = open(&[SERIAL], r#""serial": 1"#).unwrap();
+        // the package gives no path: the param is there for a person to fill
+        let Value::Map(params) = link_params("demo", u.def.kind, u.app.as_ref()) else {
+            panic!("a map")
+        };
+        assert_eq!(params["serial"], Value::from(""));
+        assert_eq!(u.note, None);
+        assert_eq!(serial_asked(&u.commit(&root).unwrap()), 1);
+        assert_eq!(serial_asked(&root.join("none")), 0);
+
+        let u = open(&[UDP], r#""net": ["10.0.0.0/8:161"]"#).unwrap();
+        assert!(u.note.as_deref().is_some_and(|n| n.contains("UDP")));
+        let u = open(&[UDP], r#""net": ["udp:10.0.0.0/8:161"]"#).unwrap();
+        assert_eq!(u.note, None);
     }
 
     fn driver_component() -> Vec<u8> {

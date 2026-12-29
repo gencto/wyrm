@@ -32,9 +32,11 @@ use tracing::{debug, error, info, warn, Instrument};
 use wyrm_client::{ClientError, ListEvent, SigningTokens, ValEvent, WyrmClient};
 use wyrm_core::ptok::Grant;
 use wyrm_core::status::StatusCode;
-use wyrm_core::{keyspace, NodeMeta, Quality, Status, Value};
+use wyrm_core::{keyspace, NodeMeta, Quality, Sample, Status, Value};
 use wyrm_link_api::buffer::{BufferHost, Command, Counts, Limits};
-use wyrm_link_api::{AppError, Handle, Level, ListChange, ReqId, SubId, TimerId, Who, MAX_VALUES};
+use wyrm_link_api::{
+    AppError, Handle, Level, ListChange, ReqId, SubId, TimerId, Who, MAX_VALUES, MAX_VALUES_BYTES,
+};
 use wyrm_link_sdk::driver::persist::STORE_KEY;
 use wyrm_link_sdk::{Caller, Link, LinkCtx, LinkError, ReplySink};
 
@@ -420,6 +422,46 @@ impl Batch {
         } else if n >= self.now {
             self.now = (self.now * 2).min(MAX_VALUES);
         }
+    }
+}
+
+/// About the bytes of a value as the engine passes it.
+fn weight(v: &Value) -> usize {
+    8 + match v {
+        Value::Str(s) => s.len(),
+        Value::Bytes(b) => b.len(),
+        Value::Array(a) => a.iter().map(weight).sum(),
+        Value::Map(m) => m.iter().map(|(k, v)| 8 + k.len() + weight(v)).sum(),
+        _ => 8,
+    }
+}
+
+/// [`weight`] of what one values event carries.
+fn weight_of(values: &[(SubId, String, Sample)]) -> usize {
+    values
+        .iter()
+        .map(|(_, key, s)| 32 + key.len() + weight(&s.v))
+        .sum()
+}
+
+/// The values right behind `v` in `queue` go along, up to `size` of them and
+/// [`MAX_VALUES_BYTES`] in all; another event keeps its place.
+fn take_along(v: &mut Vec<(SubId, String, Sample)>, queue: &mut VecDeque<Pending>, size: usize) {
+    let mut bytes = weight_of(v);
+    while v.len() < size {
+        let Some(Pending {
+            ev: Event::Values(more),
+            ..
+        }) = queue.front_mut()
+        else {
+            return;
+        };
+        bytes += weight_of(more);
+        if bytes > MAX_VALUES_BYTES {
+            return;
+        }
+        v.append(more);
+        queue.pop_front();
     }
 }
 
@@ -902,20 +944,7 @@ impl Actor {
         let mut p = p;
         let mut values = 0;
         if let Event::Values(v) = &mut p.ev {
-            // the values right behind it go along; another event keeps its place
-            while v.len() < self.batch.size() {
-                match self.queue.pop_front() {
-                    Some(Pending {
-                        ev: Event::Values(more),
-                        ..
-                    }) => v.extend(more),
-                    Some(other) => {
-                        self.queue.push_front(other);
-                        break;
-                    }
-                    None => break,
-                }
-            }
+            take_along(v, &mut self.queue, self.batch.size());
             values = v.len();
         }
         self.seq += 1;
@@ -1704,6 +1733,79 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Security review of PR 301: a batch is bounded by its bytes too, so that it never fills
+    /// the memory of an instance.
+    #[test]
+    fn a_batch_is_bounded_by_count_and_by_bytes() {
+        let waiting = |v: Value| Pending {
+            ev: Event::Values(vec![(
+                SubId(1),
+                "wy/s/x".into(),
+                Sample {
+                    v,
+                    q: Quality::Good,
+                    t: 1,
+                },
+            )]),
+            answer: None,
+            since: None,
+            sink: None,
+        };
+        let batch = |v: Value, queued: usize, size: usize| {
+            let mut queue: VecDeque<Pending> = (0..queued).map(|_| waiting(v.clone())).collect();
+            let Event::Values(mut first) = waiting(v).ev else {
+                unreachable!()
+            };
+            take_along(&mut first, &mut queue, size);
+            assert_eq!(first.len() + queue.len(), queued + 1, "none is lost");
+            first.len()
+        };
+        assert_eq!(batch(Value::UInt(1), 300, 1), 1);
+        assert_eq!(batch(Value::UInt(1), 300, MAX_VALUES), MAX_VALUES);
+        assert_eq!(batch(Value::UInt(1), 3, MAX_VALUES), 4);
+        // 20 KiB each: three of them
+        let big = |n: usize| Value::Str("x".repeat(n));
+        assert_eq!(batch(big(20 << 10), 300, MAX_VALUES), 3);
+        let nested = Value::Array(vec![Value::Bytes(vec![0; 10 << 10]); 2]);
+        assert_eq!(batch(nested, 300, MAX_VALUES), 3);
+        // more than the bound: alone
+        assert_eq!(batch(big(1 << 20), 300, MAX_VALUES), 1);
+        // another event ends it
+        let mut queue = VecDeque::from([
+            Pending {
+                ev: Event::Timer(TimerId(1)),
+                answer: None,
+                since: None,
+                sink: None,
+            },
+            waiting(Value::Null),
+        ]);
+        take_along(&mut Vec::new(), &mut queue, MAX_VALUES);
+        assert_eq!(queue.len(), 2);
+    }
+
+    #[test]
+    fn a_batch_grows_while_calls_are_quick() {
+        let call = Duration::from_secs(2);
+        let mut b = Batch {
+            max: MAX_VALUES,
+            now: 1,
+        };
+        for _ in 0..20 {
+            b.learn(b.size(), Duration::from_millis(1), call);
+        }
+        assert_eq!(b.size(), MAX_VALUES);
+        // fewer than it may take: nothing learned
+        b.now = 4;
+        b.learn(2, Duration::from_millis(1), call);
+        assert_eq!(b.size(), 4);
+        b.learn(4, Duration::from_millis(500), call);
+        assert_eq!(b.size(), 1);
+        b.max = 1;
+        b.now = 8;
+        assert_eq!(b.size(), 1);
+    }
 
     #[test]
     fn jitter_stays_within_twenty_percent() {

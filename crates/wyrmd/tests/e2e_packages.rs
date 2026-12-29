@@ -1192,21 +1192,21 @@ fn tls_echo_server() -> (u16, String) {
     (port, ca)
 }
 
-/// ADR 0030: an app package of world `wyrm:app@0.3.0`, built from source and installed from
+/// ADR 0030, ADR 0086: an app package of world `wyrm:app@0.4.0`, built from source and installed from
 /// Zip, runs through the broker with TLS and random bytes from the host: its tree appears, the
 /// `random` action answers bytes, `tls` reaches a TLS server inside its `net` list (by
 /// `tls_connect` and by `tls_upgrade`) and is refused outside it. A manifest that names another
 /// app world version than the component's is refused.
 #[tokio::test(flavor = "multi_thread")]
-async fn wasm_app_world_0_3_0_has_tls_and_random() {
+async fn wasm_app_world_0_4_0_has_tls_and_random() {
     use wyrm_link_sdk::package::Capabilities;
     let Some(component) = echo_app_component() else {
-        eprintln!("SKIP wasm_app_world_0_3_0_has_tls_and_random: no wasm32-unknown-unknown target");
+        eprintln!("SKIP wasm_app_world_0_4_0_has_tls_and_random: no wasm32-unknown-unknown target");
         return;
     };
-    assert_eq!(wyrm_wasm_host::app_version(&component).unwrap(), "0.3.0");
+    assert_eq!(wyrm_wasm_host::app_version(&component).unwrap(), "0.4.0");
     let (port, ca) = tls_echo_server();
-    let env = Env::start("app030", "").await;
+    let env = Env::start("app040", "").await;
     let c = env.client().await.with_timeout(Duration::from_secs(60));
     let caps = || Capabilities {
         net: vec![format!("127.0.0.1:{port}")],
@@ -1219,14 +1219,14 @@ async fn wasm_app_world_0_3_0_has_tls_and_random() {
     )
     .await;
     assert!(
-        !ok && msg.contains(r#"the component is "wyrm:app@0.3.0""#),
+        !ok && msg.contains(r#"the component is "wyrm:app@0.4.0""#),
         "{msg}"
     );
     // review WASM-1: the network it asks for is shown, nothing installed until accepted
     let (ok, msg) = install_zip_with(
         &c,
         "t1",
-        echo_app_zip_of_world("echotls", "1.0.0", &component, caps(), "wyrm:app@0.3.0"),
+        echo_app_zip_of_world("echotls", "1.0.0", &component, caps(), "wyrm:app@0.4.0"),
         false,
     )
     .await;
@@ -1238,7 +1238,7 @@ async fn wasm_app_world_0_3_0_has_tls_and_random() {
     let (ok, msg) = install_zip_with(
         &c,
         "t1",
-        echo_app_zip_of_world("echotls", "1.0.0", &component, caps(), "wyrm:app@0.3.0"),
+        echo_app_zip_of_world("echotls", "1.0.0", &component, caps(), "wyrm:app@0.4.0"),
         true,
     )
     .await;

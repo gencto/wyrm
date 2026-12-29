@@ -462,6 +462,12 @@ fn rights_asked(
     asks
 }
 
+/// The ask for serial ports when it is more than the `had` that the installed version was
+/// accepted with (ADR 0086). Nothing is given by it: a path is a person's to give.
+fn more_ports(new: &Capabilities, had: u32) -> Option<String> {
+    (new.serial() > had).then(|| new.serial_ask()).flatten()
+}
+
 /// Whether the directory of the new version `def` under `root` is there
 /// already, as the kept version of `old` (the same bytes: reused). One that
 /// is the kept version with other bytes refuses the update; one that is
@@ -1814,7 +1820,12 @@ impl Admin {
         }
         let links = links_of(ctl, &name);
         // new rights only when the installer saw them and said so (as an install)
-        let asks = rights_asked(&links, &def, app);
+        let mut asks = rights_asked(&links, &def, app);
+        let had = packages::serial_asked(&packages::dir(&root, old));
+        asks.extend(
+            app.filter(|_| !links.is_empty())
+                .and_then(|c| more_ports(c, had)),
+        );
         if !asks.is_empty() && !accept {
             return Err(UpdateError::Asks {
                 name,
@@ -3028,6 +3039,19 @@ mod tests {
         let l = link(new.requester.clone(), "10.0.0.2:502,10.0.0.1:502");
         assert_eq!(missing_rights(&l, &new, Some(&caps)), (vec![], vec![]));
         assert_eq!(missing_rights(&l, &new, None).1, Vec::<String>::new());
+    }
+
+    #[test]
+    fn more_serial_ports_are_asked_for_again() {
+        let caps = |n: u32| Capabilities {
+            serial: Some(n),
+            ..Capabilities::default()
+        };
+        assert_eq!(more_ports(&caps(1), 0).as_deref(), Some("1 serial port"));
+        assert_eq!(more_ports(&caps(2), 1).as_deref(), Some("2 serial ports"));
+        assert_eq!(more_ports(&caps(1), 1), None);
+        assert_eq!(more_ports(&caps(1), 2), None);
+        assert_eq!(more_ports(&Capabilities::default(), 0), None);
     }
 
     #[test]

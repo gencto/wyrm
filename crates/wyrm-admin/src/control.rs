@@ -427,6 +427,24 @@ impl StoredParams {
         })
     }
 
+    /// The serial ports of the link, `<name>=<path>` pairs as a person gave them (ADR 0086).
+    fn serial(&self) -> Option<&str> {
+        match self.rest.get("serial") {
+            Some(Value::Str(s)) if !s.trim().is_empty() => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The pairs of [`Self::serial`], trimmed.
+    fn serial_list(&self) -> Vec<&str> {
+        self.serial()
+            .into_iter()
+            .flat_map(|s| s.split([',', '\n']))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
     /// The entries of `net`, trimmed, without empty ones.
     fn net_list(&self) -> Vec<String> {
         self.net

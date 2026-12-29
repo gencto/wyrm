@@ -632,6 +632,9 @@ pub fn no_serial() -> AppError {
 
 /// Most values of one [`App::on_values`].
 pub const MAX_VALUES: usize = 256;
+/// Most bytes of values that wait for one [`App::on_values`]: a value more than that comes alone. An
+/// instance may have 1 MiB of memory for all it does.
+pub const MAX_VALUES_BYTES: usize = 64 << 10;
 
 /// Largest [`Host::random_bytes`] request.
 pub const MAX_RANDOM_BYTES: u32 = 1024;
