@@ -382,6 +382,8 @@ impl Control {
             .chain(self.cfg.link_limits.to_env())
             .collect(),
             max_restarts: self.cfg.max_restarts,
+            cwd: None,
+            hold: None,
         })
     }
 

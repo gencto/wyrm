@@ -221,6 +221,10 @@ fn user_cmd(cfg: &Config, cmd: UserCmd) -> Result<(), Error> {
 /// says it is another version (the update tests' second binary); `wyrmd`
 /// passes `None`.
 pub fn main(test: Option<crate::update::TestBuild>) -> Result<ExitCode, Error> {
+    // before anything else: this process becomes a link (ADR 0085)
+    if let Some(code) = crate::link_exec::asked() {
+        return Ok(code);
+    }
     wyrm_admin::release::set_identity(crate::update::identity(test.as_ref()));
     #[cfg(feature = "test-next")]
     if let Some(s) = test.as_ref().and_then(|t| t.stall) {
@@ -426,6 +430,7 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
         }
         _ => {}
     }
+    crate::link_exec::keep_memory_private();
     if cfg.admin_keys.is_empty() {
         tracing::warn!("no admin_keys: every set/invoke will be denied");
     }

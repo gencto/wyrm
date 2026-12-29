@@ -213,6 +213,10 @@ tracing-subscriber.workspace = true
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["system"] }
 
+# what holds a process link to its own files (ADR 0085)
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock.workspace = true
+
 [dev-dependencies]
 # the MQTT codec of the platform links, for the e2e tests' fake broker
 wyrm-uplink.workspace = true

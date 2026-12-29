@@ -6,6 +6,7 @@ pub mod acl;
 pub mod audit;
 pub mod control;
 pub mod history;
+pub mod isolation;
 mod journal;
 pub mod logs;
 pub mod peers;

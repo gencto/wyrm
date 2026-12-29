@@ -10,6 +10,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::{info, warn, Level};
 
+use crate::isolation::{self, Policy};
 use crate::logs::{strip_ansi, LogLine, Ring};
 use wyrm_core::clock::now_ms;
 
@@ -25,6 +26,88 @@ pub struct ProcSpec {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub max_restarts: u32,
+    /// The working directory; `None`: the broker's.
+    pub cwd: Option<PathBuf>,
+    /// What holds the process (ADR 0085); `None`: it is started as it is.
+    pub hold: Option<Hold>,
+}
+
+/// How a link process is held to its own files (ADR 0085).
+#[derive(Clone)]
+pub struct Hold {
+    /// The program that puts the policy on itself and becomes the link
+    /// ([`crate::isolation::LAUNCHER`]); `None`: only the preparation is done.
+    pub launcher: Option<PathBuf>,
+    /// Done before every start, a restart after a crash too: the link's directories made
+    /// ready and its policy. It works on files, so it runs on a blocking thread.
+    pub prepare: Arc<dyn Fn() -> Result<Policy, NotReady> + Send + Sync>,
+}
+
+impl std::fmt::Debug for Hold {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hold")
+            .field("launcher", &self.launcher)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a link process is not started now.
+#[derive(Debug, thiserror::Error)]
+pub enum NotReady {
+    /// The switch of the isolation says no: it is not tried again.
+    #[error("{0}")]
+    Refused(String),
+    /// Its files are not ready; tried again as after a crash.
+    #[error("{what}: {source}")]
+    Files {
+        what: &'static str,
+        source: std::io::Error,
+    },
+    #[error("policy: {0}")]
+    Encode(#[from] serde_json::Error),
+    #[error("the preparation ended: {0}")]
+    Join(#[from] tokio::task::JoinError),
+}
+
+impl ProcSpec {
+    /// Started through the launcher.
+    fn launched(&self) -> bool {
+        self.hold.as_ref().is_some_and(|h| h.launcher.is_some())
+    }
+
+    /// The command of one start, prepared. A link sees only its own settings, never the
+    /// broker's environment (bootstrap passwords and other secrets live there).
+    async fn command(&self) -> Result<Command, NotReady> {
+        let mut policy = None;
+        if let Some(h) = &self.hold {
+            let prepare = h.prepare.clone();
+            let p = tokio::task::spawn_blocking(move || prepare()).await??;
+            policy = h.launcher.as_ref().map(|l| (l, p));
+        }
+        let mut cmd = match &policy {
+            None => Command::new(&self.exe),
+            Some((launcher, _)) => {
+                let mut c = Command::new(launcher);
+                c.args([isolation::LAUNCHER, "--"]).arg(&self.exe);
+                c
+            }
+        };
+        cmd.args(&self.args)
+            .env_clear()
+            .envs(
+                INHERITED_ENV
+                    .iter()
+                    .filter_map(|k| std::env::var_os(k).map(|v| (k.to_string(), v))),
+            )
+            .envs(self.env.iter().cloned());
+        if let Some((_, policy)) = &policy {
+            cmd.env(isolation::POLICY_ENV, serde_json::to_string(policy)?);
+        }
+        if let Some(dir) = &self.cwd {
+            cmd.current_dir(dir);
+        }
+        Ok(cmd)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +311,16 @@ impl Supervisor {
 /// Broker variables a link process may inherit (logging, locale, time zone).
 const INHERITED_ENV: &[&str] = &["RUST_LOG", "RUST_BACKTRACE", "TZ", "LANG", "LC_ALL", "PATH"];
 
+/// How one start of a link process ended.
+enum Ended {
+    /// It was told to stop, and did.
+    Stopped,
+    /// It did not start, or it ended by itself.
+    Exited,
+    /// Its isolation is not in place: another try says the same.
+    Refused,
+}
+
 async fn monitor(
     spec: ProcSpec,
     mut stop: watch::Receiver<bool>,
@@ -238,61 +331,17 @@ async fn monitor(
     let mut backoff = Duration::from_secs(1);
     loop {
         set(&state, ProcState::Starting);
-        let mut cmd = Command::new(&spec.exe);
-        // A link sees only its own settings, never the broker's environment
-        // (bootstrap passwords and other secrets live there).
-        cmd.args(&spec.args)
-            .env_clear()
-            .envs(
-                INHERITED_ENV
-                    .iter()
-                    .filter_map(|k| std::env::var_os(k).map(|v| (k.to_string(), v))),
-            )
-            .envs(spec.env.iter().cloned())
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(false);
         let started = Instant::now();
-        let child = cmd.spawn();
-        let exited = match child {
-            Err(e) => {
-                warn!(link = %spec.id, "spawn {}: {e}", spec.exe.display());
-                true
+        match run_once(&spec, &mut stop, &state, &ring).await {
+            Ended::Refused => {
+                set(&state, ProcState::Failed);
+                return;
             }
-            Ok(mut child) => {
-                let pid = child.id().unwrap_or(0);
-                if let Some(o) = child.stdout.take() {
-                    tokio::spawn(drain(o, ring.clone(), spec.id.clone(), false));
-                }
-                if let Some(e) = child.stderr.take() {
-                    tokio::spawn(drain(e, ring.clone(), spec.id.clone(), true));
-                }
-                info!(link = %spec.id, pid, "link process started");
-                set(&state, ProcState::Running(pid));
-                tokio::select! {
-                    status = child.wait() => {
-                        warn!(link = %spec.id, ?status, "link process exited");
-                        true
-                    }
-                    _ = stop.changed() => {
-                        set(&state, ProcState::Stopping);
-                        #[cfg(unix)]
-                        terminate(pid);
-                        #[cfg(not(unix))]
-                        let _ = child.start_kill();
-                        if tokio::time::timeout(STOP_GRACE, child.wait()).await.is_err() {
-                            warn!(link = %spec.id, "no exit after SIGTERM; killing");
-                            let _ = child.kill().await;
-                        }
-                        false
-                    }
-                }
+            Ended::Exited if !*stop.borrow() => {}
+            Ended::Exited | Ended::Stopped => {
+                set(&state, ProcState::Stopped);
+                return;
             }
-        };
-        if !exited || *stop.borrow() {
-            set(&state, ProcState::Stopped);
-            return;
         }
         if started.elapsed() > HEALTHY_RUN {
             restarts = 0;
@@ -313,6 +362,68 @@ async fn monitor(
             }
         }
         backoff = (backoff * 2).min(BACKOFF_MAX);
+    }
+}
+
+/// One start of the process of `spec` to its end.
+async fn run_once(
+    spec: &ProcSpec,
+    stop: &mut watch::Receiver<bool>,
+    state: &Mutex<ProcState>,
+    ring: &Arc<Mutex<Ring>>,
+) -> Ended {
+    let mut cmd = match spec.command().await {
+        Ok(c) => c,
+        Err(e) => {
+            warn!(link = %spec.id, "link process not started: {e}");
+            return match e {
+                NotReady::Refused(_) => Ended::Refused,
+                NotReady::Files { .. } | NotReady::Encode(_) | NotReady::Join(_) => Ended::Exited,
+            };
+        }
+    };
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(false);
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            warn!(link = %spec.id, "spawn {}: {e}", spec.exe.display());
+            return Ended::Exited;
+        }
+    };
+    let pid = child.id().unwrap_or(0);
+    if let Some(o) = child.stdout.take() {
+        tokio::spawn(drain(o, ring.clone(), spec.id.clone(), false));
+    }
+    if let Some(e) = child.stderr.take() {
+        tokio::spawn(drain(e, ring.clone(), spec.id.clone(), true));
+    }
+    info!(link = %spec.id, pid, "link process started");
+    set(state, ProcState::Running(pid));
+    tokio::select! {
+        status = child.wait() => {
+            warn!(link = %spec.id, ?status, "link process exited");
+            let code = status.ok().and_then(|s| s.code());
+            if spec.launched() && code == Some(isolation::REFUSED) {
+                warn!(link = %spec.id, "its isolation is not in place (its log says what); not tried again");
+                return Ended::Refused;
+            }
+            Ended::Exited
+        }
+        _ = stop.changed() => {
+            set(state, ProcState::Stopping);
+            #[cfg(unix)]
+            terminate(pid);
+            #[cfg(not(unix))]
+            let _ = child.start_kill();
+            if tokio::time::timeout(STOP_GRACE, child.wait()).await.is_err() {
+                warn!(link = %spec.id, "no exit after SIGTERM; killing");
+                let _ = child.kill().await;
+            }
+            Ended::Stopped
+        }
     }
 }
 
@@ -342,6 +453,8 @@ mod tests {
             args: vec!["-c".into(), script.into()],
             env: vec![],
             max_restarts: max,
+            cwd: None,
+            hold: None,
         }
     }
 
@@ -362,6 +475,62 @@ mod tests {
             "graceful, not the 10 s kill"
         );
         assert_eq!(s.state("a"), None);
+    }
+
+    /// A start the switch refuses, and a launcher that ends with [`isolation::REFUSED`], are
+    /// not tried again; files that are not ready are, as a crash.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_start_fails_at_once() {
+        async fn failed(s: &Supervisor, id: &str, spec: ProcSpec) -> usize {
+            let (tries, max) = (Arc::new(Mutex::new(0)), spec.max_restarts);
+            let count = tries.clone();
+            let hold = spec.hold.clone().unwrap();
+            let prepare = move || {
+                *count.lock().unwrap() += 1;
+                (hold.prepare)()
+            };
+            s.start(ProcSpec {
+                hold: Some(Hold {
+                    launcher: spec.hold.as_ref().unwrap().launcher.clone(),
+                    prepare: Arc::new(prepare),
+                }),
+                ..spec
+            });
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while s.state(id) != Some(ProcState::Failed) {
+                assert!(Instant::now() < deadline, "max {max}: {:?}", s.state(id));
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let n = *tries.lock().unwrap();
+            n
+        }
+        type Prepare = fn() -> Result<Policy, NotReady>;
+        let held = |id: &str, launcher: Option<&str>, prepare: Prepare, max| ProcSpec {
+            hold: Some(Hold {
+                launcher: launcher.map(PathBuf::from),
+                prepare: Arc::new(prepare),
+            }),
+            ..spec(id, "exit 0", max)
+        };
+        let s = Supervisor::new();
+        let no: Prepare = || Err(NotReady::Refused("required".into()));
+        assert_eq!(failed(&s, "r", held("r", None, no, 5)).await, 1);
+        let files: Prepare = || {
+            Err(NotReady::Files {
+                what: "tmp",
+                source: std::io::ErrorKind::NotFound.into(),
+            })
+        };
+        assert_eq!(failed(&s, "f", held("f", None, files, 1)).await, 2);
+        // a launcher that finds its policy not in place
+        let dir = std::env::temp_dir().join(format!("wyrm-launcher-{}", std::process::id()));
+        std::fs::write(&dir, format!("#!/bin/sh\nexit {}\n", isolation::REFUSED)).unwrap();
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        let yes: Prepare = || Ok(Policy::default());
+        let l = dir.to_str().unwrap();
+        assert_eq!(failed(&s, "l", held("l", Some(l), yes, 5)).await, 1);
+        std::fs::remove_file(&dir).unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
