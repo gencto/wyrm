@@ -6789,39 +6789,50 @@ dependencies = [
 name = "wyrm-admin"
 version = "0.4.3"
 dependencies = [
- "argon2",
- "base64 0.22.1",
- "bytes",
  "ed25519-dalek",
  "flate2",
  "hex",
- "http-body-util",
- "hyper 1.12.0",
  "minicbor",
  "nix 0.29.0",
  "postcard",
- "rcgen",
  "ring",
- "rustix 1.1.6",
- "rustls",
- "rustls-pki-types",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
- "wat",
+ "wyrm-backup",
  "wyrm-client",
  "wyrm-core",
  "wyrm-history",
  "wyrm-link-sdk",
- "wyrm-net",
+ "wyrm-packages",
+ "wyrm-release",
+ "wyrm-secret",
  "wyrm-state",
  "wyrm-storage",
- "wyrm-wasm-host",
  "x509-parser",
  "zenoh",
+ "zeroize",
+]
+
+[[package]]
+name = "wyrm-backup"
+version = "0.4.3"
+dependencies = [
+ "argon2",
+ "hex",
+ "minicbor",
+ "ring",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-sdk",
+ "wyrm-packages",
+ "wyrm-secret",
  "zeroize",
  "zip",
 ]
@@ -7970,6 +7981,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-malloc"
+version = "0.4.3"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "wyrm-mcp"
 version = "0.4.3"
 dependencies = [
@@ -8056,12 +8074,78 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-packages"
+version = "0.4.3"
+dependencies = [
+ "bytes",
+ "hex",
+ "http-body-util",
+ "hyper 1.12.0",
+ "minicbor",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "wat",
+ "wyrm-core",
+ "wyrm-link-sdk",
+ "wyrm-net",
+ "wyrm-secret",
+ "wyrm-wasm-host",
+ "zip",
+]
+
+[[package]]
+name = "wyrm-release"
+version = "0.4.3"
+dependencies = [
+ "ed25519-dalek",
+ "flate2",
+ "hex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "wyrm-backup",
+ "wyrm-core",
+ "wyrm-secret",
+ "zeroize",
+]
+
+[[package]]
 name = "wyrm-schedule"
 version = "0.4.3"
 dependencies = [
  "jiff 0.2.38",
  "serde_json",
  "wyrm-core",
+]
+
+[[package]]
+name = "wyrm-secret"
+version = "0.4.3"
+dependencies = [
+ "argon2",
+ "base64 0.22.1",
+ "hex",
+ "nix 0.29.0",
+ "rcgen",
+ "ring",
+ "rustix 1.1.6",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "thiserror 2.0.21",
+ "tracing",
+ "wyrm-core",
+ "wyrm-link-sdk",
+ "wyrm-net",
+ "x509-parser",
+ "zeroize",
 ]
 
 [[package]]
@@ -8199,6 +8283,7 @@ dependencies = [
  "wyrm-link-wasm",
  "wyrm-link-webdav",
  "wyrm-link-wmbus",
+ "wyrm-malloc",
  "wyrm-net",
  "wyrm-state",
  "wyrm-storage",

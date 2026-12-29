@@ -89,7 +89,7 @@ pub struct Point {
 
 /// `secs` since the epoch as a file name: `20261113T101502Z`.
 pub fn stamp(secs: u64) -> String {
-    let (y, m, d) = crate::secret::civil_from_days((secs / 86_400) as i64);
+    let (y, m, d) = wyrm_core::time::civil_from_days((secs / 86_400) as i64);
     let t = secs % 86_400;
     format!(
         "{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z",
@@ -101,13 +101,13 @@ pub fn stamp(secs: u64) -> String {
 
 /// A directory only its owner enters (an existing one is made so too).
 fn private_dir(dir: &Path) -> Result<(), PointError> {
-    crate::secret::private_dir_of(dir)
+    wyrm_secret::secret::private_dir_of(dir)
         .map(drop)
         .map_err(PointError::Dir)
 }
 
 fn link_dir(root: &Path, link: &str) -> Result<PathBuf, PointError> {
-    crate::registry::validate_link_id(link).map_err(|e| PointError::Link(e.to_string()))?;
+    wyrm_packages::link::validate_link_id(link).map_err(|e| PointError::Link(e.to_string()))?;
     Ok(root.join(link))
 }
 
@@ -155,7 +155,9 @@ pub fn make<E>(
     };
     // the description last: a point without it is not listed
     let meta = minicbor::to_vec(&point).map_err(PointError::Encode)?;
-    if let Err(source) = crate::secret::write_private(&dir.join(format!("{id}.{META}")), &meta) {
+    if let Err(source) =
+        wyrm_secret::secret::write_private(&dir.join(format!("{id}.{META}")), &meta)
+    {
         // without its description the archive is no point; the start removes it too
         wyrm_core::files::discard(&archive);
         return Err(PointError::Description { id, source }.into());
@@ -233,7 +235,7 @@ pub fn prune(root: &Path, now: u64, keep_s: u64) -> Vec<String> {
     let mut touched = Vec::new();
     for e in rd.flatten() {
         let link = e.file_name().to_string_lossy().into_owned();
-        if !e.path().is_dir() || crate::registry::validate_link_id(&link).is_err() {
+        if !e.path().is_dir() || wyrm_packages::link::validate_link_id(&link).is_err() {
             continue;
         }
         let mut removed = false;
@@ -461,7 +463,7 @@ mod tests {
         assert!(!root.join("l2").exists(), "an empty directory goes");
         let _ = other;
         mk("l2", "1.0.0", 3_000);
-        crate::nofollow::remove_any(&link_dir(&root, "l2").unwrap()).unwrap();
+        wyrm_secret::nofollow::remove_any(&link_dir(&root, "l2").unwrap()).unwrap();
         assert!(!root.join("l2").exists());
     }
 }

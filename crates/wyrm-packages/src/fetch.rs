@@ -4,7 +4,10 @@
 //! loopback address (a local mirror, tests).
 
 use bytes::Bytes;
-use http_body_util::Empty;
+use http_body_util::{BodyExt as _, Empty};
+use hyper::body::Incoming;
+use hyper::{Response, StatusCode};
+use std::io::{Seek as _, Write as _};
 use std::time::Duration;
 use wyrm_core::weburl::{HttpUrl, SchemeCase, Url, UrlError};
 use wyrm_net::dial::{dial, Dial, DialError, Reach, Stream};
@@ -79,6 +82,12 @@ pub enum FetchError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
+    /// What [`resume`] writes to would be larger than the caller takes.
+    #[error("body: more than {} MiB", .max >> 20)]
+    TooLong { max: u64 },
+    /// What came was not written.
+    #[error("write: {0}")]
+    Write(#[source] std::io::Error),
     #[error("more than {0} redirects")]
     Redirects(usize),
     /// The whole exchange took longer than the caller waits.
@@ -133,7 +142,8 @@ fn redirect(t: &Target, location: &str) -> String {
 }
 
 enum Answer {
-    Body(Vec<u8>),
+    /// A success. The connection lives as long as its body is read.
+    Is(Box<(Conn<Empty<Bytes>>, Response<Incoming>)>),
     Redirect(String),
 }
 
@@ -148,11 +158,16 @@ impl From<DialError> for FetchError {
     }
 }
 
-async fn exchange(io: Stream, t: &Target, max: usize) -> Result<Answer, FetchError> {
+/// The request; `from`: the body after that many bytes.
+async fn exchange(io: Stream, t: &Target, from: u64) -> Result<Answer, FetchError> {
     let mut conn = Conn::new(io).await.map_err(FetchError::Http)?;
-    let req = hyper::Request::get(t.path.as_str())
+    let mut req = hyper::Request::get(t.path.as_str())
         .header(hyper::header::HOST, t.host.as_str())
-        .header(hyper::header::USER_AGENT, "wyrmd")
+        .header(hyper::header::USER_AGENT, "wyrmd");
+    if from > 0 {
+        req = req.header(hyper::header::RANGE, format!("bytes={from}-"));
+    }
+    let req = req
         .body(Empty::<Bytes>::new())
         .map_err(FetchError::Request)?;
     let resp = conn.send(req).await.map_err(FetchError::Http)?;
@@ -168,14 +183,14 @@ async fn exchange(io: Stream, t: &Target, max: usize) -> Result<Answer, FetchErr
     if !status.is_success() {
         return Err(FetchError::Status(status.as_u16()));
     }
-    match read_body(resp.into_body(), max).await {
-        Ok(body) => Ok(Answer::Body(body.to_vec())),
-        Err(BodyError::TooLarge(source)) => Err(FetchError::TooLarge { max, source }),
-        Err(BodyError::Broken(source)) => Err(FetchError::Body { max, source }),
-    }
+    Ok(Answer::Is(Box::new((conn, resp))))
 }
 
-async fn get_inner(url: &str, max: usize) -> Result<Vec<u8>, FetchError> {
+/// The answer at `url`, redirects followed.
+async fn open(
+    url: &str,
+    from: u64,
+) -> Result<(Conn<Empty<Bytes>>, Response<Incoming>), FetchError> {
     let mut url = url.trim().to_owned();
     let public = client_config(public_roots().into(), None, true).map_err(FetchError::TlsConfig)?;
     for _ in 0..=MAX_REDIRECTS {
@@ -188,12 +203,85 @@ async fn get_inner(url: &str, max: usize) -> Result<Vec<u8>, FetchError> {
             reach: Reach::Any,
         })
         .await?;
-        match exchange(io, &t, max).await? {
-            Answer::Body(b) => return Ok(b),
+        match exchange(io, &t, from).await? {
+            Answer::Is(open) => return Ok(*open),
             Answer::Redirect(next) => url = next,
         }
     }
     Err(FetchError::Redirects(MAX_REDIRECTS))
+}
+
+async fn get_inner(url: &str, max: usize) -> Result<Vec<u8>, FetchError> {
+    let (_conn, resp) = open(url, 0).await?;
+    match read_body(resp.into_body(), max).await {
+        Ok(body) => Ok(body.to_vec()),
+        Err(BodyError::TooLarge(source)) => Err(FetchError::TooLarge { max, source }),
+        Err(BodyError::Broken(source)) => Err(FetchError::Body { max, source }),
+    }
+}
+
+/// GET `url` into `part`, after the bytes it holds already: an earlier call that was cut off
+/// goes on, where the server answers a range. At most `max` bytes in all; it ends when
+/// nothing comes for `idle`. What came stays in the file; the caller checks what it is.
+pub async fn resume(
+    url: &str,
+    part: &mut std::fs::File,
+    max: u64,
+    idle: Duration,
+) -> Result<(), FetchError> {
+    // the message names the host, never the URL (a query may hold a token)
+    let host = parse(url.trim()).map(|t| t.host).unwrap_or_default();
+    let silent = |_: tokio::time::error::Elapsed| FetchError::Timeout {
+        host: host.clone(),
+        secs: idle.as_secs(),
+    };
+    let from = part
+        .seek(std::io::SeekFrom::End(0))
+        .map_err(FetchError::Write)?;
+    let opened = tokio::time::timeout(idle, open(url, from))
+        .await
+        .map_err(silent)?;
+    let (_conn, resp) = match opened {
+        // nothing comes after what is here
+        Err(FetchError::Status(416)) if from > 0 => return Ok(()),
+        r => r?,
+    };
+    let mut len = from;
+    if from > 0 && !goes_on(&resp, from) {
+        // the whole body once more
+        part.set_len(0).map_err(FetchError::Write)?;
+        part.rewind().map_err(FetchError::Write)?;
+        len = 0;
+    }
+    let mut body = resp.into_body();
+    while let Some(frame) = tokio::time::timeout(idle, body.frame())
+        .await
+        .map_err(silent)?
+    {
+        let frame = frame.map_err(|e| FetchError::Body {
+            max: usize::try_from(max).unwrap_or(usize::MAX),
+            source: e.into(),
+        })?;
+        let Some(data) = frame.data_ref() else {
+            continue;
+        };
+        len = len.saturating_add(data.len() as u64);
+        if len > max {
+            return Err(FetchError::TooLong { max });
+        }
+        part.write_all(data).map_err(FetchError::Write)?;
+    }
+    Ok(())
+}
+
+/// The body of `resp` starts at byte `from`.
+fn goes_on(resp: &Response<Incoming>, from: u64) -> bool {
+    resp.status() == StatusCode::PARTIAL_CONTENT
+        && resp
+            .headers()
+            .get(hyper::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with(&format!("bytes {from}-")))
 }
 
 /// GET `url` (https, or http to loopback), at most `max` bytes, within
@@ -411,6 +499,8 @@ mod tests {
             },
             "body: no (limit 3 MiB)",
         );
+        said(&E::TooLong { max: 64 << 20 }, "body: more than 64 MiB");
+        said(&E::Write(io()), "write: no");
         said(&E::Redirects(MAX_REDIRECTS), "more than 3 redirects");
         said(
             &E::Timeout {
@@ -419,6 +509,75 @@ mod tests {
             },
             "h.example: no answer in 15 s",
         );
+    }
+
+    /// A body that was cut off goes on after what came, with one request of the rest; a
+    /// server that knows no ranges sends all of it again.
+    #[tokio::test]
+    async fn a_cut_off_body_goes_on() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let whole = b"0123456789";
+        for ranges in [true, false] {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/x", l.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let mut asked = Vec::new();
+                for n in 0..3 {
+                    let (mut s, _) = l.accept().await.unwrap();
+                    let mut head = Vec::new();
+                    while !head.ends_with(b"\r\n\r\n") {
+                        head.push(s.read_u8().await.unwrap());
+                    }
+                    let head = String::from_utf8(head).unwrap().to_lowercase();
+                    let range = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("range: "))
+                        .map(str::to_owned);
+                    let answer = match (&range, n) {
+                        // four bytes of ten, then the connection ends
+                        (_, 0) => "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n0123".to_owned(),
+                        (Some(_), 1) if ranges => {
+                            "HTTP/1.1 206 Partial Content\r\ncontent-length: 6\r\n\
+                             content-range: bytes 4-9/10\r\n\r\n456789"
+                                .to_owned()
+                        }
+                        (Some(_), 2) if ranges => {
+                            "HTTP/1.1 416 Range Not Satisfiable\r\ncontent-length: 0\r\n\r\n"
+                                .to_owned()
+                        }
+                        _ => "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\n0123456789".to_owned(),
+                    };
+                    s.write_all(answer.as_bytes()).await.unwrap();
+                    asked.push(range);
+                }
+                asked
+            });
+            let path =
+                std::env::temp_dir().join(format!("wyrm-resume-{ranges}-{}", std::process::id()));
+            wyrm_core::files::discard(&path);
+            let mut part = std::fs::File::options()
+                .create(true)
+                .append(true)
+                .open(&path)
+                .unwrap();
+            let idle = Duration::from_secs(10);
+            let cut = resume(&url, &mut part, 100, idle).await;
+            assert!(matches!(cut, Err(FetchError::Body { .. })), "{cut:?}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"0123");
+            // the second goes on, the third finds it whole
+            for _ in 0..2 {
+                resume(&url, &mut part, 100, idle).await.unwrap();
+                assert_eq!(std::fs::read(&path).unwrap(), whole);
+            }
+            let asked = server.await.unwrap();
+            let want = [
+                None,
+                Some("bytes=4-".to_owned()),
+                Some("bytes=10-".to_owned()),
+            ];
+            assert_eq!(asked, want);
+            wyrm_core::files::discard(&path);
+        }
     }
 
     /// One answer of a server on loopback for every request.

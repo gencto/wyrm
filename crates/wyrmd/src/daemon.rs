@@ -63,12 +63,14 @@ fn control_config(
         },
         anchor_dir: cfg.state_anchor_dir.clone(),
         anchor_init: cfg.init_anchors,
-        repository: wyrm_admin::official::repository_url(cfg.packages.repository.as_deref()),
-        // an embedded app runs where its section switches it on and this build has it
-        // (ADR 0073)
-        scheduler: cfg.scheduler.enabled && cfg!(feature = "scheduler"),
-        dql: cfg.dql.enabled && cfg!(feature = "dql"),
-        alarm: cfg.alarm.enabled && cfg!(feature = "alarm"),
+        repository: cfg.packages.index(),
+        missing_from: cfg.packages.missing_from(),
+        package_apps: cfg.package_apps(),
+        // an app of the broker's own runs where its section switches it on: compiled in or
+        // from its package (ADR 0083)
+        scheduler: cfg.scheduler.enabled,
+        dql: cfg.dql.enabled,
+        alarm: cfg.alarm.enabled,
         backups: wyrm_admin::BackupConfig {
             keep_days: cfg.backups.keep_days.clamp(1, 3650),
             max_mb: cfg.backups.max_mb,
@@ -248,10 +250,12 @@ impl Daemon {
     }
 
     fn open_stores(
-        cfg: Config,
+        mut cfg: Config,
         link_exe: PathBuf,
         restored: Option<wyrm_admin::control::restore_broker::Applied>,
     ) -> Result<Self, Error> {
+        tracing::info!("{}", crate::embedded::BUILD);
+        cfg.listen_for_links();
         let hmac = wyrm_admin::secret::load_or_create_key(&cfg.data_dir.join("flows.key"))?;
         let anchor = |name: &str| cfg.state_anchor_dir.as_ref().map(|d| d.join(name));
         if let Some(d) = &cfg.state_anchor_dir {
@@ -314,7 +318,9 @@ impl Daemon {
         }));
         let host = Arc::downgrade(&flows);
         ctl.set_flow_config_key(Arc::new(move || host.upgrade()?.config_key()));
-        ctl.bootstrap(&cfg.config_links())?;
+        // drivers this build does not have run from packages (ADR 0083)
+        let links = ctl.provide_packages(cfg.config_links());
+        ctl.bootstrap(&links)?;
         record_restore(&ctl, &cfg.data_dir, restored);
         // an update the guard took back is recorded by the version it
         // went back to (ADR 0048 §2.6)

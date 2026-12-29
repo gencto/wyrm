@@ -72,6 +72,7 @@ impl Bounded {
     ) -> zenoh::Result<(Queryable<()>, mpsc::Receiver<Query>)> {
         let (tx, rx) = mpsc::channel::<Query>(self.depth);
         let (keep, on_full) = (self.keep, self.on_full);
+        crate::KeyIds::of(session).take();
         let queryable = session
             .declare_queryable(&self.key)
             .complete(self.complete)

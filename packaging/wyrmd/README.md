@@ -9,7 +9,7 @@ is brought to it (`docs/operations.md` §2, "A broker that updates itself").
 
 | File | What |
 |---|---|
-| `wyrmd-<version>-<target>.tar.gz` | the binary `wyrmd`, nothing else; `<target>` is the Rust target triple the binary was built for, as it says (`wyrmd release-info`) |
+| `wyrmd-<version>-<target>.tar.gz` | the binary `wyrmd` and the packages of the broker's own apps beside it (`scheduler.zip`, `dql.zip`, `alarm.zip`, ADR 0083); `<target>` is the Rust target triple the binary was built for, as it says (`wyrmd release-info`) |
 | `wyrmd-<version>.release.json` | the release document: version, date, notes URL, `min_from`, the SCHEMA of each control-plane store, the replication protocol, and per target the archive's name, size, SHA-256 and URL, and the SHA-256 of the binary in it (`bin_sha256`: what a host checks before every start) |
 | `wyrmd-<version>.release.json.sig` | Ed25519 signature (hex) over `wyrmd-release-v1\n` + the document's bytes |
 | `NOTICE-glibc-<target>.txt`, `glibc-copyright-<target>.txt` | for each static glibc build (every Linux target but `arm-unknown-linux-musleabihf`): which glibc the runner linked in, where its source is, how to link the binary again, and the copyright file of the glibc package ("The C library's licence" below) |
@@ -76,7 +76,8 @@ guard cannot verify a release document of the old form that is kept
 beside a version. Such a host crosses the change by hand, once. As root,
 with the broker stopped and not during a trial:
 
-1. Run `<new binary> install-layout <prefix>`. It puts the new version in
+1. Unpack the whole archive and run `<new binary> install-layout <prefix>`
+   from there. It puts the new version with its app packages in
    `versions/`, makes it current and the guard, and names its binary in
    `bin/trusted.json`.
 2. Set the owners of the layout again (`docs/operations.md` §2, "A broker
@@ -108,7 +109,7 @@ The glibc source is offered by that pointer to the distribution's archive
 
 | Artifact | Where the notice is |
 |---|---|
-| `wyrmd-v*` | release assets `NOTICE-glibc-<target>.txt`, `glibc-copyright-<target>.txt`, `LGPL-2.1.txt`; the job `sign` refuses a glibc archive without them. The archive holds only the binary |
+| `wyrmd-v*` | release assets `NOTICE-glibc-<target>.txt`, `glibc-copyright-<target>.txt`, `LGPL-2.1.txt`; the job `sign` refuses a glibc archive without them. The archive holds the binary and the app packages, not the notice |
 | `links-v*` | in each package of `linux-x86_64`, `linux-aarch64`, `linux-armv7` as `licenses/*` (`wyr repo build --licenses`), and release assets `NOTICE-glibc-<host>.txt`, `glibc-copyright-<host>.txt`, `LGPL-2.1.txt`; the job `publish` checks every such zip |
 | `images-v*` | in every image at `/usr/share/licenses/wyrmd/` (the OpenWrt package, `WYRMD_LICENSES`; `wyr image base --licenses` is required), and release assets `NOTICE-glibc.txt`, `LGPL-2.1.txt`, `glibc-copyright.txt` |
 | `docker-v*` (`genctouk/*`) | in every image at `/usr/share/licenses/wyrm/` (stage `licenses` of `deploy/docker/Dockerfile`; empty on linux/arm/v6) |
@@ -143,6 +144,98 @@ the tagged source without a build cache, has no write access to the
 repository and is the only job with the key (environment
 `wyrmd-release`: require a reviewer). The job that publishes has no key.
 
+## Links first
+
+A released broker carries no links (ADR 0083): an update fetches the packages
+of the links a site has from `links-index`. So release the links of a version
+(`links-v…`, `packaging/links`) before its broker.
+
+A broker that fetches a package by itself reads the index with its signature:
+`links-index.json.sig` beside `links-index.json`. The index stays the array
+that brokers of 0.4.3 read, so the signature file holds what orders it:
+`{statement, signature}`. `statement` is the text `{wyrm_links_index,
+sequence, created, sha256, tag}` with the SHA-256 of the index and the tag of
+its release, `signature` is
+Ed25519 (hex) over `wyrm-links-index-v1\n` and that text, by the release key.
+A broker keeps the highest `sequence` it has read (`data_dir/links.seen`) and
+takes no index with a lower one. `release sign --links-index --from <index>`
+gives the next number: it checks the index that is published now against its
+signature and refuses to sign when a package of it would get a lower version,
+or is gone without being named with `--drop <package>`.
+`--from-tag` names the release that index must be of, `--above` a number the
+new sequence must be above. `--new` signs the first index. Until a signed index is published, that fetch is off: an update from 0.4.3 then needs
+the package files in place first (`docs/operations.md` §2, "The packages of an
+update").
+
+The job `sign` of `packaging/links/release-workflow.yml` makes the signature.
+It runs in the environment `wyrmd-release` with the secret
+`WYRMD_RELEASE_KEY`, as the job `sign` of the broker's release does: it makes
+the index again from the packages that were built, compares it, signs it as the
+next one after the index of the newest earlier tag `links-v*`, and checks the
+signature. It does not sign when a newer tag is there, or when the release of
+that earlier tag has no signed index ("A links tag without a signed index"
+below). Once, by hand:
+
+1. Copy `packaging/links/release-workflow.yml` over
+   `.github/workflows/release-workflow.yml`, the live workflow of the links
+   release. Add no second file: both would run for a tag `links-v*`.
+2. Limit the environment `wyrmd-release` to the tags `links-v*` and `wyrmd-v*`
+   (Settings ▸ Environments ▸ Deployment branches and tags ▸ Selected).
+3. Add a ruleset for tags (Settings ▸ Rules ▸ Rulesets ▸ New tag ruleset) with
+   the targets `links-v*` and `wyrmd-v*` and the rules *Restrict deletions*,
+   *Restrict updates* and *Block force pushes*: a tag of a release stays where
+   it is.
+4. Set the first two of these variables in the environment `wyrmd-release` (Settings ▸
+   Environments ▸ `wyrmd-release` ▸ Environment variables). They live there and
+   nowhere else, and they are never deleted, only changed. Where the environment
+   has no variable GitHub gives the job the repository's one of that name: so
+   the workflow stops when the repository or the organization has one, and when
+   a variable it needs is empty.
+   - `LINKS_INDEX_MIN_SEQUENCE`: a number; the job signs only a sequence above
+     it. Set it to the sequence of the last signed index after each links
+     release (`wyrmd release verify --links-index` prints it). This is the last
+     step of every links release: do it before the next tag.
+   - `LINKS_INDEX_FIRST`: `none`, or the exact tag whose index starts the
+     sequence. It starts one only when there is no earlier tag `links-v*` and no
+     signed index. This repository has earlier tags: keep `none` and sign the
+     first index by hand, as below.
+   - `LINKS_INDEX_AFTER`: empty; for one release the tag to go on from ("A links
+     tag without a signed index" below).
+   - `LINKS_INDEX_DROPS`: empty; for one release the packages, with spaces
+     between them, that the index has no more. The job signs only when exactly
+     these are gone. Empty it after that release.
+
+The jobs `sign` and `publish` run for a pushed tag `links-v*` only, and that
+tag names the release; a run started by hand builds the packages and keeps
+them as artifacts. A tag run restores no build cache.
+
+The first index of a repository that has links releases is signed by hand, for
+the newest release that is published. Then set `LINKS_INDEX_MIN_SEQUENCE` to 1.
+The next run reads the
+signature in the `links-v*` release, a broker in `links-index`:
+
+```bash
+gh release download links-v<version> --pattern links-index.json
+WYRMD_RELEASE_KEY=<seed> wyrmd release sign --links-index --new --tag links-v<version> links-index.json
+wyrmd release verify --links-index links-index.json --key <public key>
+gh release upload links-v<version> links-index.json.sig
+gh release upload links-index links-index.json links-index.json.sig --clobber
+```
+
+### A links tag without a signed index
+
+A tag whose build failed has no signed index. While it is the newest tag, run
+its workflow again. When a newer tag is wanted, go past it. The tag stays:
+
+1. In the environment `wyrmd-release` set `LINKS_INDEX_AFTER` to the newest tag
+   whose release has `links-index.json.sig`. When no tag has one, sign the first
+   index by hand instead (above).
+2. Push the new tag, or run its workflow again, and approve the job `sign`. It
+   goes on from the index of the named tag. It stops when a tag after that one
+   has a signed index.
+3. Set `LINKS_INDEX_MIN_SEQUENCE` as after each links release, and empty
+   `LINKS_INDEX_AFTER`.
+
 ## The release key
 
 1. Make it once, on a computer that is not a build host:
@@ -155,7 +248,7 @@ repository and is the only job with the key (environment
    a copy offline. Whoever holds it can make every broker in
    `updates.mode: "self"` run their binary.
 3. Pin the public key: add it to `RELEASE_KEYS` in
-   `crates/wyrm-admin/src/release.rs` (the first key is there since
+   `crates/wyrm-release/src/lib.rs` (the first key is there since
    2026-12-22). A broker built before that release trusts only its
    `updates.keys`: such a site puts the public key there.
 4. To replace a key, ship one release that pins both keys, signed by the
@@ -165,8 +258,10 @@ repository and is the only job with the key (environment
 ## By hand (no workflow)
 
 ```bash
-cargo build --release -p wyrmd
-target/release/wyrmd release pack dist            # the archive and what it is
+cargo build --release -p wyrmd --no-default-features --features release
+# the broker's own apps travel in the archive (ADR 0083)
+cargo run --release -p wyr -- repo build --form wasm --out apps --only scheduler --only dql --only alarm
+target/release/wyrmd release pack dist $(printf -- '--with %s ' apps/*.zip)   # the archive and what it is
 target/release/wyrmd release doc dist --date 2026-11-13
 WYRMD_RELEASE_KEY=<seed> target/release/wyrmd release sign dist/wyrmd-0.2.0.release.json
 target/release/wyrmd release verify dist/wyrmd-0.2.0.release.json --key <public key>

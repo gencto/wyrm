@@ -439,6 +439,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "place": true,
       "forms": {
         "builtin": "uplink-mqtt",
         "wasm": "uplink-mqtt",
@@ -454,6 +455,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "place": true,
       "forms": {
         "builtin": "uplink-sparkplug",
         "wasm": "uplink-sparkplug",
@@ -469,6 +471,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "place": true,
       "forms": {
         "builtin": "uplink-thingsboard",
         "wasm": "uplink-thingsboard",
@@ -484,6 +487,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "place": true,
       "forms": {
         "builtin": "uplink-azure",
         "wasm": "uplink-azure",
@@ -499,6 +503,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "place": true,
       "forms": {
         "builtin": "uplink-aws",
         "wasm": "uplink-aws",
@@ -514,6 +519,7 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "place": true,
       "forms": {
         "builtin": "uplink-homeassistant",
         "wasm": "uplink-homeassistant",

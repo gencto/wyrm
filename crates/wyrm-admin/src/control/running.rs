@@ -107,6 +107,7 @@ impl Running {
         def: &LinkDef,
     ) -> Result<(), LinkError> {
         let id = def.id.as_str();
+        ctl.require_package(&def.driver)?;
         {
             let mut s = self.state();
             if s.links.contains_key(id) {
@@ -165,6 +166,11 @@ impl Running {
         if let Some(l) = link {
             l.stop().await;
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn insert(&self, id: &str, link: Box<dyn RunningLink>) {
+        self.state().links.insert(id.to_owned(), link);
     }
 
     /// Start no more links on this router.

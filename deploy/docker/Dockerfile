@@ -69,7 +69,21 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     rm -rf /var/lib/apt/lists/*; \
     cat /etc/wyrm-build
 
-# ---- build: every binary at once, so dependencies compile once per platform ----------------
+# ---- the broker's own apps as WASM packages (ADR 0083): the same files for every platform ------
+# hadolint ignore=DL3029
+FROM --platform=$BUILDPLATFORM rust:${RUST}-${DEBIAN} AS apps
+WORKDIR /src
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/target,id=wyrm-apps,sharing=locked \
+    set -eu; \
+    RUSTUP_TOOLCHAIN="$(cd / && rustup default | cut -d' ' -f1)"; export RUSTUP_TOOLCHAIN; \
+    rustup target add wasm32-unknown-unknown; \
+    CARGO_TARGET_DIR=/target cargo run --locked --release -p wyr -- repo build --form wasm --out /out \
+      --only scheduler --only dql --only alarm; \
+    ls -l /out
+
+# ---- build: every binary in one stage, so dependencies compile once per platform ----------------
 FROM toolchain AS build
 WORKDIR /src
 COPY . .
@@ -81,22 +95,33 @@ ARG SIMS="modbus snmp mikrotik"
 ARG JOBS=2
 # One target directory for every platform: cargo keeps each target apart under it and shares
 # the build scripts and proc-macros of the host; `locked` runs one platform's build at a time.
+# wyrmd goes to /out before the next cargo call, which might build another one in its place; it says
+# in its text what build it is (`BUILD` in crates/wyrmd/src/embedded.rs).
+# LINKS and SIMS may be empty: `process` and `bin` are features of the links and the simulators, and
+# cargo refuses a feature that no chosen package has.
+# Features by their plain names: `wyrm-link-x/process` means the dev-dependency that a link has on
+# itself, and its binary is then refused.
 # hadolint ignore=SC1091,SC2086
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/target,id=wyrm-target,sharing=locked \
     set -eu; \
     . /etc/wyrm-build; \
-    pkgs="-p wyrmd -p wyr -p wyrm-link-agent"; bins="--bin wyrmd --bin wyr --bin wyrm-agent"; \
-    feats="wyrm-link-agent/cli"; \
-    for l in $LINKS; do \
-      pkgs="$pkgs -p wyrm-link-$l"; bins="$bins --bin wyrm-link-$l"; feats="$feats,wyrm-link-$l/process"; \
-    done; \
-    for s in $SIMS; do bins="$bins --bin wyrm-$s-sim"; feats="$feats,wyrm-link-$s/bin"; done; \
     CARGO_TARGET_DIR=/target cargo "$CARGO_BUILD" --locked --release --target "$TRIPLE" -j "$JOBS" \
-      $pkgs $bins --features "$feats"; \
+      -p wyrmd --bin wyrmd --no-default-features --features release; \
     o="/target/$TRIPLE/release"; \
     mkdir -p /out; \
-    cp "$o/wyrmd" "$o/wyr" "$o/wyrm-agent" /out/; \
+    cp "$o/wyrmd" /out/; \
+    grep -aq "wyrmd build: links from packages" /out/wyrmd || \
+      { echo "wyrmd has links built in: not the released build (ADR 0083)"; exit 1; }; \
+    pkgs="-p wyr -p wyrm-link-agent"; bins="--bin wyr --bin wyrm-agent"; feats=cli; \
+    for l in $LINKS; do pkgs="$pkgs -p wyrm-link-$l"; bins="$bins --bin wyrm-link-$l"; feats=cli,process; done; \
+    CARGO_TARGET_DIR=/target cargo "$CARGO_BUILD" --locked --release --target "$TRIPLE" -j "$JOBS" \
+      $pkgs $bins --features "$feats"; \
+    pkgs=""; bins=""; \
+    for s in $SIMS; do pkgs="$pkgs -p wyrm-link-$s"; bins="$bins --bin wyrm-$s-sim"; done; \
+    [ -z "$pkgs" ] || CARGO_TARGET_DIR=/target cargo "$CARGO_BUILD" --locked --release --target "$TRIPLE" -j "$JOBS" \
+      $pkgs $bins --features bin; \
+    cp "$o/wyr" "$o/wyrm-agent" /out/; \
     for l in $LINKS; do cp "$o/wyrm-link-$l" /out/; done; \
     for s in $SIMS; do cp "$o/wyrm-$s-sim" /out/; done; \
     ls -l /out
@@ -133,6 +158,8 @@ FROM scratch AS wyrmd
 COPY --from=rootfs /rootfs/ /
 COPY --from=licenses /out/licenses/ /usr/share/licenses/wyrm/
 COPY --from=build /out/wyrmd /wyrmd
+# beside the binary, where it looks for the packages of its own apps
+COPY --from=apps /out/*.zip /
 USER 65532:65532
 ENV TZ=UTC
 VOLUME /data

@@ -51,6 +51,10 @@ fn portable(params: &Value) -> Checked {
 /// (ADR 0073).
 macro_rules! builtin {
     ($( $feature:literal $name:literal => $link:ty, $check:expr; )+) => {
+        /// `true` when a row beside `agent` is in this build.
+        const CARRIES_LINKS: bool = false
+            $( || (cfg!(feature = $feature) && !is_agent($feature)) )+;
+
         fn builtin_names() -> Vec<&'static str> {
             let names: &[&'static str] = &[ $( #[cfg(feature = $feature)] $name, )+ ];
             names.to_vec()
@@ -153,6 +157,25 @@ builtin! {
     "uplink-homeassistant" "uplink-homeassistant" =>
         wyrm_link_portable::Portable<wyrm_link_uplink_homeassistant::HomeAssistantLink>, portable;
 }
+
+/// This build has links of its own, besides `agent` (a released broker has none, ADR 0083).
+pub(super) fn carries_links() -> bool {
+    CARRIES_LINKS
+}
+
+/// `true` for the feature `agent`, the one driver a released broker has (ADR 0083).
+const fn is_agent(feature: &str) -> bool {
+    matches!(feature.as_bytes(), b"agent")
+}
+
+/// What kind of build this is, as one line of the log at a start. The text of the other kind is
+/// not in the binary: the image build looks for it there (`deploy/docker/Dockerfile`), as it
+/// cannot run a binary of another processor.
+pub(super) const BUILD: &str = if CARRIES_LINKS {
+    "wyrmd build: links built in"
+} else {
+    "wyrmd build: links from packages"
+};
 
 /// The drivers of this build (the rows of `builtin!` whose feature is on), embedded or as
 /// `wyrmd link <driver>`, and the two that every build has: `wasm` and `app`, embedded only,
@@ -272,21 +295,37 @@ pub(super) fn app_component(name: &str, params: Value) -> Result<Value, LinkErro
     }
     let mut m = r.rest();
     m.insert("component".into(), own);
+    // an official app that is told its place by the native host is told it here too
+    if wyrm_admin::official::embedded()
+        .by_package(name)
+        .is_some_and(|(l, _)| l.place)
+    {
+        m.insert("place".into(), Value::Bool(true));
+    }
     Ok(Value::Map(m))
 }
 
 /// The `links` section as `wyrmd check` sees it: an `Err` is what a start of the broker
-/// refuses too, each line a node, or a whole link, that would not run while the broker does.
+/// refuses too, each line a node, a whole link or an app that would not run while the broker
+/// does.
 /// Links edited at runtime keep their own tree and are not looked at.
 pub(super) fn check_links(cfg: &Config) -> Result<Vec<String>, Error> {
     let links = cfg.config_links();
-    wyrm_admin::control::check_config_links(&Drivers, &links, cfg.link_endpoint().is_some())?;
+    // a start gives process links their listener (`Config::listen_for_links`)
+    wyrm_admin::control::check_config_links(&Drivers, &links, true)?;
     let mut wrong = Vec::new();
     for l in links.iter().filter(|l| l.mode != Mode::External) {
         if let Some(r) = builtin_check(&l.driver, &l.params) {
             wrong.extend(r?.into_iter().map(|w| format!("links.{}: {w}", l.id)));
         }
     }
+    wrong.extend(wyrm_admin::control::providers::not_here_yet(
+        &Drivers.drivers(),
+        &links,
+        &cfg.package_apps(),
+        &std::env::current_exe()?,
+        &cfg.data_dir,
+    ));
     Ok(wrong)
 }
 

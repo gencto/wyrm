@@ -429,7 +429,7 @@ C3_OPEN: dict[tuple[str, str], str] = {
     ("crates/wyrmd/src/announce.rs", "fn txt"): "the arguments are a site name and a host; the doc lists the keys of the TXT record the function writes",
     ("crates/wyrm-history/src/engine.rs", "WatchCfg.id"): "a watch's node id, numbered by the broker (`w<n>`); the doc gives two examples",
     ("crates/wyrm-admin/src/audit.rs", "AuditRecord.sub"): "a subject: `user:<id>`, `link:<id>`, `claimed:<text>`; it carries an id, so its values are open",
-    ("crates/wyrm-admin/src/fetch.rs", "fn redirect"): "`location` is the URL of a Location header, read by `wyrm_core::weburl`",
+    ("crates/wyrm-packages/src/fetch.rs", "fn redirect"): "`location` is the URL of a Location header, read by `wyrm_core::weburl`",
     ("crates/wyrm-admin/src/history.rs", "fn query"): "`key` is a point key; the doc lists the columns of the rows it returns",
     ("crates/wyrm-flow/src/blocks.rs", "Block.range"): "`date_range`'s text: an ISO range, a named range or a relative one with a number (`last 7 days`), parsed by `date::range`",
     ("crates/wyrm-flow/src/blocks/date.rs", "Range.next"): "a range text for `date_range`: a name here, elsewhere `current3days` or `<date>/<date>`",
@@ -736,7 +736,7 @@ PERSIST_CALLS = [
     r"\bremove_file\(",
     r"\bremove_dir_all\(",
     r"\bcreate_dir_all\(",
-    r"\bremove_any\(",  # wyrm-admin `nofollow`: a file or a directory, by its own name
+    r"\bremove_any\(",  # wyrm-secret `nofollow`: a file or a directory, by its own name
     r"\bremove_dir\(",  # a directory, when empty (`files::discard_empty_dir` for scratch)
     # a portable app's store (`Host::store_put`): a lost cursor repeats work
     r"\.store_put\(",
@@ -1853,8 +1853,8 @@ PROBES = [
     ("C3", "crates/wyrm-history/src/engine.rs", "pub struct WatchCfg {\n    /// `w1`, `w2`, …\n    pub id: String,\n}\npub struct Other {\n    /// `a`, `b` or `c`.\n    pub id: String,\n}", 1),
     ("A4", "crates/wyrm-history/src/engine.rs", "pub struct WatchCfg {\n    /// `w1`, `w2`, …\n    pub id: String,\n}\npub struct Other {\n    /// `a`, `b` or `c`.\n    pub id: String,\n}", 1),
     # an entry takes one hit: a second item of the same key stays in C3
-    ("C3", "crates/wyrm-admin/src/fetch.rs", "/// `location`: `a`, `b` or `c`.\nfn redirect(location: &str) {}\n/// `location`: `a`, `b` or `c`.\nfn redirect(location: &str, n: u8) {}", 1),
-    ("A4", "crates/wyrm-admin/src/fetch.rs", "/// `location`: `a`, `b` or `c`.\nfn redirect(location: &str) {}\n/// `location`: `a`, `b` or `c`.\nfn redirect(location: &str, n: u8) {}", 1),
+    ("C3", "crates/wyrm-packages/src/fetch.rs", "/// `location`: `a`, `b` or `c`.\nfn redirect(location: &str) {}\n/// `location`: `a`, `b` or `c`.\nfn redirect(location: &str, n: u8) {}", 1),
+    ("A4", "crates/wyrm-packages/src/fetch.rs", "/// `location`: `a`, `b` or `c`.\nfn redirect(location: &str) {}\n/// `location`: `a`, `b` or `c`.\nfn redirect(location: &str, n: u8) {}", 1),
     # "one of" and "either" count with a value after them, not as prose
     ("C3", "x.rs", "pub struct R {\n    /// One of `a`, `b`.\n    pub kind: String,\n    /// Either `a` or `b`.\n    pub mode: String,\n}", 2),
     ("C3", "x.rs", "pub struct R {\n    /// One of this site's sections, in either case.\n    pub key: String,\n}", 0),

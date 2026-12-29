@@ -169,6 +169,9 @@ fn option_info(name: OptionName) -> &'static str {
     }
 }
 
+/// `sys/not_running`: what should run and cannot ([`Control::not_running`]).
+pub(super) const NOT_RUNNING: &str = "not_running";
+
 /// The DSA-style values of `sys`: broker info, traffic rates, options.
 pub(super) async fn declare_sys_values(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_sdk::Result<()> {
     for key in SysInfo::ALL {
@@ -183,6 +186,15 @@ pub(super) async fn declare_sys_values(ctx: &LinkCtx, ctl: &Control) -> wyrm_lin
         ctx.update(key.name(), Value::Str(v), Quality::Good, now_us())
             .await?;
     }
+    ctx.declare_node(
+        NOT_RUNNING,
+        NodeMeta::leaf(TypeCode::String).attr(
+            "description",
+            "Links and apps (scheduler, dql, alarm) that should run and cannot, as their package \
+             or their driver is not here: one a line, with what to do. Empty: none.",
+        ),
+    )
+    .await?;
     for key in SysStatus::ALL {
         let mut m = NodeMeta::number().attr("description", key.about());
         if let Some(unit) = key.unit() {

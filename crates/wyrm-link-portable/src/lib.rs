@@ -67,6 +67,9 @@ pub struct PortableConfig {
     /// The `wasm` package whose component runs the app (driver `app`); unused by the native
     /// engine.
     pub component: Option<String>,
+    /// The app is told its place, as `wyrm_link_api::App::PLACE` asks of the native host. A
+    /// component cannot ask (its world has no such call), so its host says it here.
+    pub place: bool,
 }
 
 impl Default for PortableConfig {
@@ -78,6 +81,7 @@ impl Default for PortableConfig {
             call_ms: DEFAULT_CALL_MS,
             memory_mb: DEFAULT_MEMORY_MB,
             component: None,
+            place: false,
         }
     }
 }
@@ -122,6 +126,10 @@ impl FromParams for PortableConfig {
                 ))
             }
         };
+        let place = r
+            .opt::<bool>("place")
+            .map_err(|_not_bool| LinkError::invalid_parameter("params.place: true or false"))?
+            .unwrap_or(false);
         let store_mb = bounded(&mut r, "store_mb", DEFAULT_STORE_MB, MAX_STORE_MB, 0)?;
         let call_ms = bounded(&mut r, "call_ms", DEFAULT_CALL_MS, MAX_CALL_MS, 1)?;
         let memory_mb = bounded(&mut r, "memory_mb", DEFAULT_MEMORY_MB, MAX_MEMORY_MB, 1)?;
@@ -134,6 +142,7 @@ impl FromParams for PortableConfig {
             call_ms,
             memory_mb,
             component,
+            place,
         })
     }
 }

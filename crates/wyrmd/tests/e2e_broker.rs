@@ -127,8 +127,10 @@ async fn a_start_that_fails_says_why_on_one_line() {
 /// once and gives up).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_listener_port_in_use_ends_the_daemon() {
-    let port = free_port();
-    let _held = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    // the first port that this test really gets
+    let (port, _held) = std::iter::repeat_with(free_port)
+        .find_map(|p| Some((p, std::net::TcpListener::bind(("127.0.0.1", p)).ok()?)))
+        .unwrap();
     let cfg = Config::from_json5(&format!(
         r#"{{ site: "busy", data_dir: "{}", listen: ["tcp/127.0.0.1:{port}"] }}"#,
         temp_dir("busy").display()
@@ -147,9 +149,10 @@ fn ports_are_unique_and_never_kernel_assigned() {
     let ports: Vec<u16> = (0..200).map(|_| free_port()).collect();
     let unique: std::collections::BTreeSet<_> = ports.iter().collect();
     assert_eq!(unique.len(), ports.len(), "a port handed out twice");
-    // below Linux's default ephemeral range (and macOS's)
+    // above a broker's own loopback listeners, below Linux's default ephemeral range (and
+    // macOS's)
     assert!(
-        ports.iter().all(|p| (20_000..32_000).contains(p)),
+        ports.iter().all(|p| (27_447..32_000).contains(p)),
         "{ports:?}"
     );
     // and below this machine's, where it can be read
@@ -307,6 +310,68 @@ async fn embedded_modbus_from_json5() {
     let node = format!("wy/{SITE}/downstream/plc1/c1/ahu1/supply_temp");
     let v = eventually("modbus value", 5, || async { last_val(&c, &node).await }).await;
     assert_eq!(v, Value::Float(21.5));
+    env.stop().await;
+}
+
+/// A process link connects over TLS whatever names the site gives its broker: the certificate
+/// always has the address the link dials, also one that was issued without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_link_connects_to_a_broker_of_another_name() {
+    let dir = temp_dir("tls-names");
+    // a certificate of the site CA as an older version issued it
+    let pki_dir = dir.join("pki");
+    let pki = wyrm_admin::secret::Pki::open_or_create(&pki_dir).unwrap();
+    let names = ["broker.plant".to_owned()];
+    let cn = format!("broker:{SITE}");
+    let old = pki
+        .issue(&cn, &names, true, &pki_dir, "broker-server")
+        .unwrap();
+    let before = std::fs::read(&old.cert).unwrap();
+    let env = Env::start_in(
+        &dir,
+        r#"tls_names: ["broker.plant"],
+           links: { m: { driver: "mockdev", mode: "process" } },"#,
+    )
+    .await;
+    let c = env.client().await;
+    let state = format!("wy/{SITE}/sys/links/m/state");
+    eventually("m connected", 20, || async {
+        (last_val(&c, &state).await == Some(Value::UInt(2))).then_some(())
+    })
+    .await;
+    assert_ne!(std::fs::read(&old.cert).unwrap(), before);
+    env.stop().await;
+}
+
+/// The only `tls/` listener has a certificate of another CA, without the loopback address:
+/// a process link connects all the same, to a listener the broker opens for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_link_connects_beside_a_listener_with_its_own_certificate() {
+    let dir = temp_dir("own-cert");
+    let theirs = dir.join("theirs");
+    let pki = wyrm_admin::secret::Pki::open_or_create(&theirs).unwrap();
+    let names = ["broker.plant".to_owned()];
+    let own = pki
+        .issue("broker.plant", &names, true, &theirs, "own")
+        .unwrap();
+    let env = Env::start_with_tls(
+        &dir.join("data"),
+        r#"links: { m: { driver: "mockdev", mode: "process" } },"#,
+        free_port(),
+        free_port(),
+        &format!(
+            "#listen_certificate_file={};listen_private_key_file={}",
+            own.cert.display(),
+            own.key.display()
+        ),
+    )
+    .await;
+    let c = env.client().await;
+    let state = format!("wy/{SITE}/sys/links/m/state");
+    eventually("m connected", 20, || async {
+        (last_val(&c, &state).await == Some(Value::UInt(2))).then_some(())
+    })
+    .await;
     env.stop().await;
 }
 
@@ -1616,8 +1681,6 @@ fn check_says_what_a_start_would() {
             r#"m: { driver: "mock", params: { password: "x" } }"#,
             "password",
         ),
-        (r#"m: { driver: "nothing" }"#, "not compiled in"),
-        (r#"m: { driver: "mock", mode: "process" }"#, "tls/"),
         (r#"m: { driver: "mock", params: { oops: 1 } }"#, "links.m"),
     ] {
         let (ok, said) = check(links);
@@ -1631,6 +1694,10 @@ fn check_says_what_a_start_would() {
             "links.m: c: ",
         ),
         (tree("oops: 1"), "links.m: c/d/p: oops"),
+        (
+            r#"m: { driver: "nothing" }"#.to_owned(),
+            "links.m: driver nothing is not in this build",
+        ),
         (tree(r#"function: "nonsense""#), "links.m: c/d/p: "),
         (
             r#"m: { driver: "mockdev", params: { conections: {} } }"#.to_owned(),
@@ -1644,4 +1711,127 @@ fn check_says_what_a_start_would() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The points that a process link puts often have a kept route in its broker (docs/backlog.md
+/// §14), though each value comes with its key as text. Beside 300 declared keys a put
+/// without such a route costs many times one with it, so both are timed: the link's
+/// own point, and one beside it that nobody declared.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_process_link_has_kept_routes_in_the_broker() {
+    let env = Env::start(
+        "busyproc",
+        r#"profile: "dev", links: { pm: { driver: "mock", mode: "process",
+            params: { points: 20, rate_hz: 10, depth: 1, fanout: 1 } } },"#,
+    )
+    .await;
+    // a session checks what it receives against all its subscribers: the 300 have their own
+    let (putter, reader, follower) = (
+        env.session().await,
+        env.session().await,
+        env.session().await,
+    );
+    let folder = format!("wy/{SITE}/downstream/pm/g0");
+    let mut beside = Vec::new();
+    // enough for the difference, and few enough that a slow broker keeps up with the link
+    for i in 0..300 {
+        let key = format!("{folder}/followed{i}/~val");
+        beside.push(
+            follower
+                .declare_subscriber(key)
+                .callback(|_| {})
+                .await
+                .unwrap(),
+        );
+    }
+    // 100 puts of the point through the router, until the last one is there
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let (seen, ready) = std::sync::mpsc::channel::<()>();
+    let _sub = reader
+        .declare_subscriber(format!("{folder}/*/~val"))
+        .callback(move |s| match s.payload().to_bytes().as_ref() {
+            b"last" => drop(tx.send(())),
+            b"ready" => drop(seen.send(())),
+            _ => {}
+        })
+        .await
+        .unwrap();
+    // `declare_subscriber` returns before the router knows of it, and the 300 are in its way
+    eventually("the reader's subscription in the router", 30, || async {
+        let key = format!("{folder}/ready/~val");
+        putter.put(key, "ready").await.unwrap();
+        ready.try_recv().ok()
+    })
+    .await;
+    let timed = |point: &'static str| {
+        let (putter, key) = (putter.clone(), format!("{folder}/{point}/~val"));
+        let rx = &rx;
+        async move {
+            let t = std::time::Instant::now();
+            for i in 0..100 {
+                let what = if i == 99 { "last" } else { "x" };
+                putter
+                    .put(&key, what)
+                    .congestion_control(zenoh::qos::CongestionControl::Block)
+                    .await
+                    .unwrap();
+            }
+            rx.recv_timeout(Duration::from_secs(30)).unwrap();
+            t.elapsed()
+        }
+    };
+    let best = std::cell::Cell::new((Duration::MAX, Duration::MAX));
+    eventually("a kept route of p0", 120, || async {
+        let (point, other) = (timed("p0").await, timed("nobody").await);
+        println!("100 puts: {point:?} of the link's point, {other:?} beside it");
+        // the quickest rounds: what else runs here only makes one slower
+        let (p, o) = best.get();
+        best.set((p.min(point), o.min(other)));
+        (best.get().0 * 4 < best.get().1).then_some(())
+    })
+    .await;
+    env.stop().await;
+}
+
+/// A reader that comes late gets the values that do not change from every link, also with a
+/// pattern above the links: those of a process link as those of an embedded one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wide_pattern_reads_the_still_values_of_process_links() {
+    let (addr, dev, _task) = wyrm_link_modbus::sim::spawn("127.0.0.1:0").await.unwrap();
+    dev.lock().unwrap().input[1] = 215;
+    let link = |id: &str, mode: &str| {
+        format!(
+            r#"{id}: {{ driver: "modbus", mode: "{mode}", params: {{ connections: {{ c: {{
+                host: "127.0.0.1", port: {}, devices: {{ d: {{ unit: 1, points: {{
+                    still: {{ table: "input", addr: 1, dtype: "u16", poll_s: 0.05 }},
+                }} }} }} }} }} }} }},"#,
+            addr.port()
+        )
+    };
+    let (emb, proc) = (link("emb", "embedded"), link("proc", "process"));
+    let env = Env::start("wide", &format!("links: {{ {emb} {proc} }},")).await;
+    let c = env.client().await;
+    let still = |id: &str| format!("wy/{SITE}/downstream/{id}/c/d/still");
+    for id in ["emb", "proc"] {
+        let v = eventually(id, 30, || async { last_val(&c, &still(id)).await }).await;
+        assert_eq!(v, Value::UInt(215));
+    }
+    for pattern in ["downstream/**", "downstream/*/c/d/*", "**"] {
+        let late = env.client().await;
+        let mut values = late
+            .subscribe(&format!("wy/{SITE}/{pattern}"))
+            .await
+            .unwrap();
+        let mut left = std::collections::BTreeSet::from([still("emb"), still("proc")]);
+        let read = async {
+            while !left.is_empty() {
+                if let ValEvent::Sample { key, .. } = values.next().await.unwrap() {
+                    left.remove(&*key);
+                }
+            }
+        };
+        let done = tokio::time::timeout(Duration::from_secs(10), read).await;
+        assert!(done.is_ok(), "{pattern}: no value of {left:?}");
+    }
+    env.stop().await;
 }

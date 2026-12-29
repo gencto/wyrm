@@ -50,8 +50,9 @@ enum Cmd {
     /// the verified binary of the current version.
     GuardRefresh,
     /// Make the install layout of a broker that updates itself in PREFIX
-    /// from this binary: versions/<version>/wyrmd, current, bin/wyrmd-guard
-    /// (no wyrmd.json5).
+    /// from this binary and the app packages beside it (scheduler.zip,
+    /// dql.zip, alarm.zip of the archive): versions/<version>/, current,
+    /// bin/wyrmd-guard (no wyrmd.json5).
     InstallLayout { prefix: std::path::PathBuf },
     /// Release tooling: pack, describe, index and sign a wyrmd release
     /// (ADR 0048; `packaging/wyrmd`). No wyrmd.json5.
@@ -251,8 +252,13 @@ pub fn main(test: Option<crate::update::TestBuild>) -> Result<ExitCode, Error> {
         Some(Cmd::InstallLayout { prefix }) => {
             let me = &wyrm_admin::release::identity().version;
             // as text: `main` prints the error with `Debug`
-            let l = wyrm_admin::release::Layout::install(prefix, &std::env::current_exe()?, me)
-                .map_err(|e| e.to_string())?;
+            let l = wyrm_admin::release::Layout::install(
+                prefix,
+                &std::env::current_exe()?,
+                me,
+                &Config::unbuilt_apps(),
+            )
+            .map_err(|e| e.to_string())?;
             println!(
                 "ExecStartPre={} -c <wyrmd.json5> update-guard\nExecStart={} -c <wyrmd.json5>",
                 l.guard().display(),
@@ -265,6 +271,9 @@ pub fn main(test: Option<crate::update::TestBuild>) -> Result<ExitCode, Error> {
     // Text on stdout as before, plus the ring and level behind sys/get_log
     // and sys/log_level.
     wyrm_admin::logs::install();
+    if !wyrm_malloc::return_large_buffers() {
+        tracing::debug!("the allocator keeps large buffers");
+    }
     if matches!(args.cmd, Some(Cmd::Link { .. })) {
         // Before the runtime: no_new_privs reaches only threads created
         // after it (wyrm_link_sdk::limits).
@@ -320,9 +329,11 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
     match args.cmd {
         Some(Cmd::Check { state }) => {
             if let Some(dir) = state {
+                let started = std::time::Instant::now();
                 for line in crate::update::check_state(&dir)? {
                     println!("{line}");
                 }
+                crate::update::bring_packages(&cfg, &dir, started).await?;
             }
             let wrong = crate::embedded::check_links(&cfg)?;
             for w in &wrong {

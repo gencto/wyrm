@@ -28,6 +28,7 @@
     // upstreams on it (examples/agent/uplink-and-alarm-export.json).
     uns: { driver: "uplink-mqtt", params: { net: "127.0.0.1:1883" } },
     // A production line: 8 points at 1 Hz in two folders.
+    // Needs a build from the sources (run.sh makes one): a released broker has no `mock`.
     mock: { driver: "mock", params: { points: 8, rate_hz: 1, depth: 1, fanout: 2 } },
     // These three are reached from central only through edge (a downstream
     // of a downstream).

@@ -121,11 +121,11 @@ pub fn check_config_links(
         if l.driver == AGENT_DRIVER && l.mode == Mode::External {
             return Err(format!("{}: agent links cannot be external", l.id).into());
         }
-        if !host.drivers().contains(&l.driver.as_str()) && l.mode != Mode::External {
-            return Err(format!("{}: driver {} is not compiled in", l.id, l.driver).into());
-        }
+        // any other driver is of a package, which checks the params where it starts, or is not
+        // here: that link alone does not run (`Control::not_running`)
+        let built_in = host.drivers().contains(&l.driver.as_str());
         crate::secrets::lint_params(&l.params, &format!("links.{}.params", l.id))?;
-        if l.mode != Mode::External {
+        if built_in && l.mode != Mode::External {
             host.validate(&l.driver, &l.params)
                 .map_err(|e| format!("links.{}: {e}", l.id))?;
         }
@@ -279,9 +279,13 @@ impl Control {
             let pki_dir = self.cfg.data_dir.join("pki");
             let cn = format!("broker:{}", self.cfg.site);
             // Server side (listeners) and client side (outbound to upstreams).
-            let server =
-                self.pki
-                    .issue(&cn, &self.cfg.tls_names, true, &pki_dir, "broker-server")?;
+            let server = self.pki.issue(
+                &cn,
+                &self.cfg.server_names(),
+                true,
+                &pki_dir,
+                "broker-server",
+            )?;
             let client = self.pki.issue(&cn, &[], false, &pki_dir, "broker-client")?;
             // Every listener, the QUIC broker listener too, trusts our own CA
             // alone (ADR 0015): downstream brokers hold certificates from it.
@@ -334,6 +338,10 @@ impl Control {
             }
         };
         let cert = self.link_cert(&def.id).ok()?;
+        if let Err(e) = self.require_package(&def.driver) {
+            warn!(link = %def.id, "{}", e.message);
+            return None;
+        }
         // A package link runs the package's entry with its args (ADR 0011);
         // a built-in driver runs as `<wyrmd> link <driver>`.
         let (exe, argv) = match def.driver.strip_prefix(packages::DRIVER_PREFIX) {
@@ -380,8 +388,13 @@ impl Control {
     /// Ask the host for a rebuild of the router: `why`, and the link, site or package
     /// (`what`) it is for. Called when the change is stored.
     pub(super) fn schedule_reload(&self, why: Rebuild, what: &str) {
+        self.schedule_reload_since(why, what, std::time::Instant::now());
+    }
+
+    /// The same for a change that was stored at `at`: a router built since has it.
+    pub(super) fn schedule_reload_since(&self, why: Rebuild, what: &str, at: std::time::Instant) {
         info!(site = %self.cfg.site, reason = why.name(), what, "router rebuild asked for");
-        let (tx, ask) = (self.reload.clone(), RebuildAsk::new(why));
+        let (tx, ask) = (self.reload.clone(), RebuildAsk { why, at });
         tokio::spawn(async move {
             // Let the current reply leave first.
             tokio::time::sleep(Duration::from_millis(300)).await;
@@ -468,6 +481,12 @@ impl Control {
             }
         }
         let embedded = Running::default();
+        *self.embedded.lock().unwrap_or_else(|p| p.into_inner()) = embedded.clone();
+        // the router before this one is closed
+        self.busy_ended
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
         let mut lcfg = LinkConfig::new(self.cfg.site.clone(), "admin");
         lcfg.root = Some(format!("wy/{}/sys", self.cfg.site));
         lcfg.admin_keys = self.cfg.admin_keys.clone();
@@ -536,11 +555,13 @@ impl Control {
         let tasks = vec![
             tokio::spawn(crate::history::watch(self.clone(), ctx.clone())),
             tokio::spawn(watch_states(self.clone(), ctx.clone(), embedded.clone())),
+            tokio::spawn(busy::follow(self.clone(), session.clone())),
             tokio::spawn(watch_quarantine(self.clone(), ctx.clone())),
             tokio::spawn(watch_metrics(self.clone(), ctx.clone())),
             tokio::spawn(watch_audit(self.clone(), ctx.clone())),
             tokio::spawn(serve_profiles(self.clone(), session.clone())),
             tokio::spawn(load_repository(self.clone(), ctx.clone())),
+            tokio::spawn(providers::bring_missing(self.clone())),
             tokio::spawn(updates::keep(self.clone(), ctx.clone())),
             tokio::spawn(updates::resume(self.clone(), ctx.clone(), embedded.clone())),
             tokio::spawn(enroll_upstreams(self.clone(), ctx.clone())),

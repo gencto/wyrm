@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 pub mod endpoint;
+mod ids;
 mod intake;
 pub mod queryable;
 mod streams;
@@ -24,6 +25,7 @@ mod streams;
 pub mod testkit;
 pub mod tokens;
 
+pub use ids::KeyIds;
 pub use streams::{
     EventStream, ListEvent, ValEvent, INVOKE_BUFFER, LIST_BUFFER, MAX_PENDING_KEYS, MAX_RESYNCS,
     MAX_STREAM_KEYS, RELIABLE_BUFFER, VALUE_BUFFER,

@@ -1,0 +1,15 @@
+[package]
+name = "wyrm-malloc"
+description = "The one setting WYRM makes in the C library's allocator: a large buffer goes back to the system when it is freed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true

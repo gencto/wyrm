@@ -4,26 +4,21 @@
 
 pub mod acl;
 pub mod audit;
-pub mod backup;
 pub mod control;
-pub mod eckey;
-pub mod fetch;
-pub mod git;
 pub mod history;
 mod journal;
-pub mod keys;
 pub mod logs;
-pub mod nofollow;
-pub mod official;
-pub mod packages;
 pub mod peers;
 pub mod registry;
 pub mod release;
-pub mod restore_point;
-pub mod secret;
 pub mod secrets;
-pub mod stores;
 pub mod supervisor;
+
+// The parts that are files and formats alone have crates of their own (ADR 0084); the admin
+// keeps their names here, so a caller sees one control plane.
+pub use wyrm_backup::{backup, restore_point, stores};
+pub use wyrm_packages::{fetch, git, official, packages};
+pub use wyrm_secret::{eckey, keys, nofollow, secret};
 
 pub use control::backups::{BackupConfig, LinkBackup, SendLink};
 pub use control::broker_update::{UpdateConfig, UpdateMode};

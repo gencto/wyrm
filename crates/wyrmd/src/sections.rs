@@ -843,8 +843,11 @@ pub struct PackagesSection {
     /// Index for "Install Link ▸ from Repository", JSON
     /// `[{name, version, description, url, sha256}]` (as DSA's
     /// `linkRepositoryUrl`); https, or http to loopback. `"official"`: the
-    /// index of this project's link releases (ADR 0043). Unset: none, the
-    /// broker never fetches one.
+    /// index of this project's link releases (ADR 0043). Unset: the
+    /// official one, as a released broker has no links of its own (ADR 0083); a
+    /// build that carries links reads it only for the package of a link that
+    /// is here already and whose driver it lacks. Empty (`""`): the broker
+    /// never fetches one.
     #[serde(default)]
     pub repository: Option<String>,
     /// Days a replaced package version and the restore points of its links
@@ -856,6 +859,22 @@ pub struct PackagesSection {
     /// `install_zip` does and writes `data_dir/seed.done`. Unset: no seed.
     #[serde(default)]
     pub seed_dir: Option<PathBuf>,
+}
+
+impl PackagesSection {
+    /// The index whose packages `sys/links` offers.
+    pub(super) fn index(&self) -> Option<String> {
+        match &self.repository {
+            None if embedded::carries_links() => None,
+            _ => self.missing_from(),
+        }
+    }
+
+    /// Where the package of a link comes from whose driver this build does not have.
+    pub(super) fn missing_from(&self) -> Option<String> {
+        let set = self.repository.as_deref();
+        wyrm_admin::official::repository_url(Some(set.unwrap_or(wyrm_link_sdk::official::KEYWORD)))
+    }
 }
 
 fn default_keep_previous_days() -> u32 {

@@ -30,12 +30,12 @@ pub fn restore_control(
     stores: &[String],
     existed: &[String],
 ) -> Result<(), RestoreError> {
-    use crate::backup as format;
+    use wyrm_backup::backup as format;
     let mut r = format::Reader::open(backup, 8 << 30).map_err(RestoreError::Backup)?;
     if r.manifest().kind != format::Kind::Broker {
         return Err(RestoreError::NotBroker);
     }
-    if r.manifest().sealed.how != crate::backup::How::Broker {
+    if r.manifest().sealed.how != wyrm_backup::backup::How::Broker {
         return Err(RestoreError::NotSealedForBroker);
     }
     let key_path = data_dir.join("secrets.key");
@@ -55,7 +55,7 @@ pub fn restore_control(
         .map_err(RestoreError::Manifest)?;
     let listed: Vec<String> = r
         .manifest()
-        .section(crate::backup::SectionName::Control)
+        .section(wyrm_backup::backup::SectionName::Control)
         .ok_or(RestoreError::NoControl)?
         .files
         .iter()

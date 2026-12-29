@@ -23,6 +23,8 @@ pub enum Document {
     Release,
     Index,
     Channel,
+    /// What lies beside the index of a links release ([`LinksSignature`]).
+    LinksSignature,
 }
 
 impl std::fmt::Display for Document {
@@ -31,6 +33,7 @@ impl std::fmt::Display for Document {
             Self::Release => "release",
             Self::Index => "index",
             Self::Channel => "channel",
+            Self::LinksSignature => "links index signature",
         })
     }
 }
@@ -140,6 +143,14 @@ pub enum ReleaseError {
          read {seen}): an old index was put back"
     )]
     SequenceWentBack { sequence: u64, seen: u64 },
+    /// The signature beside a links index is of another index.
+    #[error("links index: not the one that was signed")]
+    OtherLinksIndex,
+    /// A validly signed links index older than one this host has read ([`note_links`]).
+    #[error(
+        "the links index is older than one this broker has read (sequence {sequence}, read {seen})"
+    )]
+    LinksWentBack { sequence: u64, seen: u64 },
     /// `update.seen` could not be written.
     #[error(transparent)]
     File(#[from] FileError),
@@ -424,6 +435,13 @@ pub enum LayoutError {
     NoSuchVersion(PathBuf),
     #[error("the layout of a self-updating broker needs Linux or macOS")]
     InstallUnsupported,
+    /// `install-layout`: the packages of the broker's own apps are not beside the binary.
+    #[error(
+        "{}: not here: this binary runs these apps from their packages; unpack the whole \
+         archive and run it from there",
+        .0.join(", ")
+    )]
+    AppPackages(Vec<String>),
     #[error("{}: another binary of version {version} is there", .path.display())]
     OtherBinary { path: PathBuf, version: String },
     /// `update.json` or `trusted.json` could not be written as JSON.
@@ -448,7 +466,7 @@ pub enum LayoutError {
 pub enum RestoreError {
     /// The backup could not be opened or a file of it not taken out.
     #[error("{0}")]
-    Backup(#[source] crate::backup::ReadError),
+    Backup(#[source] wyrm_backup::backup::ReadError),
     #[error("not a broker backup")]
     NotBroker,
     #[error("not sealed for this broker")]
@@ -463,7 +481,7 @@ pub enum RestoreError {
     /// The manifest's MAC is not made with this broker's key, or the
     /// manifest was changed.
     #[error("its manifest is not this broker's: {0}")]
-    Manifest(#[source] crate::backup::KeyError),
+    Manifest(#[source] wyrm_backup::backup::KeyError),
     #[error("the backup has no control section")]
     NoControl,
     #[error("{0}: not a control-plane store")]

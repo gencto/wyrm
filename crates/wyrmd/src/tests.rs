@@ -1539,3 +1539,86 @@ fn a_gateway_tunnel_names_its_access_or_says_that_it_has_none() {
     let t = cfg.gateway.unwrap().tunnel.unwrap().config().unwrap();
     assert!(t.access.unwrap().mcp_without_access);
 }
+
+/// ADR 0083: process links find a `tls/` listener without one in the config; one that is
+/// there stays the only one.
+#[test]
+fn process_links_always_have_a_listener() {
+    let of = |text: &str| {
+        let mut c = Config::from_json5(text).unwrap();
+        c.listen_for_links();
+        c
+    };
+    let c = of(r#"{ site: "s" }"#);
+    assert_eq!(c.listen.len(), 2);
+    let ep = c.link_endpoint().unwrap();
+    let port: u16 = ep.strip_prefix("tls/127.0.0.1:").unwrap().parse().unwrap();
+    assert!((17447..27447).contains(&port), "{ep}");
+    let c = of(r#"{ site: "s", listen: ["tls/0.0.0.0:7448"] }"#);
+    assert_eq!(c.listen, ["tls/0.0.0.0:7448"]);
+    // one with a certificate that is not the site CA's is not for them
+    let own = "tls/0.0.0.0:7448#listen_certificate_file=/c.pem;listen_private_key_file=/k.pem";
+    let c = of(&format!(r#"{{ site: "s", listen: ["{own}"] }}"#));
+    assert_eq!(c.listen.len(), 2);
+    let ep = c.link_endpoint().unwrap();
+    assert!(
+        ep.starts_with("tls/127.0.0.1:") && !ep.contains('#'),
+        "{ep}"
+    );
+}
+
+/// ADR 0083: which index brings packages, by what the setting says and what the build has.
+#[test]
+fn the_package_index_by_setting() {
+    let of = |packages: &str| {
+        let c =
+            Config::from_json5(&format!("{{ site: \"s\", packages: {{ {packages} }} }}")).unwrap();
+        (c.packages.index(), c.packages.missing_from())
+    };
+    let official = Some(wyrm_admin::official::embedded().index_url());
+    let offered = official
+        .clone()
+        .filter(|_| !crate::embedded::carries_links());
+    assert_eq!(of(""), (offered, official.clone()));
+    assert_eq!(
+        of(r#"repository: "official""#),
+        (official.clone(), official)
+    );
+    assert_eq!(of(r#"repository: """#), (None, None));
+    let own = Some("https://m.example/index.json".to_owned());
+    assert_eq!(
+        of(r#"repository: "https://m.example/index.json""#),
+        (own.clone(), own)
+    );
+}
+
+/// The admin, the flow engine and storage run on the broker's one session, and so on one
+/// count of its declarations; the router after it has a new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_services_of_a_broker_share_the_ids_of_their_session() {
+    use wyrm_link_sdk::KeyIds;
+    let dir = std::env::temp_dir().join(format!("wyrmd-key-ids-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let text = format!(
+        r#"{{ site: "s", data_dir: "{}", listen: ["tcp/127.0.0.1:0"] }}"#,
+        dir.display()
+    );
+    let d = Daemon::open(Config::from_json5(&text).unwrap(), "wyrmd".into()).unwrap();
+    let mut before = None;
+    for _ in 0..2 {
+        let b = Broker::start(&d.cfg, &d.ctl, &d.flows, &d.storage, None, &[])
+            .await
+            .unwrap();
+        let ids = KeyIds::of(b.session());
+        for ctx in [
+            b.admin.as_ref().unwrap().ctx().unwrap(),
+            b.flows.as_ref().unwrap().ctx(),
+            b.storage.as_ref().unwrap().ctx(),
+        ] {
+            assert!(ctx.key_ids() == ids, "{}", ctx.link());
+        }
+        assert!(before.replace(ids.clone()) != Some(ids));
+        b.stop().await.unwrap();
+    }
+    d.ctl.shutdown().await;
+}

@@ -117,6 +117,9 @@ pub struct Plan {
     /// host's is raised to it (0: the backup says none).
     #[serde(default)]
     pub update_seen: u64,
+    /// That of the links index.
+    #[serde(default)]
+    pub links_seen: u64,
 }
 
 /// What a start applied.
@@ -1152,6 +1155,9 @@ pub fn apply_pending(data_dir: &Path) -> Result<Option<Applied>, PendingError> {
             if let Err(e) = crate::release::raise_seen(data_dir, plan.update_seen) {
                 tracing::error!("restore: {e}");
             }
+            if let Err(e) = crate::release::raise_links_seen(data_dir, plan.links_seen) {
+                tracing::error!("restore: {e}");
+            }
             Ok(Some(Applied {
                 by: plan.by,
                 backup: plan.backup,
@@ -1555,6 +1561,13 @@ impl Control {
         tmp: &Path,
     ) -> Result<Plan, BrokerRestoreError> {
         let d = &self.cfg.data_dir;
+        // a sequence the backup's broker had read (0: the backup says none)
+        let seen = |name: &str| {
+            c.manifest
+                .section(SectionName::Control)
+                .and_then(|s| s.info.get(name)?.as_u64())
+                .unwrap_or(0)
+        };
         let mut st = Staging {
             r,
             c,
@@ -1565,11 +1578,8 @@ impl Control {
                 by: by.to_owned(),
                 backup: format!("{} {}", c.manifest.site, c.manifest.created),
                 sections: chosen.to_vec(),
-                update_seen: c
-                    .manifest
-                    .section(SectionName::Control)
-                    .and_then(|s| s.info.get(crate::release::SEEN_NAME)?.as_u64())
-                    .unwrap_or(0),
+                update_seen: seen(crate::release::SEEN_NAME),
+                links_seen: seen(crate::release::LINKS_SEEN_NAME),
                 ..Default::default()
             },
         };
@@ -2416,6 +2426,7 @@ mod tests {
             files: vec!["state.key".into(), "pki/ca.pem".into()],
             components: Vec::new(),
             update_seen: 0,
+            links_seen: 0,
         };
         std::fs::write(p.join(PLAN), serde_json::to_vec(&plan).unwrap()).unwrap();
         (d, p)
@@ -3015,6 +3026,30 @@ mod tests {
             assert_eq!(seen_sequence(&d).unwrap(), here, "staged only");
             apply_pending(&d).unwrap().unwrap();
             assert_eq!(seen_sequence(&d).unwrap(), after);
+            commit_pending(&d);
+        }
+    }
+
+    /// ADR 0083: the same for the sequence of the links index.
+    #[test]
+    fn a_restore_raises_the_sequence_of_the_links_index() {
+        use crate::release::{links_seen, note_links, LINKS_SEEN_FILE, LINKS_SEEN_NAME};
+        let ctl = exporting("restore-links-seen");
+        let d = ctl.cfg.data_dir.clone();
+        note_links(&d, 7).unwrap();
+        let path = made(&ctl, "links-seen.wyrm-backup", &[]);
+        let mut r = format::Reader::open(&path, MAX_UPLOAD).unwrap();
+        let control = r.manifest().section(SectionName::Control).unwrap();
+        assert_eq!(control.info[LINKS_SEEN_NAME], 7);
+        for (here, after) in [(3, 7), (9, 9)] {
+            std::fs::remove_file(d.join(LINKS_SEEN_FILE)).unwrap();
+            note_links(&d, here).unwrap();
+            let c = ctl.check_broker_backup(&mut r, None).unwrap();
+            ctl.stage_replace(&mut r, &c, &[SectionName::Control], false, "user:a")
+                .unwrap();
+            assert_eq!(links_seen(&d).unwrap(), here, "staged only");
+            apply_pending(&d).unwrap().unwrap();
+            assert_eq!(links_seen(&d).unwrap(), after);
             commit_pending(&d);
         }
     }

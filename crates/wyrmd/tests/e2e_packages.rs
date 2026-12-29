@@ -273,9 +273,16 @@ async fn seed_installs_packages_once() {
     .await;
     env.stop().await;
 
-    // a restart: the marker is there, nothing is installed again
+    // a restart: the marker is there, nothing is installed again; a progress file that a
+    // run left behind its marker goes
+    let progress = data.join("seed.progress.json");
+    std::fs::write(&progress, "{}").unwrap();
     let env = Env::start_in(&data, &seed_extra(&seed)).await;
     broker_answers(&env).await;
+    eventually("the old progress file removed", 10, || async {
+        (!progress.exists()).then_some(())
+    })
+    .await;
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(seed_records(&env).len() <= records.len());
     assert_eq!(std::fs::read(data.join("seed.done")).unwrap(), marker);

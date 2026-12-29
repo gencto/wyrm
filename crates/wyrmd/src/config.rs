@@ -18,7 +18,8 @@ pub struct Config {
     pub listen: Vec<String>,
     #[serde(default)]
     pub connect: Vec<String>,
-    /// SANs of the broker certificate (for `tls/` listeners).
+    /// SANs of the broker certificate (for `tls/` listeners); `127.0.0.1` and what process
+    /// links connect to are always among them.
     #[serde(default = "default_tls_names")]
     pub tls_names: Vec<String>,
     #[serde(default)]
@@ -218,6 +219,10 @@ pub struct LinkSection {
     #[serde(default)]
     pub params: serde_json::Value,
 }
+
+/// Loopback ports for process links where `listen` has no `tls/` endpoint: below the ports a
+/// system gives to outgoing connections, so one stays free between two routers.
+const LINK_PORTS: std::ops::Range<u16> = 17447..27447;
 
 fn default_listen() -> Vec<String> {
     vec!["tcp/127.0.0.1:7447".into()]
@@ -449,13 +454,76 @@ impl Config {
                 .any(|e| e.starts_with("tls/") || e.starts_with("quic/"))
     }
 
-    /// Endpoint for process links: the first `tls/` listener, on loopback.
+    /// Endpoint for process links: the first `tls/` listener, on loopback. Not one with a
+    /// certificate of its own (`#listen_certificate…`): a link trusts the site CA alone, whose
+    /// certificate every other listener has.
     pub fn link_endpoint(&self) -> Option<String> {
-        let ep = self.listen.iter().find(|e| e.starts_with("tls/"))?;
+        let own = |e: &str| {
+            e.split_once('#')
+                .is_some_and(|(_, c)| c.contains("listen_certificate"))
+        };
+        let ep = self
+            .listen
+            .iter()
+            .find(|e| e.starts_with("tls/") && !own(e))?;
         Some(
             ep.replace("/0.0.0.0:", "/127.0.0.1:")
                 .replace("/[::]:", "/127.0.0.1:"),
         )
+    }
+
+    /// Process links connect to a `tls/` listener. A config without one for them
+    /// ([`Config::link_endpoint`]) gets it on loopback,
+    /// on a free port of [`LINK_PORTS`], for as long as the broker runs (ADR 0083).
+    /// With none free the config stays as it is: such links do not start and say so.
+    pub(super) fn listen_for_links(&mut self) {
+        if self.link_endpoint().is_some() {
+            return;
+        }
+        // from a random one, so brokers of one host that start together do not meet
+        let mut at = [0u8; 2];
+        if let Err(e) = wyrm_core::rand::fill(&mut at) {
+            tracing::debug!("no random port to start from: {e}");
+        }
+        let n = LINK_PORTS.len();
+        let from = usize::from(u16::from_le_bytes(at)) % n;
+        let free = LINK_PORTS.cycle().skip(from).take(n).find(|p| {
+            // of the listeners of this very config, too
+            let taken = format!(":{p}");
+            !self
+                .listen
+                .iter()
+                .filter_map(|e| e.split(['?', '#']).next())
+                .any(|e| e.ends_with(&taken))
+                && std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, *p)).is_ok()
+        });
+        match free {
+            Some(p) => self.listen.push(format!("tls/127.0.0.1:{p}")),
+            None => tracing::warn!("no free port for process links: add a tls/ listener"),
+        }
+    }
+
+    /// The apps of the broker's own that are switched on and run from their packages: this
+    /// build does not have them compiled in.
+    pub(super) fn package_apps(&self) -> Vec<&'static str> {
+        let on = |app: &&str| match *app {
+            "scheduler" => self.scheduler.enabled,
+            "dql" => self.dql.enabled,
+            _ => self.alarm.enabled,
+        };
+        Self::unbuilt_apps().into_iter().filter(on).collect()
+    }
+
+    /// Every app of the broker's own that this build runs from its package.
+    pub(super) fn unbuilt_apps() -> Vec<&'static str> {
+        [
+            ("scheduler", cfg!(feature = "scheduler")),
+            ("dql", cfg!(feature = "dql")),
+            ("alarm", cfg!(feature = "alarm")),
+        ]
+        .into_iter()
+        .filter_map(|(name, built_in)| (!built_in).then_some(name))
+        .collect()
     }
 
     pub(super) fn config_links(&self) -> Vec<ConfigLink> {

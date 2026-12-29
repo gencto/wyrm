@@ -225,6 +225,9 @@ pub enum RestoreError {
     /// An agent link whose params name what they may not.
     #[error("{}", .0.message)]
     AgentRefs(LinkError),
+    /// The driver of the backup runs from a package that is not here.
+    #[error("{}", .0.message)]
+    NoPackage(LinkError),
     #[error("driver {0} is not built into this broker")]
     NoDriver(String),
     /// The driver refuses the params of the backup.
@@ -1201,6 +1204,9 @@ impl Admin {
     ) -> Result<String, RestoreError> {
         let ctl = &self.ctl;
         crate::registry::validate_link_id(&id).map_err(RestoreError::LinkId)?;
+        // a backup of a broker that had the driver built in (ADR 0083)
+        ctl.onto_package(&mut r.def)
+            .map_err(RestoreError::NoPackage)?;
         // The link and its package are this restore's from here to its end
         // (ADR 0048 §1.9): no update, rollback, backup or other restore of
         // them runs meanwhile.

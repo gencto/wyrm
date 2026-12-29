@@ -86,7 +86,7 @@ const ID_LEN: usize = 16;
 pub const MAX_RATIO: u64 = 200;
 pub const RATIO_SLACK: u64 = 64 << 20;
 /// Most bytes of one package in a backup: what an install unpacks.
-pub const MAX_PACKAGE: u64 = crate::packages::MAX_UNPACKED;
+pub const MAX_PACKAGE: u64 = wyrm_packages::packages::MAX_UNPACKED;
 /// Most bytes of one flow artifact (an upload of `put_artifact`).
 pub const MAX_ARTIFACT: u64 = 64 << 20;
 /// Most bytes of one link's private data: what a link backup takes.
@@ -221,7 +221,10 @@ pub enum ManifestError {
 /// key or sealed content; the hex causes quote the manifest's own fields.
 #[derive(Debug, thiserror::Error)]
 pub enum KeyError {
-    #[error("passphrase: at least {} characters", crate::keys::MIN_PASSPHRASE)]
+    #[error(
+        "passphrase: at least {} characters",
+        wyrm_secret::keys::MIN_PASSPHRASE
+    )]
     PassphraseTooShort,
     /// The manifest asks for another function, or for more work than
     /// [`MAX_KDF_KIB`], [`MAX_KDF_T`], [`MAX_KDF_P`].
@@ -580,7 +583,7 @@ pub struct LinkInfo {
     /// the manifest's bytes, and so its MAC, are the same. A name that is no link mode
     /// refuses the manifest.
     #[serde(with = "wyrm_core::named::serde")]
-    pub mode: crate::registry::Mode,
+    pub mode: wyrm_packages::link::Mode,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub package: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -906,7 +909,7 @@ fn broker_key(secrets_key: &[u8], id: Vec<u8>) -> MasterKey {
 }
 
 fn argon2(kdf: &Kdf, passphrase: &[u8], id: Vec<u8>) -> Result<MasterKey, KeyError> {
-    if passphrase.len() < crate::keys::MIN_PASSPHRASE {
+    if passphrase.len() < wyrm_secret::keys::MIN_PASSPHRASE {
         return Err(KeyError::PassphraseTooShort);
     }
     // a manifest is not trusted with this host's memory and time
@@ -927,7 +930,7 @@ fn argon2(kdf: &Kdf, passphrase: &[u8], id: Vec<u8>) -> Result<MasterKey, KeyErr
 pub enum Sealing<'a> {
     /// No sealed file may be added.
     None,
-    /// At least [`crate::keys::MIN_PASSPHRASE`] characters.
+    /// At least [`wyrm_secret::keys::MIN_PASSPHRASE`] characters.
     Passphrase(&'a [u8]),
     /// The content of the broker's `secrets.key`.
     Broker(&'a [u8]),
@@ -955,7 +958,7 @@ impl Sealing<'_> {
                 None,
             )),
             Sealing::Passphrase(p) => {
-                if !crate::keys::long_enough(p) {
+                if !wyrm_secret::keys::long_enough(p) {
                     return Err(KeyError::PassphraseTooShort);
                 }
                 let mut salt = [0u8; SALT_LEN];
@@ -1685,7 +1688,7 @@ mod tests {
     }
 
     /// Review 2026-11-16: `LinkInfo.mode` was a `String` filled from `Mode::name()`. A
-    /// manifest written then reads into [`crate::registry::Mode`] and serializes to the
+    /// manifest written then reads into [`wyrm_packages::link::Mode`] and serializes to the
     /// same bytes, so its MAC (over the JSON, `mac_text`) still holds; a name that is no
     /// link mode refuses the manifest instead of reaching a restore as text.
     #[test]
@@ -1998,7 +2001,7 @@ mod tests {
     #[test]
     fn a_passphrase_is_counted_in_characters() {
         let short = "пароль".as_bytes();
-        assert!(short.len() >= crate::keys::MIN_PASSPHRASE);
+        assert!(short.len() >= wyrm_secret::keys::MIN_PASSPHRASE);
         assert!(matches!(
             Sealing::Passphrase(short).start(),
             Err(KeyError::PassphraseTooShort)
@@ -2740,7 +2743,7 @@ mod tests {
         link.link = Some(LinkInfo {
             id: "l1".into(),
             driver: "mock".into(),
-            mode: crate::registry::Mode::Embedded,
+            mode: wyrm_packages::link::Mode::Embedded,
             package: String::new(),
             version: String::new(),
         });

@@ -520,6 +520,9 @@ async fn sync_wals(
                 if let Some(n) = decode::update_seen_of(&answer) {
                     term.saw_index(n);
                 }
+                if let Some(n) = decode::links_seen_of(&answer) {
+                    term.saw_links(n);
+                }
             }
             let page = replication::parse_page(answer).map_err(SyncError::BadPage)?;
             if page.chain != s.follower.chain() {
@@ -564,6 +567,10 @@ struct Term {
     known: u64,
     /// The highest sequence of a releases index the active's pages carried.
     index: u64,
+    /// That of a links index.
+    links: u64,
+    /// One of them could not be written the last time.
+    unwritten: bool,
 }
 
 impl Term {
@@ -572,6 +579,8 @@ impl Term {
             data_dir: data_dir.to_owned(),
             known: replication::read_term(data_dir),
             index: 0,
+            links: 0,
+            unwritten: false,
         }
     }
 
@@ -589,15 +598,33 @@ impl Term {
     }
 
     /// The active has read the releases index of sequence `n`: this host's own
-    /// `update.seen` is raised to it, so a takeover takes no older index.
+    /// `update.seen` is raised to it, so a takeover takes no older index. A write that
+    /// fails is tried again with the next page.
     fn saw_index(&mut self, n: u64) {
-        if n <= self.index {
-            return;
+        if n > self.index && self.raised(wyrm_admin::release::raise_seen(&self.data_dir, n)) {
+            self.index = n;
         }
-        if let Err(e) = wyrm_admin::release::raise_seen(&self.data_dir, n) {
-            tracing::warn!("standby: {e}");
+    }
+
+    /// [`Term::saw_index`] of the links index (`links.seen`).
+    fn saw_links(&mut self, n: u64) {
+        if n > self.links && self.raised(wyrm_admin::release::raise_links_seen(&self.data_dir, n)) {
+            self.links = n;
         }
-        self.index = n;
+    }
+
+    /// `true` when the sequence is on disk; the first failure is a warning, the ones that
+    /// follow it are not: there is a page every poll.
+    fn raised(&mut self, r: Result<(), wyrm_admin::release::ReleaseError>) -> bool {
+        match r {
+            Ok(()) => self.unwritten = false,
+            Err(e) if self.unwritten => tracing::debug!("standby: {e}"),
+            Err(e) => {
+                tracing::warn!("standby: {e}; trying again");
+                self.unwritten = true;
+            }
+        }
+        !self.unwritten
     }
 
     /// Take the next term for a promotion and keep it before the daemon
@@ -1804,6 +1831,36 @@ mod tests {
         assert_eq!(seen(), 4);
         Term::load(&d).saw_index(3);
         assert_eq!(seen(), 4);
+        // and so does its `links.seen`
+        let links = || wyrm_admin::release::links_seen(&d).unwrap();
+        t.saw_links(6);
+        t.saw_links(2);
+        assert_eq!(links(), 6);
+        Term::load(&d).saw_links(5);
+        assert_eq!((links(), seen()), (6, 4));
+    }
+
+    /// A sequence that could not be written is written with the next page that carries it.
+    #[test]
+    fn a_sequence_that_was_not_written_is_tried_again() {
+        use wyrm_admin::release::{links_seen, seen_sequence, LINKS_SEEN_FILE, SEEN_FILE};
+        let d = scratch("seen-again");
+        let mut t = Term::load(&d);
+        // no plain file: neither read nor written
+        for f in [SEEN_FILE, LINKS_SEEN_FILE] {
+            std::fs::create_dir(d.join(f)).unwrap();
+        }
+        t.saw_index(4);
+        t.saw_links(6);
+        for f in [SEEN_FILE, LINKS_SEEN_FILE] {
+            std::fs::remove_dir(d.join(f)).unwrap();
+        }
+        t.saw_index(4);
+        t.saw_links(6);
+        assert_eq!(
+            (seen_sequence(&d).unwrap(), links_seen(&d).unwrap()),
+            (4, 6)
+        );
     }
 
     #[test]

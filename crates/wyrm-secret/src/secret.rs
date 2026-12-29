@@ -673,7 +673,7 @@ pub fn broker_csr(site: &str, key_pem: &str) -> Result<String, Error> {
     Ok(p.serialize_request(&key)?.pem()?)
 }
 
-pub(crate) use wyrm_core::time::civil_from_days;
+use wyrm_core::time::civil_from_days;
 
 #[cfg(test)]
 mod tests {

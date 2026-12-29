@@ -1,15 +1,16 @@
 //! `LinkCtx`: the driver's only handle to the tree and the bus.
 
 use crate::error::{LinkError, Result};
-use crate::keys::{Keys, PutKey};
+use crate::keys::{End, Keys, PutKey};
 use crate::support::{Metrics, SecretStore};
 use crate::tree::{Changed, NodeTree};
+use crate::KeyIds;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, Instant};
-use tracing::{debug, Instrument};
+use tracing::{debug, info, Instrument};
 use wyrm_core::clock::now_us;
 use wyrm_core::keyspace::{self, SUFFIX_META, SUFFIX_VAL};
 use wyrm_core::meta::ActionMeta;
@@ -354,9 +355,12 @@ pub(crate) struct Inner {
     /// ([`LinkCtx::after_val_put`]).
     removals: AtomicU64,
     parents: Arc<Parents>,
-    /// The declared keys of busy folders; `None`: this link declares none
-    /// ([`HostState::declare_busy`]).
-    keys: Option<Mutex<Keys>>,
+    /// The declared keys of busy folders.
+    keys: Mutex<Keys>,
+    /// [`crate::LinkConfig::own_process`].
+    own_process: bool,
+    /// That the broker does not hear of every busy point was logged.
+    told_cut: AtomicBool,
     #[cfg(feature = "advanced")]
     reliable: Mutex<HashMap<String, Arc<zenoh_ext::AdvancedPublisher<'static>>>>,
     /// Set by `LinkHandle::stop`/drop; every mutation then fails with `closed`.
@@ -423,8 +427,8 @@ pub(crate) struct HostState {
     pub data_dir: Option<PathBuf>,
     pub grants: Vec<(String, wyrm_core::Perm)>,
     pub driver_timeout: std::time::Duration,
-    /// [`crate::LinkConfig::declare_busy`].
-    pub declare_busy: bool,
+    /// [`crate::LinkConfig::own_process`].
+    pub own_process: bool,
 }
 
 /// Cheap to clone; all clones share one tree.
@@ -453,6 +457,7 @@ impl LinkCtx {
         host: HostState,
     ) -> Self {
         let parents = Arc::new(Parents::default());
+        let keys = Mutex::new(Keys::new(KeyIds::of(&session)));
         let ctx = Self(Arc::new(Inner {
             session,
             site: site.to_owned(),
@@ -464,7 +469,9 @@ impl LinkCtx {
             answers: tokio::sync::RwLock::new(()),
             removals: AtomicU64::new(0),
             parents: parents.clone(),
-            keys: host.declare_busy.then(Mutex::default),
+            keys,
+            own_process: host.own_process,
+            told_cut: AtomicBool::new(false),
             #[cfg(feature = "advanced")]
             reliable: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
@@ -587,7 +594,7 @@ impl LinkCtx {
         #[cfg(feature = "advanced")]
         self.reliable().clear();
         // taken out under the lock, dropped after it
-        let keys = self.keys().map(|mut k| std::mem::take(&mut *k));
+        let keys = self.keys().clear();
         drop(keys);
         // a stopped link puts and deletes nothing more: the flusher ends
         {
@@ -782,7 +789,7 @@ impl LinkCtx {
                 }
             }
             // taken out under the lock, dropped after it
-            let keys = self.keys().map(|mut k| k.removed(&removed));
+            let keys = self.keys().removed(&removed);
             drop(keys);
             {
                 let mut st = parents.state();
@@ -1014,19 +1021,20 @@ impl LinkCtx {
         Ok(())
     }
 
-    fn keys(&self) -> Option<std::sync::MutexGuard<'_, Keys>> {
-        let keys = self.0.keys.as_ref()?;
-        Some(keys.lock().unwrap_or_else(|p| p.into_inner()))
+    fn keys(&self) -> std::sync::MutexGuard<'_, Keys> {
+        self.0.keys.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     /// The declared key of `path`'s `~val` when its folder is busy ([`crate::keys`]); this put
     /// may be the one that declares it.
     async fn declared_key(&self, path: &str) -> Option<KeyExpr<'static>> {
-        let children = |f: &str| self.tree().get(f).map_or(0, |n| n.children.len());
-        let put = self.keys()?.for_put(path, Instant::now(), children);
-        match put {
+        match self.count_put(path, false) {
             PutKey::Declared(k) => return Some(k),
             PutKey::Text => return None,
+            PutKey::Tell(keys) => {
+                self.tell(path, keys);
+                return None;
+            }
             PutKey::Declare => {}
         }
         let key = self
@@ -1036,22 +1044,83 @@ impl LinkCtx {
             .await
             .inspect_err(|e| debug!(%path, "the point's key is not declared: {e}"))
             .ok();
+        self.keep_key(path, key.clone().map_or(End::None, End::Key));
+        key
+    }
+
+    fn count_put(&self, path: &str, publisher: bool) -> PutKey {
+        let children = |f: &str| self.tree().get(f).map_or(0, |n| n.children.len());
+        self.keys()
+            .for_put(path, publisher, Instant::now(), children)
+    }
+
+    /// `path` is busy and put by text; `keys` are those of its folder, which has none from now
+    /// on.
+    fn tell(&self, path: &str, keys: Vec<KeyExpr<'static>>) {
+        self.keep_key(path, End::Text);
+        if !keys.is_empty() {
+            info!(%path, "the session has no more numbers for declared keys: put by text");
+            // each goes through the router; the put does not wait for up to 2 000
+            // and other links have their turn between two
+            tokio::spawn(async move {
+                for k in keys {
+                    drop(k);
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
+            });
+        }
+    }
+
+    /// The declaration of `path`'s key ended.
+    fn keep_key(&self, path: &str, end: End) {
         // `close` and `remove_node` take the keys after they closed the link or took the node
         // out of the tree: a key kept here while both still stand is seen by them
         let old = {
-            let mut keys = self.keys()?;
+            let mut keys = self.keys();
             let there = !self.is_closed() && self.has_node(path);
-            keys.declared(path, key.clone().filter(|_| there))
+            match (there, end) {
+                (true, end) => keys.declared(path, end),
+                (false, End::Key(k)) => keys.declared(path, End::None).or(Some(k)),
+                (false, _) => keys.declared(path, End::None),
+            }
         };
         drop(old);
-        key
+    }
+
+    /// What `~busy` answers the broker of a link in a process of its own: the points it puts
+    /// often, as a sample whose `t` is the number of this state; `None`: nothing changed since
+    /// `seen`. A restricted node is not named.
+    pub(crate) fn busy_points(&self, seen: u64) -> Option<Sample> {
+        let (rev, mut paths) = self.keys().told(seen)?;
+        let tree = self.tree();
+        paths.retain(|p| !tree.restricted(p));
+        drop(tree);
+        let (paths, cut) = crate::keys::fitting(paths);
+        if cut && !self.0.told_cut.swap(true, Ordering::Relaxed) {
+            info!("too many busy points for the broker: it hears of the first folders by name");
+        }
+        Some(Sample {
+            v: Value::Array(paths.into_iter().map(Value::Str).collect()),
+            q: Quality::Good,
+            t: rev,
+        })
+    }
+
+    pub(crate) fn own_process(&self) -> bool {
+        self.0.own_process
+    }
+
+    /// The count that this link takes its declarations from ([`KeyIds::of`] its session).
+    #[doc(hidden)]
+    pub fn key_ids(&self) -> KeyIds {
+        self.keys().ids()
     }
 
     /// How many points have a declared key ([`crate::keys`]).
     #[cfg(feature = "harness")]
     #[doc(hidden)]
     pub fn declared_keys(&self) -> usize {
-        self.keys().map_or(0, |k| k.len())
+        self.keys().len()
     }
 
     /// After a `~val` put of `path` made when `removals` removals were
@@ -1558,7 +1627,15 @@ impl PointPublisher {
         let removals = self.ctx.0.removals.load(Ordering::SeqCst);
         self.ctx.tree_mut().set_last(&self.path, s)?;
         match &self.inner {
-            PubInner::Plain(p) => p.put(payload).await?,
+            PubInner::Plain(p) => {
+                // the broker is to hear of it; the publisher puts by its own key
+                if self.ctx.own_process() {
+                    if let PutKey::Tell(keys) = self.ctx.count_put(&self.path, true) {
+                        self.ctx.tell(&self.path, keys);
+                    }
+                }
+                p.put(payload).await?;
+            }
             #[cfg(feature = "advanced")]
             PubInner::Reliable(p) => p.put(payload).await?,
         }

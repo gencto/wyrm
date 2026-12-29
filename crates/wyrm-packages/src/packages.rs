@@ -13,8 +13,8 @@
 //! package may carry `capabilities` too (a portable app run as a process):
 //! they become its link params the same way, without `component`.
 
-use crate::acl::Section;
-use crate::registry::{PackageDef, PackageKind};
+use crate::def::{PackageDef, PackageKind};
+use crate::link::Section;
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -24,8 +24,11 @@ use wyrm_wasm_host::ComponentWorld;
 
 // The format is the SDK's (ADR 0021): `wyr` builds what this checks.
 pub use wyrm_link_sdk::package::{platform, RepoEntry, MANIFEST, MAX_INDEX, MAX_ZIP};
-pub(crate) const MAX_UNPACKED: u64 = 256 << 20;
+pub const MAX_UNPACKED: u64 = 256 << 20;
 const MAX_FILES: usize = 1000;
+/// A manifest is read up to this size where only its name and hosts are asked for.
+const MAX_MANIFEST: u64 = 1 << 20;
+
 /// Driver name of a link that runs a package: `pkg:<package>`.
 pub const DRIVER_PREFIX: &str = "pkg:";
 
@@ -166,7 +169,7 @@ pub fn parse_index(bytes: &[u8]) -> Result<Vec<RepoEntry>, PackageError> {
     let list = wyrm_link_sdk::package::parse_index(bytes)
         .map_err(|e| PackageError::Index(e.to_string()))?;
     for e in &list {
-        crate::registry::validate_link_id(&e.name)
+        crate::link::validate_link_id(&e.name)
             .map_err(|e| PackageError::IndexName(e.to_string()))?;
     }
     Ok(list)
@@ -299,7 +302,7 @@ pub fn clean_orphans(
 ) -> Vec<String> {
     let mut removed = Vec::new();
     let mut gone = |path: &Path| {
-        if let Err(e) = crate::nofollow::remove_any(path) {
+        if let Err(e) = wyrm_secret::nofollow::remove_any(path) {
             tracing::warn!(path = %path.display(), "an orphan of an install stays: {e}");
             return;
         }
@@ -475,6 +478,25 @@ fn check_net(caps: &Capabilities) -> Result<(), PackageError> {
         .map_err(|e| PackageError::Net(e.to_string()))
 }
 
+/// The name and version of the package `zip` is, when it is one that runs on this host: its manifest
+/// alone is read.
+pub fn runs_here(zip: &[u8]) -> Result<(String, String), PackageError> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(zip)).map_err(PackageError::Zip)?;
+    let f = archive.by_name(MANIFEST).map_err(PackageError::Zip)?;
+    let mut text = String::new();
+    f.take(MAX_MANIFEST)
+        .read_to_string(&mut text)
+        .map_err(PackageError::NoManifest)?;
+    let m: Manifest = serde_json::from_str(&text).map_err(PackageError::ManifestJson)?;
+    m.check()
+        .map_err(|e| PackageError::Manifest(e.to_string()))?;
+    let here = platform();
+    if m.kind == PackageForm::Process && !m.entries.contains_key(&here) {
+        return Err(PackageError::NoEntryForHost(here));
+    }
+    Ok((m.name, m.version))
+}
+
 /// Unpack `zip` into a new temp directory under `root` and check it: size
 /// and file limits, safe relative paths, no symlinks, a manifest for this
 /// link protocol, and an entry for this host. `source` and `now` go into
@@ -556,7 +578,7 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
     }
     let text = std::fs::read_to_string(out.tmp.join(MANIFEST)).map_err(PackageError::NoManifest)?;
     let m: Manifest = serde_json::from_str(&text).map_err(PackageError::ManifestJson)?;
-    crate::registry::validate_link_id(&m.name).map_err(|e| PackageError::Name(e.to_string()))?;
+    crate::link::validate_link_id(&m.name).map_err(|e| PackageError::Name(e.to_string()))?;
     m.check()
         .map_err(|e| PackageError::Manifest(e.to_string()))?;
     let (kind, entry) = match m.kind {
@@ -596,7 +618,7 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
         let level = Some(g.level)
             .filter(|p| *p != wyrm_core::Perm::None)
             .ok_or_else(|| PackageError::RequesterLevel(g.level.name().to_owned()))?;
-        crate::registry::check_grant(&g.path, level)
+        crate::link::check_grant(&g.path, level)
             .map_err(|e| PackageError::Requester(e.to_string()))?;
         // A package names the branches it needs; a whole root (every link,
         // every flow) only an operator grants, with Grant access.
@@ -609,7 +631,7 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
         }
         out.def
             .requester
-            .push(crate::registry::LinkGrant::new(g.path.clone(), level));
+            .push(crate::link::LinkGrant::new(g.path.clone(), level));
     }
     out.def.state = m.state();
     out.reads_state = m.reads_state();
@@ -622,9 +644,30 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
     Ok(out)
 }
 
+/// Test helpers: zips of any shape, for the tests of this crate and of the ones above it.
+#[cfg(any(test, feature = "testkit"))]
+pub mod testkit {
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+
+    /// A zip of `(path, content, unix mode)` entries.
+    pub fn zip_of(files: &[(&str, &[u8], u32)]) -> zip::result::ZipResult<Vec<u8>> {
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (path, data, mode) in files {
+            w.start_file(*path, SimpleFileOptions::default().unix_permissions(*mode))?;
+            w.write_all(data)?;
+        }
+        Ok(w.finish()?.into_inner())
+    }
+}
+
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
+
+    fn zip_of(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
+        testkit::zip_of(files).unwrap()
+    }
     use std::io::Write;
 
     /// Review of PR 72, item 10: a broker that ended between the move of a
@@ -656,7 +699,7 @@ pub(crate) mod tests {
             last_update: None,
         };
         let mut a = def("a", "1.1.0");
-        a.previous = Some(Box::new(crate::registry::PreviousDef {
+        a.previous = Some(Box::new(crate::def::PreviousDef {
             def: def("a", "1.0.0"),
             keep_until: u64::MAX,
             replaced: 1,
@@ -692,17 +735,6 @@ pub(crate) mod tests {
         assert!(clean_orphans(&root.join("none"), &known).is_empty());
     }
     use zip::write::SimpleFileOptions;
-
-    /// A zip of `(path, content, unix mode)` entries.
-    pub(crate) fn zip_of(files: &[(&str, &[u8], u32)]) -> Vec<u8> {
-        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        for (path, data, mode) in files {
-            w.start_file(*path, SimpleFileOptions::default().unix_permissions(*mode))
-                .unwrap();
-            w.write_all(data).unwrap();
-        }
-        w.finish().unwrap().into_inner()
-    }
 
     fn manifest(extra: &str) -> Vec<u8> {
         format!(

@@ -7,6 +7,8 @@ pub const SUFFIX_SET: &str = "~set";
 pub const SUFFIX_ACT: &str = "~act";
 pub const SUFFIX_STATE: &str = "~state";
 pub const SUFFIX_DEF: &str = "~def";
+/// The busy points of a link in a process of its own, asked by its broker.
+pub const SUFFIX_BUSY: &str = "~busy";
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum KeyError {

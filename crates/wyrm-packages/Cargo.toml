@@ -1,0 +1,40 @@
+[package]
+name = "wyrm-packages"
+description = "WYRM link packages as files: a zip checked and unpacked, where it comes from (URL, git, repository), the official manifest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# `packages::testkit`: zips of any shape for the tests of other crates
+testkit = []
+
+[dependencies]
+wyrm-core = { workspace = true, features = ["ring", "tls"] }
+wyrm-net = { workspace = true, features = ["http"] }
+wyrm-secret.workspace = true
+wyrm-link-sdk = { workspace = true, features = ["package"] }
+wyrm-wasm-host.workspace = true
+bytes.workspace = true
+hex.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+minicbor.workspace = true
+rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+rustls-pki-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "process", "net", "io-util"] }
+tracing.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-util"] }
+wat.workspace = true
+
+[lints]
+workspace = true

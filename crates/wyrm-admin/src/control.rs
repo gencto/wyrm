@@ -54,6 +54,7 @@ use zenoh::Session;
 mod actions;
 pub mod backups;
 pub mod broker_update;
+pub mod providers;
 pub mod replication;
 pub mod restore;
 pub mod restore_broker;
@@ -65,6 +66,7 @@ mod updates;
 mod admin_link;
 mod agent;
 mod audit;
+mod busy;
 mod declare;
 mod enrollment;
 mod errors;
@@ -90,6 +92,9 @@ use quarantine::*;
 use running::*;
 pub use runtime::*;
 pub use sys_values::*;
+pub use wyrm_packages::link::{
+    OwnLink, ALARM_LINK, DQL_LINK, FLOWS_LINK, SCHEDULER_LINK, STORAGE_LINK,
+};
 
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -145,7 +150,7 @@ pub struct ControlConfig {
     /// Where process links connect (`tls/127.0.0.1:7447`); `None` = no
     /// process mode (it needs mTLS for a per-link ACL).
     pub link_endpoint: Option<String>,
-    /// SANs of the broker certificate.
+    /// SANs of the broker certificate, besides those of [`ControlConfig::server_names`].
     pub tls_names: Vec<String>,
     pub metrics_interval: Duration,
     /// Program that hosts a driver as a process: `<link_exe> link <driver>`.
@@ -166,6 +171,11 @@ pub struct ControlConfig {
     /// 0011), as DSA's `linkRepositoryUrl`; already resolved
     /// ([`crate::official::repository_url`], ADR 0043).
     pub repository: Option<String>,
+    /// The index that brings the package of a link whose driver this build does not have
+    /// (ADR 0083): `repository`, or the official one where none is set; `None`: never.
+    pub missing_from: Option<String>,
+    /// The broker's own apps that are on and that this build runs from their packages.
+    pub package_apps: Vec<&'static str>,
     /// The embedded scheduler runs ([`SCHEDULER_LINK`], ADR 0022): its keys
     /// are made at attach and every link trusts its requester key.
     pub scheduler: bool,
@@ -185,6 +195,29 @@ pub struct ControlConfig {
     pub seed_dir: Option<PathBuf>,
 }
 
+impl ControlConfig {
+    /// The names of the certificate the broker issues for its own listeners: `tls_names`, and
+    /// always what process links connect to, loopback and the host of `link_endpoint`.
+    pub fn server_names(&self) -> Vec<String> {
+        let mut out = self.tls_names.clone();
+        let host = self.link_endpoint.as_deref().and_then(endpoint_host);
+        for name in ["127.0.0.1"].into_iter().chain(host) {
+            if !out.iter().any(|n| n == name) {
+                out.push(name.to_owned());
+            }
+        }
+        out
+    }
+}
+
+/// The host of a Zenoh endpoint (`tls/10.0.0.1:7447?…#…`), an IPv6 address without brackets.
+fn endpoint_host(endpoint: &str) -> Option<&str> {
+    let (_, address) = endpoint.split_once('/')?;
+    let address = address.split(['?', '#']).next()?;
+    let (host, _) = address.rsplit_once(':')?;
+    Some(host.trim_start_matches('[').trim_end_matches(']'))
+}
+
 /// Role grants of the user gateway, shown and edited from `sys` (Get and
 /// Update Permissions, as on a DSA broker). `wyrmd` wires the gateway in.
 pub trait RoleGrants: Send + Sync {
@@ -201,47 +234,6 @@ pub trait RoleGrants: Send + Sync {
     ) -> Result<Vec<(String, String, Perm)>, RoleGrantsError>;
 }
 
-wyrm_core::name_enum! {
-    /// The links the broker serves itself, in its own process: none is in the registry, and
-    /// no link of the registry takes the id of one.
-    pub enum OwnLink as "the broker's own link" without codec {
-        Dataflows => "dataflows",
-        Storage => "storage",
-        Scheduler => "scheduler",
-        Dql => "dql",
-        Alarm => "alarm",
-    }
-}
-
-impl OwnLink {
-    /// A built-in link under `downstream`: its id is reserved there, and the admin makes its
-    /// own keys.
-    pub fn is_builtin(self) -> bool {
-        match self {
-            OwnLink::Scheduler | OwnLink::Dql | OwnLink::Alarm => true,
-            OwnLink::Dataflows | OwnLink::Storage => false,
-        }
-    }
-
-    /// `true` for the id of a built-in link ([`OwnLink::is_builtin`]).
-    pub fn builtin_id(id: &str) -> bool {
-        Self::from_name(id).is_some_and(Self::is_builtin)
-    }
-}
-
-/// Link id of the flow engine (rooted at `wy/<site>/dataflows`); reserved.
-pub const FLOWS_LINK: &str = OwnLink::Dataflows.name();
-/// Link id of the broker storage (rooted at `wy/<site>/storage`, ADR 0017).
-pub const STORAGE_LINK: &str = OwnLink::Storage.name();
-/// Link id of the embedded scheduler (`wy/<site>/downstream/scheduler`, ADR 0022): not a
-/// registry link; it signs its writes with its own requester key, trusted by every link.
-pub const SCHEDULER_LINK: &str = OwnLink::Scheduler.name();
-/// Link id of the embedded DQL link (`wy/<site>/downstream/dql`, ADR 0025): a built-in link as
-/// the scheduler, with its own requester key for its sinks.
-pub const DQL_LINK: &str = OwnLink::Dql.name();
-/// Link id of the embedded alarm link (`wy/<site>/downstream/alarm`, ADR 0034): a built-in
-/// link as the scheduler; it reads the tree and writes nothing, so links need not trust its key.
-pub const ALARM_LINK: &str = OwnLink::Alarm.name();
 /// `sys/overlays/.sites`: overlays of downstream sites' points this site
 /// records, by full key, laid on by the gateway (ADR 0020). Never a link
 /// id: those may not start with `.`.
@@ -345,6 +337,21 @@ pub struct Control {
     /// by a broker that ended is closed at the next start
     /// ([`updates::keep`]).
     updating: Mutex<BTreeMap<String, updates::Phase>>,
+    /// How often packages were looked for in vain ([`providers::bring_missing`]).
+    fetch_tries: Mutex<providers::Tries>,
+    /// The registry takes no package.
+    #[cfg(test)]
+    refuses: std::sync::atomic::AtomicBool,
+    /// Package files that are not tried again, by package.
+    failed_installs: Mutex<BTreeMap<String, providers::FailedInstall>>,
+    /// One look at the package files at a time ([`Control::settle`]).
+    settling: Mutex<()>,
+    /// When a package or its links changed, until a rebuild of the router is asked for.
+    unbuilt: Mutex<Option<std::time::Instant>>,
+    /// The embedded links of the router that is up.
+    embedded: Mutex<Running>,
+    /// Sessions of the busy points of the router before.
+    busy_ended: busy::Ended,
     /// Links a restore replaces now ([`updates::LinkClaim`]): nothing else
     /// stops, starts, backs up or replaces such a link meanwhile.
     link_ops: Mutex<BTreeSet<String>>,
@@ -537,6 +544,14 @@ impl Control {
             backups: kept,
             stop: tokio::sync::Notify::new(),
             updating: Mutex::default(),
+            fetch_tries: Mutex::default(),
+            #[cfg(test)]
+            refuses: Default::default(),
+            failed_installs: Mutex::default(),
+            settling: Mutex::default(),
+            unbuilt: Mutex::default(),
+            embedded: Mutex::default(),
+            busy_ended: Default::default(),
             link_ops: Mutex::default(),
             replacing: Default::default(),
             update,
@@ -668,6 +683,11 @@ impl Control {
     }
 
     pub(crate) fn apply(&self, op: Op) -> Result<(), StateError> {
+        #[cfg(test)]
+        if self.refuses.load(std::sync::atomic::Ordering::SeqCst) && matches!(op, Op::PutPackage(_))
+        {
+            return Err(StateError::Rejected("refused by the test".into()));
+        }
         self.store
             .lock()
             .unwrap_or_else(|p| p.into_inner())

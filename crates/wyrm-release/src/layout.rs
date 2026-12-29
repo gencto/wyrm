@@ -104,7 +104,7 @@ pub(super) fn read_plain_file(path: &Path, max: u64) -> Result<Vec<u8>, PlainFil
     if !m.file_type().is_file() {
         return Err(not_plain());
     }
-    let f = crate::nofollow::open_nofollow(path, false).map_err(|e| io(path, e))?;
+    let f = wyrm_secret::nofollow::open_nofollow(path, false).map_err(|e| io(path, e))?;
     let m = f.metadata().map_err(|e| io(path, e))?;
     if !m.is_file() || m.len() > max {
         return Err(not_plain());
@@ -271,7 +271,7 @@ impl Layout {
         let guard = self.guard();
         // The guard as it is: one handle, through no link, for the hash and for the mode. Root
         // must not give a mode to what a link in this directory points at.
-        if let Ok(f) = crate::nofollow::open_nofollow(&guard, false) {
+        if let Ok(f) = wyrm_secret::nofollow::open_nofollow(&guard, false) {
             let same = f.metadata().is_ok_and(|m| m.is_file())
                 && wyrm_core::hex::sha256_reader(&f)
                     .is_ok_and(|(sum, _)| wyrm_core::hex::encode(sum) == sha);
@@ -428,8 +428,14 @@ impl Layout {
     /// Make the layout in `prefix` from the binary `exe` of `version`
     /// (`wyrmd install-layout`): the version directory, `current`, the
     /// guard. An existing version directory of that name must hold the same
-    /// binary.
-    pub fn install(prefix: &Path, exe: &Path, version: &str) -> Result<Self, LayoutError> {
+    /// binary. `apps`: the packages of the broker's own apps this binary needs beside it
+    /// (`<app>.zip`, ADR 0083); they go with it, and without one nothing is installed.
+    pub fn install(
+        prefix: &Path,
+        exe: &Path,
+        version: &str,
+        apps: &[&str],
+    ) -> Result<Self, LayoutError> {
         check_version(version)?;
         if !cfg!(unix) {
             return Err(LayoutError::InstallUnsupported);
@@ -442,6 +448,19 @@ impl Layout {
         let bin = vdir.join(BIN);
         // a list that cannot be read refuses the install before anything is copied
         l.trusted_list().map_err(LayoutError::TrustedNotRead)?;
+        let packages: Vec<(PathBuf, PathBuf)> = apps
+            .iter()
+            .map(|a| format!("{a}.zip"))
+            .map(|f| (exe.with_file_name(&f), vdir.join(&f)))
+            .collect();
+        let absent: Vec<String> = packages
+            .iter()
+            .filter(|(from, to)| !from.is_file() && !to.is_file())
+            .map(|(from, _)| from.display().to_string())
+            .collect();
+        if !absent.is_empty() {
+            return Err(LayoutError::AppPackages(absent));
+        }
         if bin.is_file() {
             if sha256_file(&bin)? != sha256_file(exe)? {
                 return Err(LayoutError::OtherBinary {
@@ -451,10 +470,13 @@ impl Layout {
             }
         } else {
             std::fs::create_dir_all(&vdir).map_err(|e| io(&vdir, e))?;
-            let mut src = std::fs::File::open(exe).map_err(|e| io(exe, e))?;
-            let mut out = new_file(&bin, 0o755).map_err(|e| io(&bin, e))?;
-            std::io::copy(&mut src, &mut out).map_err(|e| io(&bin, e))?;
-            out.sync_all().map_err(|e| io(&bin, e))?;
+            copy_whole(exe, &bin, 0o755)?;
+        }
+        for (from, to) in packages.iter().filter(|(from, _)| from.is_file()) {
+            // one that differs is what an install that was cut off left
+            if !to.is_file() || sha256_file(to)? != sha256_file(from)? {
+                copy_whole(from, to, 0o644)?;
+            }
         }
         // put there by hand: trusted by its hash, it has no signed release
         l.trust(version, &sha256_file(&bin)?.0)?;
@@ -476,7 +498,7 @@ impl Layout {
             let part = name.starts_with('.') && name.ends_with(".part");
             if part || (check_version(&name).is_ok() && !keep.contains(&name.as_str())) {
                 let p = e.path();
-                match crate::nofollow::remove_any(&p) {
+                match wyrm_secret::nofollow::remove_any(&p) {
                     Ok(()) if !part => gone.push(name),
                     Ok(()) => {}
                     Err(e) => tracing::warn!("{} stays: {e}", p.display()),
@@ -485,6 +507,20 @@ impl Layout {
         }
         gone
     }
+}
+
+/// `from` copied to `to`, whole or not at all: written beside it as `<to>.part`, then renamed.
+fn copy_whole(from: &Path, to: &Path, mode: u32) -> Result<(), LayoutError> {
+    let mut part = to.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    wyrm_secret::nofollow::remove_any(&part).map_err(|e| io(&part, e))?;
+    let mut src = std::fs::File::open(from).map_err(|e| io(from, e))?;
+    let mut out = new_file(&part, mode).map_err(|e| io(&part, e))?;
+    std::io::copy(&mut src, &mut out).map_err(|e| io(&part, e))?;
+    out.sync_all().map_err(|e| io(&part, e))?;
+    std::fs::rename(&part, to).map_err(|e| io(to, e))?;
+    Ok(())
 }
 
 /// Run `bin` with `argv` and nothing of this process's environment, and

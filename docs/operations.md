@@ -186,7 +186,14 @@ Notes:
   repository; a link in its own container is `genctouk/wyrm-link-<name>`
   (`deploy/docker/README.md`). To update, change the tag and run
   `docker compose pull && docker compose up -d` (updates mode `external`,
-  "A broker that updates itself" below).
+  "A broker that updates itself" below). CAUTION: first make a backup and put
+  the link packages in place ("An update by hand, and in a container" below);
+  0.4.3 cannot read what a later version wrote. The image carries no links (ADR
+  0083): the first start of a new version fetches the packages of the links
+  that are there, or takes them from `data_dir/package-files`; until then
+  those links do not run, and `sys/not_running` and the log name each package.
+  A package file whose install stopped half way is not tried again until another
+  file is there or the broker starts again; the same text says so.
 
 ### The self-check (exit code 70)
 
@@ -1304,8 +1311,9 @@ updates: {
   `sys/update_hint`, what to run. It never replaces itself: `update` is
   refused with that text. Change the image tag where the container is
   defined and run `docker compose pull && docker compose up -d`, or install
-  the new package and `systemctl restart wyrmd`. Make a backup first
-  (section 3).
+  the new package and `systemctl restart wyrmd`. **Before that** make a backup
+  and put the link packages in place ("An update by hand, and in a container"
+  below).
 - `self`: `sys/~act/update` replaces the broker and takes the new version
   back when it does not prove itself. It needs the layout and the unit
   below. Linux and macOS only.
@@ -1318,9 +1326,8 @@ backup, so it must hold no credential. A private mirror is reached
 through the network (a VPN, a mirror on the plant network), not through a
 token in the URL.
 
-The release key: this version of `wyrmd` has **no built-in release key**.
-A broker trusts only the keys in `updates.keys`; with none, every update
-is refused. `packaging/wyrmd/README.md` says how a key is made.
+The release key: `wyrmd` has one built in (since 0.4.2), and trusts the keys in
+`updates.keys` besides it. A release that none of them signed is refused. `packaging/wyrmd/README.md` says how a key is made.
 
 #### Layout and unit
 
@@ -1332,9 +1339,12 @@ is refused. `packaging/wyrmd/README.md` says how a key is made.
 /opt/wyrm/bin/trusted.json           versions put there by hand, with the SHA-256 of each binary
 ```
 
-1. As root, make the layout from the binary you have:
-   `wyrmd install-layout /opt/wyrm`. It prints the unit lines and names
-   that binary in `bin/trusted.json`.
+1. As root, unpack the whole release archive into a directory and make the
+   layout from there: `<dir>/wyrmd install-layout /opt/wyrm`. The archive
+   carries the packages of the broker's own apps beside the binary
+   (`scheduler.zip`, `dql.zip`, `alarm.zip`); the command takes them along
+   and refuses when one is absent. It prints the unit lines and names the
+   binary in `bin/trusted.json`.
 2. Set the owners. The broker writes new versions and switches `current`;
    it must not be able to change the guard:
    ```bash
@@ -1398,10 +1408,14 @@ update, or one whose rollback settled, a binary that fails the check is
 not replaced by an older version: put a verified binary back (#153,
 2026-11-30). As root, with the unit stopped, take `wyrmd` from that
 version's release archive (`wyrmd-<v>-<target>.tar.gz` of the channel;
-the binary is at its root):
-`mkdir -p /tmp/w && tar -xzf wyrmd-<v>-<target>.tar.gz -C /tmp/w wyrmd &&
-install -m 0755 -o wyrm -g wyrm /tmp/w/wyrmd <prefix>/versions/<v>/wyrmd`, then
-start the unit; the guard checks it again. A version put there by hand
+the binary and the app packages are at its root):
+```bash
+mkdir -p /tmp/w && tar -xzf wyrmd-<v>-<target>.tar.gz -C /tmp/w
+install -m 0755 -o wyrm -g wyrm /tmp/w/wyrmd <prefix>/versions/<v>/wyrmd
+# versions after 0.4.3: scheduler, dql and alarm are packages beside the binary
+for z in /tmp/w/*.zip; do [ -e "$z" ] && install -m 0644 -o wyrm -g wyrm "$z" <prefix>/versions/<v>/; done
+```
+Then start the unit; the guard checks it again. A version put there by hand
 (no signed release) is put back from the binary `bin/trusted.json` names.
 
 A `bin/trusted.json` that cannot be read (damaged, not a plain file, more
@@ -1468,7 +1482,15 @@ site name). It answers at once; follow `sys/update_state` and
 3. The new binary is asked what it is (`wyrmd release-info`) and run
    against a copy of the control plane
    (`wyrmd -c <config> check --state <copy>`). It runs with an empty
-   environment. The live `data_dir` is not touched.
+   environment, and it does not open the stores of the live `data_dir`. It
+   writes two things there: `package-files/` and `links.seen`. The new binary also
+   looks for the packages it needs: a released broker carries no links, so
+   each link whose driver was built in runs from its package (ADR 0083).
+   Missing ones are fetched from `packages.repository` (the official
+   index when it is not set) into `data_dir/package-files` and checked
+   against their SHA-256. When one cannot be had, the update is refused
+   and names it; the running version stays. "The packages of an update"
+   below says how to put the files there first.
 4. A backup of the control plane is made (`sys/backups`, kind
    `pre-update`, sealed for this broker, kept while a rollback is
    possible).
@@ -1558,6 +1580,100 @@ signed archive brought by hand is still taken. To recover:
    that was put back, and the broker counts from there. Before you
    remove it, check that the channel serves the newest index.
 
+`links.seen` is the same for the index of the link packages that a broker
+fetches by itself (§ "Official links offline"), and it is recovered in the
+same way; `links index: …` or the log names it. The sequence of an index
+belongs to who signs it: when you move a broker from the official index to a
+mirror of your own, or back, remove `links.seen` once.
+
+#### The packages of an update (ADR 0083)
+
+A released broker after 0.4.3 carries no links. Before the update to such a
+version each link whose driver the broker had built in needs its package.
+The new binary fetches the missing ones by itself when the index of the links
+is signed. **Until a signed index is published, an update from 0.4.3 needs the
+package files in place first.**
+
+The check of an update takes at most 100 s. What is not whole by then stays,
+and the same update again goes on from there. After a refused update the old
+version runs on. The answer ends with the names of the packages:
+
+```
+… Files: modbus-0.4.4-linux-aarch64.zip, snmp-0.4.4-linux-aarch64.zip. Why:
+repository index: its signature (.sig): HTTP 404. What came is kept: the same
+update again goes on. Or put the files into /var/lib/wyrm/package-files (their
+full names: wyrmd check --state). Missing for linux-aarch64: modbus snmp
+```
+
+An update shows the last 800 characters of this text: with many packages the
+file names before them are cut off. The file of a package is
+`<package>-<version>-<host>.zip`, or `<package>-<version>.zip` for a component
+that runs on every host. The next step prints the full list.
+
+1. Get the names. For the full list, and for an update by hand, ask the new
+   binary, as the broker's user (`$D` is `data_dir`):
+   ```bash
+   mkdir /var/tmp/wyrm-copy && cp -a "$D/state" "$D/state.key" /var/tmp/wyrm-copy/
+   <new>/wyrmd -c /etc/wyrm/wyrmd.json5 check --state /var/tmp/wyrm-copy
+   rm -r /var/tmp/wyrm-copy
+   ```
+   It fetches what it can into `$D/package-files` and names the rest.
+   `scheduler`, `dql` and `alarm` come with the release archive.
+2. On a computer with internet access, take the files from the release
+   `links-v…` that has these versions
+   (`https://github.com/gencto/wyrm/releases`), and check them:
+   ```bash
+   R=https://github.com/gencto/wyrm/releases/download/links-v<date>
+   curl -fLO "$R/SHA256SUMS"
+   for f in modbus-0.4.4-linux-aarch64.zip snmp-0.4.4-linux-aarch64.zip; do curl -fLO "$R/$f"; done
+   sha256sum -c --ignore-missing SHA256SUMS
+   ```
+3. Copy them to the broker's host. As root, with the broker's user as owner:
+   ```bash
+   install -d -m 0700 -o wyrm -g wyrm /var/lib/wyrm/package-files
+   install -m 0600 -o wyrm -g wyrm *.zip /var/lib/wyrm/package-files/
+   ```
+4. Run the update again.
+
+A link that is stopped needs its package for the update, too: it is moved like
+the others, so that it can be started later. Only a stopped link whose driver
+is in nothing does not hold up the update.
+
+A standby pair needs the files on **both** hosts: `package-files` is not
+replicated, and each host checks its own update. Put them on the standby first,
+as it is updated first.
+
+A link runs from its package from then on. When the file replaces an older
+installed version, each link of it gets a restore point, and a process that runs
+is started again on the new version, as with an update by a person.
+
+The broker removes a zip from `package-files` once its package is installed,
+and a download that nobody went on with after seven days. Keep your copy of the
+files: when the update is rolled back, by its trial or by you, or when you go
+back to a backup of the older version, put them there again before the next
+update. After the start `sys/not_running` names what still has no package; it
+is empty when nothing is missing.
+
+#### An update by hand, and in a container
+
+Nothing checks the state before such an update, and no trial takes it back.
+
+CAUTION: the first start of a version after 0.4.3 writes records into the
+control plane that 0.4.3 cannot read. Without a backup there is no way back to
+0.4.3.
+
+CAUTION: a link whose package is missing does not run after the start.
+
+1. Put the packages in place ("The packages of an update"). For a container see
+   `deploy/docker/README.md`.
+2. Stop the broker and copy `data_dir` whole (section 3, "Stopped broker").
+3. Unpack the whole release archive over the old binary's directory: the
+   binary and the app packages (`scheduler.zip`, `dql.zip`, `alarm.zip`) stay
+   beside each other. For a container change the image tag.
+4. Start the broker, and read `sys/not_running`.
+5. To go back: stop the broker, put the copy of `data_dir` back in place of the
+   new one, and start the old version. What was written since the copy is lost.
+
 #### Without a releases index
 
 There is no published index yet. Bring a signed archive:
@@ -1580,7 +1696,8 @@ The standby goes first. It runs no router, so the active carries the
 order:
 
 1. Set `updates.mode: "self"`, the same `updates.keys`, the layout and
-   the unit on both hosts.
+   the unit on both hosts. Before the update from 0.4.3 put the link packages
+   into `package-files` on both ("The packages of an update").
 2. On the active, call `update {target: "standby", upload, release,
    signature, confirm_site}`. The standby fetches the archive from the
    active, checks the signature with its own keys, proves the binary and
@@ -1630,7 +1747,7 @@ Everything the broker owns is under `data_dir`. What cannot be regenerated:
 | `history/`, `storage/` | the historian's day files and index, broker storage | history and stored values gone |
 | `audit/` | the audit journal | the record of who did what |
 | `packages/`, `peers/`, `operators/` | installed link packages (and the previous version of an updated one), certificates issued for downstream brokers, operator certificates | reinstall, reissue |
-| `update.json`, `update.guard`, `update.seen`, `update.aside/` | the state of the broker's own update (ADR 0048 §2), when the guard ran last, the highest sequence of a releases index read, and the control-plane directories a rollback replaced | a rollback of a confirmed update is not possible |
+| `update.json`, `update.guard`, `update.seen`, `links.seen`, `update.aside/` | the state of the broker's own update (ADR 0048 §2), when the guard ran last, the highest sequence of a releases index and of a links index read, and the control-plane directories a rollback replaced | a rollback of a confirmed update is not possible |
 | `restore/<link>/` | restore points of links taken before a package update or a restore from a backup (docs/links.md §5a): link backups (`.wyrm-link`) sealed with a key derived from `secrets.key`, and their `.meta` | a rollback of an update restores no private data |
 
 How to take a backup:
@@ -1686,7 +1803,9 @@ warm standby: see "Warm standby" in section 2.
 
 `packages: { repository: "official" }` (ADR 0043, docs/links.md §12a) makes
 the broker fetch the official index from github.com at each start and
-rebuild. It is off by default. A broker that cannot reach github.com logs
+rebuild, and then every hour. A released broker does so without the setting (ADR 0083: its
+links are packages); `packages: { repository: "" }` turns it off, and
+packages then come from files. A broker that cannot reach github.com logs
 `repository index: …` and starts as usual. For a site without internet
 access, mirror one release on a host that the broker reaches:
 
@@ -1696,9 +1815,18 @@ access, mirror one release on a host that the broker reaches:
 2. Check the files: `(cd mirror && sha256sum -c SHA256SUMS)`.
 3. Write an index with relative URLs:
    `wyr repo index --manifest mirror/official.json --zips mirror --out mirror/index.json`.
-4. Copy `mirror/` to a web server on the plant network. Serve it over HTTPS,
+4. Sign the index, so that brokers fetch from it by themselves too (a link
+   or an app whose package is missing, an update). Make a key once with
+   `wyrmd release keygen` and put its public key into `updates.keys` of each
+   broker. Then:
+   `WYRMD_RELEASE_KEY=<seed> wyrmd release sign --links-index --new mirror/index.json`.
+   It writes `mirror/index.json.sig`. For the next mirror keep both files and
+   sign with `--from <old index.json> --key <public key>` in place of `--new`:
+   the index gets the next sequence, and a package never a lower version. Without it the mirror serves *Install
+   Link ▸ from Repository* only.
+5. Copy `mirror/` to a web server on the plant network. Serve it over HTTPS,
    or over HTTP on the broker host itself (plain HTTP only to loopback).
-5. Set `packages: { repository: "https://<mirror>/index.json" }` and restart
+6. Set `packages: { repository: "https://<mirror>/index.json" }` and restart
    the broker.
 
 The broker checks every zip against the SHA-256 of the mirror's index, as
@@ -1707,19 +1835,25 @@ it does for the official one.
 ## 4. Checks
 
 - `wyrmd -c … check`: the configuration parses and validates, with the params
-  of its links as a start checks them (a secret among them, a driver this
-  build lacks); exit code 1 otherwise. A connection, device or point whose
-  params are wrong, or a link that would not start, does not stop the broker:
-  it is a line `warning: links.<id>: <node>: <why>`, exit code 0. Run it before a restart with a changed file. With
+  of its links as a start checks them (a secret among them); exit code 1
+  otherwise. A connection, device or point whose params are wrong, a link that
+  would not start, a driver that is nowhere, or a link or app whose package is
+  not here does not stop the broker: it is a line `warning: …`, exit code 0. Run
+  it before a restart with a changed file. With
   `--state <dir>` it also opens every control-plane store of a copy of a
   `data_dir` with this binary (what a broker does with a newer version
-  before it updates to it); it never opens the live `data_dir`.
+  before it updates to it), and fetches missing packages: one that stays
+  missing, or a link that is not stopped and whose driver is nowhere, is an
+  error there (exit code 1). It never opens the stores of the live
+  `data_dir`.
 - `wyrmd release-info`: what this binary is (version, target, the SCHEMA
   of each store, the replication protocol).
 - `wyrmd -c … verify`: every control-plane store offline (broker stopped).
 - Running: `wy/<site>/sys/uptime`, `links_total`, `links_connected`,
   `quarantined`, `acl_denied`, `cpu`, `memory`, `disk_free`, `data_size`
-  (`wyr list wy/<site>/sys`), `sys/links/<id>/state` and `error` per link,
+  (`wyr list wy/<site>/sys`), `sys/links/<id>/state` per link,
+  `sys/not_running` (links and apps that should run and have no package or
+  driver, one a line with what to do; empty: none),
   `sys/history/disk_space_remaining`; per flow `dataflows/<id>` (`~val`:
   `state` and the counters `stats.samples_in`, `dropped`, `commands.error`,
   ADR 0045, [flow-blocks.md](flow-blocks.md)). The liveliness token

@@ -2527,9 +2527,45 @@ the DQL link beside that query takes 143 ms instead of 777.
    Max: 4 µs alone, 220–300 µs beside 1 000 declared keys of the same folder, 0.75–1 ms beside
    3 000), and the declarations of a folder of n points cost n². So the rule is per folder: once
    its puts within a minute reach n²/100 (at least 3 000, about 50/s), each point is declared by
-   its next put. Folders with more than 2 000 children declare nothing; links in a process of
-   their own neither. *Tried and dropped:* no declared key at all, also not in `mock`:
-   `mock-50k` went from 19 to 100 % and its reader got a twentieth of the samples.
+   its next put. Folders with more than 2 000 children declare nothing. *Links in a process of
+   their own* (corrected the same day; they declared nothing, on the wrong ground that the broker
+   gets the key as text anyway): their broker walks its tree for a text key too, unless one of its
+   sessions declared that key. A declaration in the link does not get there: Zenoh keeps the key of
+   a client session's `declare_keyexpr` in that process. Measured on the M4 Max, debug build, a
+   client over TCP, per put: 16 µs by text, 15 µs by a key the client declared, 4.6 µs by text
+   when a session of the router declared it. So the broker asks such links every 10 s for their
+   busy points (`~busy`) and declares them on a session per link; the rule per folder stays the
+   link's. The broker's own bounds: 10 000 points and 1 000 folders of a link, 40 000 points of
+   all links (first come), whole folders only, and after 10 000 declarations 20 a second
+   (`wyrm-admin` `control/busy.rs`). A link with more busy points tells its first folders by name;
+   of those the broker takes the ones that have keys first. A key that a link names no more stays
+   5 minutes, so a link that starts again finds its keys. *Not taken:* a subscriber of the broker
+   that counts the values (each one makes every kept route void, and a link with
+   `poll_unsubscribed: false` would poll for it); a publisher, token or subscriber per point in the
+   link (its key stays in the broker after the node is gone). *What declared keys cost the router*
+   (2026-12-28, M4 Max, release build, `measure_forty_thousand_keys` in `busy.rs`: a router with 4
+   wildcard subscribers and 2 wildcard queryables, 10 000 keys per link):
+
+   | Declared keys | 0 | 10 000 | 20 000 | 30 000 | 40 000 |
+   |---|---|---|---|---|---|
+   | `get wy/s/downstream/**/~val`, no answers | 0.02 ms | 0.3 | 0.9 | 1.4 | 1.5 |
+   | a new subscriber `wy/s/downstream/**/p1/~val` | 0.02 ms | 0.8 | 2.2 | 3.5 | 4.9 |
+
+   Both grow with the keys, as the router walks what the wildcard matches. 10 000 declarations take
+   0.6 s with their pauses (5 ms after each 10 ms), and the worst put of another session meanwhile
+   was 0.15 ms. They go quickly on purpose: a folder that is declared in part is the dearest.
+   *Taking keys back is dearer than declaring them:* each one goes through the matches of every
+   wildcard that covers it, with the router's tables held. A session closed with its 10 000 keys
+   took 2.6 s (debug build: 27.7 s), and the puts beside it waited. So keys go one lot of 1 ms at
+   a time with a pause: 44 s for 10 000, worst put 14 to 25 ms. At a rebuild the sessions are dropped
+   after the router is closed: 20 000 keys in 1.5 ms. *The numbers of a session* are 16 bits wide
+   in Zenoh 1.10 and counted up only; keys, subscribers and queryables take one each. Everything
+   on a session shares one count (`wyrm_client::KeyIds`): keys are declared up to 32 000, then a
+   busy folder that needs one more is put by text as a whole, and from 60 000 no declared key is
+   held. A link in a process of its own goes on declaring in its own session: without that its
+   CPU on the Pi was 27 instead of 16 % (`opcua`). *Tried and dropped:* no declared key at all,
+   also not in `mock`: `mock-50k` went from 19 to 100 % and its reader got a twentieth of the
+   samples.
 2. *DQL: `Engine::next_wake_us`* went through every row of the table to find one without a value,
    after every sample, twice, and for ever when none was missing: 491 µs a sample at 5 000 rows on
    the M4 Max. The missing keys are now a set kept as rows and samples come: 3.3 µs.

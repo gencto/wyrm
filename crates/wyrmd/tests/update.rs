@@ -53,8 +53,8 @@ static HEAVY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// scheme of `tests/e2e_support`, with its lock files, so both can run at once).
 fn free_port() -> u16 {
     use std::sync::atomic::AtomicU32;
-    const FIRST: u32 = 20_000;
-    const COUNT: u32 = 12_000;
+    const FIRST: u32 = 27_500;
+    const COUNT: u32 = 4_500;
     static NEXT: AtomicU32 = AtomicU32::new(0);
     static LOCKS: Mutex<Vec<std::fs::File>> = Mutex::new(Vec::new());
     let dir = std::env::temp_dir().join("wyrmd-e2e-ports");
@@ -1460,6 +1460,161 @@ async fn external_mode_reports_only() {
     assert!(hint.contains("install-layout"), "{hint}");
     drop(c);
     bare.stop().await;
+}
+
+/// `release sign --links-index` and `release verify --links-index`: the index of a links
+/// release has a signature of its own kind, beside it.
+#[test]
+fn a_links_index_is_signed_and_checked() {
+    let d = temp_dir("links-index");
+    let public = hex::encode(release_key().verifying_key().to_bytes());
+    let file = d.join("links-index.json");
+    std::fs::write(&file, "[]").unwrap();
+    let tool = |args: &[&str]| {
+        let out = Command::new(this_bin())
+            .arg("release")
+            .args(args)
+            .arg(&file)
+            .env_clear()
+            .env("WYRMD_RELEASE_KEY", hex::encode(RELEASE_SEED))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned()
+            + String::from_utf8_lossy(&out.stdout).as_ref();
+        (out.status.success(), said)
+    };
+    let verify = ["verify", "--links-index", "--key", public.as_str()];
+    assert!(!tool(&verify).0, "no signature yet");
+    let (ok, said) = tool(&["sign", "--links-index", "--new"]);
+    assert!(ok, "{said}");
+    let (ok, said) = tool(&verify);
+    assert!(ok && said.contains("ok: sequence 1, 0 packages"), "{said}");
+    // it is no signature of a releases index, and one of those is none of this
+    assert!(!tool(&["verify", "--index", "--key", &public]).0);
+    assert!(tool(&["sign", "--index"]).0);
+    assert!(!tool(&verify).0);
+    // what is no links index is not signed as one
+    std::fs::write(&file, "{}").unwrap();
+    std::fs::remove_file(d.join("links-index.json.sig")).unwrap();
+    assert!(!tool(&["sign", "--links-index", "--new"]).0);
+}
+
+/// `release sign --links-index --from`: the next sequence after the published index, which must
+/// verify; an index with a lower version of a package is not signed.
+#[test]
+fn a_links_index_is_signed_after_the_published_one() {
+    let d = temp_dir("links-index-from");
+    let public = hex::encode(release_key().verifying_key().to_bytes());
+    let tool = |args: &[&str]| {
+        let out = Command::new(this_bin())
+            .arg("release")
+            .args(args)
+            .current_dir(&d)
+            .env_clear()
+            .env("WYRMD_RELEASE_KEY", hex::encode(RELEASE_SEED))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned()
+            + String::from_utf8_lossy(&out.stdout).as_ref();
+        (out.status.success(), said)
+    };
+    let write = |file: &str, versions: &[(&str, &str)]| {
+        let list: Vec<_> = versions
+            .iter()
+            .map(|(name, version)| {
+                serde_json::json!({
+                    "name": name, "version": version, "description": "",
+                    "url": format!("{name}.zip"), "sha256": "0".repeat(64),
+                })
+            })
+            .collect();
+        std::fs::write(d.join(file), serde_json::to_vec(&list).unwrap()).unwrap();
+    };
+    let sign = |file: &str, from: &str| {
+        tool(&[
+            "sign",
+            "--links-index",
+            "--from",
+            from,
+            "--key",
+            &public,
+            file,
+        ])
+    };
+    write("a.json", &[("modbus", "0.4.9"), ("knx", "0.4.0")]);
+    let (ok, said) = tool(&["sign", "--links-index", "a.json"]);
+    assert!(!ok && said.contains("--new"), "{said}");
+    let (ok, said) = tool(&["sign", "--links-index", "--new", "a.json"]);
+    assert!(ok, "{said}");
+    let (ok, said) = tool(&["sign", "--links-index", "--new", "a.json"]);
+    assert!(!ok && said.contains("exists"), "{said}");
+    // the same and newer versions, a package more
+    write(
+        "b.json",
+        &[("modbus", "0.4.10"), ("knx", "0.4.0"), ("mbus", "0.1.0")],
+    );
+    let (ok, said) = sign("b.json", "a.json");
+    assert!(ok, "{said}");
+    let (ok, said) = tool(&["verify", "--links-index", "--key", &public, "b.json"]);
+    assert!(ok && said.contains("sequence 2, 3 packages"), "{said}");
+    // one package goes back
+    write("c.json", &[("modbus", "0.4.9"), ("knx", "0.5.0")]);
+    let (ok, said) = sign("c.json", "b.json");
+    assert!(
+        !ok && said.contains("modbus 0.4.9 (published: 0.4.10)"),
+        "{said}"
+    );
+    assert!(!d.join("c.json.sig").exists());
+    // of the release it is said to be of, and above the number that is given
+    write("d.json", &[("modbus", "0.4.11")]);
+    let next = |more: &[&str]| {
+        let mut args = vec![
+            "sign",
+            "--links-index",
+            "--from",
+            "b.json",
+            "--key",
+            &public,
+        ];
+        args.extend_from_slice(more);
+        tool(&[&args[..], &["d.json"]].concat())
+    };
+    let (ok, said) = next(&["--from-tag", "links-v1"]);
+    assert!(!ok && said.contains("links-v1"), "{said}");
+    let (ok, said) = next(&["--above", "3", "--drop", "knx", "--drop", "mbus"]);
+    assert!(!ok && said.contains("not above 3"), "{said}");
+    // a package that is gone is named, and nothing else is
+    let last = ["--above", "2", "--tag", "links-v2"];
+    for drop in [
+        &[][..],
+        &["--drop", "knx"],
+        &["--drop", "knx", "--drop", "mbus", "--drop", "modbus"],
+    ] {
+        let (ok, said) = next(&[&last[..], drop].concat());
+        assert!(!ok && said.contains("not in it: knx, mbus"), "{said}");
+    }
+    let (ok, said) = next(&[&last[..], &["--drop", "knx", "--drop", "mbus"]].concat());
+    assert!(ok, "{said}");
+    let (ok, said) = tool(&["verify", "--links-index", "--key", &public, "d.json"]);
+    assert!(
+        ok && said.contains("sequence 3, 1 packages, links-v2"),
+        "{said}"
+    );
+    write("e.json", &[("modbus", "0.4.11")]);
+    let from = [
+        "sign",
+        "--links-index",
+        "--from",
+        "d.json",
+        "--key",
+        &public,
+    ];
+    let (ok, said) = tool(&[&from[..], &["--from-tag", "links-v2", "e.json"]].concat());
+    assert!(ok, "{said}");
+    // the published index is not the one that was signed
+    write("b.json", &[("modbus", "0.4.1")]);
+    let (ok, said) = sign("c.json", "b.json");
+    assert!(!ok && said.contains("b.json"), "{said}");
 }
 
 /// The release tooling (`wyrmd release …`) makes what a broker reads, and

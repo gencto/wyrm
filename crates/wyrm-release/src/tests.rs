@@ -542,7 +542,7 @@ fn the_errors_say_what_they_said_as_text() {
 
     use RestoreError as Rs;
     said(
-        &Rs::Backup(crate::backup::ReadError::File {
+        &Rs::Backup(wyrm_backup::backup::ReadError::File {
             path: p(),
             source: io_err(),
         }),
@@ -553,7 +553,7 @@ fn the_errors_say_what_they_said_as_text() {
     said(&Rs::SecretsKey(io_err()), "secrets.key: not readable");
     said(&Rs::SecretsKeyNotHex, "secrets.key: not readable");
     said(
-        &Rs::Manifest(crate::backup::KeyError::ManifestChanged),
+        &Rs::Manifest(wyrm_backup::backup::KeyError::ManifestChanged),
         "its manifest is not this broker's: the manifest was changed after the backup was \
          made (its MAC does not match)",
     );
@@ -773,6 +773,37 @@ fn an_index_names_the_latest_build_of_a_target() {
     assert_eq!(serde_json::to_vec(&read.to_file().unwrap()).unwrap(), bytes);
 }
 
+/// The index of a links release: signed over its SHA-256, its sequence and its date, by a
+/// pinned key, as a document of its own.
+#[test]
+fn a_links_index_is_checked_with_its_signature() {
+    let pinned = [key(1).verifying_key()];
+    let index = b"[]";
+    let file = sign_links_index(index, 7, "2026-12-28", "links-v2", &key(1)).unwrap();
+    let said = check_links_index(index, &file, &pinned).unwrap();
+    assert_eq!((said.sequence, said.created.as_str()), (7, "2026-12-28"));
+    assert_eq!(said.tag, "links-v2");
+    let e = check_links_index(b"[ ]", &file, &pinned).unwrap_err();
+    assert!(matches!(e, ReleaseError::OtherLinksIndex), "{e}");
+    let other = sign_links_index(index, 7, "", "", &key(2)).unwrap();
+    // a statement that was changed, and one signed as a releases index
+    let raised = String::from_utf8(file.clone())
+        .unwrap()
+        .replace(":7,", ":8,");
+    assert_ne!(raised.as_bytes(), file);
+    let mut kind: LinksSignature = serde_json::from_slice(&file).unwrap();
+    kind.signature = sign_index(kind.statement.as_bytes(), &key(1));
+    let kind = serde_json::to_vec(&kind).unwrap();
+    for bad in [&other[..], raised.as_bytes(), &kind] {
+        let e = check_links_index(index, bad, &pinned).unwrap_err();
+        assert!(matches!(e, ReleaseError::NotSigned), "{e}");
+    }
+    let e = check_links_index(index, &file, &[]).unwrap_err();
+    assert!(matches!(e, ReleaseError::NoPinnedKey), "{e}");
+    let zero = sign_links_index(index, 0, "", "", &key(1)).unwrap();
+    assert!(check_links_index(index, &zero, &pinned).is_err());
+}
+
 /// A signature of the list does not make its entries trusted: each
 /// entry is a release document under its own signature.
 #[test]
@@ -896,6 +927,32 @@ fn an_older_index_than_one_read_is_refused() {
     raise_seen(&d, 12).unwrap();
     assert_eq!(seen_sequence(&d).unwrap(), 12);
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The links index has a sequence of its own (`links.seen`): the highest one read stays, and
+/// another host's raises it and never lowers it.
+#[test]
+fn the_links_sequence_is_raised_and_never_lowered() {
+    let d = scratch("links-seen");
+    assert_eq!(links_seen(&d).unwrap(), 0);
+    note_links(&d, 9).unwrap();
+    note_links(&d, 9).unwrap();
+    let e = note_links(&d, 8).unwrap_err();
+    assert!(matches!(
+        e,
+        ReleaseError::LinksWentBack {
+            sequence: 8,
+            seen: 9
+        }
+    ));
+    raise_links_seen(&d, 4).unwrap();
+    assert_eq!(links_seen(&d).unwrap(), 9);
+    raise_links_seen(&d, 12).unwrap();
+    assert_eq!(links_seen(&d).unwrap(), 12);
+    assert_eq!(seen_sequence(&d).unwrap(), 0, "a number of its own");
+    std::fs::write(d.join(LINKS_SEEN_FILE), "x").unwrap();
+    let e = note_links(&d, 20).unwrap_err();
+    assert!(e.to_string().contains(LINKS_SEEN_FILE), "{e}");
 }
 
 /// `update.seen` that is there and cannot be told refuses every index
@@ -1023,6 +1080,42 @@ fn an_unreadable_seen_file_refuses_the_index() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// `install-layout` takes the packages of the broker's own apps along, and installs nothing
+/// when one is not beside the binary.
+#[cfg(unix)]
+#[test]
+fn the_layout_takes_the_app_packages_along() {
+    let d = scratch("layout-apps");
+    let exe = d.join("wyrmd");
+    std::fs::write(&exe, b"v1").unwrap();
+    std::fs::write(d.join("alarm.zip"), b"a").unwrap();
+    let opt = d.join("opt");
+    let apps = ["alarm", "dql"];
+    let e = Layout::install(&opt, &exe, "0.1.0", &apps).unwrap_err();
+    assert!(
+        matches!(&e, LayoutError::AppPackages(f) if f.len() == 1 && f[0].ends_with("dql.zip")),
+        "{e}"
+    );
+    assert!(!opt.join("versions/0.1.0").exists() && !opt.join("current").exists());
+    std::fs::write(d.join("dql.zip"), b"d").unwrap();
+    let l = Layout::install(&opt, &exe, "0.1.0", &apps).unwrap();
+    for (f, is) in [("alarm.zip", b"a"), ("dql.zip", b"d")] {
+        assert_eq!(std::fs::read(l.current().join(f)).unwrap(), is);
+    }
+    // what a copy that was cut off left is replaced
+    std::fs::write(l.current().join("dql.zip"), b"").unwrap();
+    std::fs::write(l.current().join("alarm.zip.part"), b"x").unwrap();
+    std::fs::remove_file(l.current().join("alarm.zip")).unwrap();
+    Layout::install(&opt, &exe, "0.1.0", &apps).unwrap();
+    for (f, is) in [("alarm.zip", b"a"), ("dql.zip", b"d")] {
+        assert_eq!(std::fs::read(l.current().join(f)).unwrap(), is);
+    }
+    assert!(!l.current().join("alarm.zip.part").exists());
+    // again from its own place: nothing is missing
+    Layout::install(&opt, &l.bin_of("0.1.0"), "0.1.0", &apps).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// `bin/trusted.json` that cannot be read is not written again without
 /// the versions it named (issue 184), and trusts nothing meanwhile.
 #[cfg(unix)]
@@ -1031,7 +1124,7 @@ fn a_damaged_trusted_list_is_not_written_over() {
     let d = scratch("trusted-damaged");
     let exe = d.join("built");
     std::fs::write(&exe, b"v1").unwrap();
-    let l = Layout::install(&d.join("opt"), &exe, "0.1.0").unwrap();
+    let l = Layout::install(&d.join("opt"), &exe, "0.1.0", &[]).unwrap();
     let pinned = [key(1).verifying_key()];
     l.verify("0.1.0", &pinned).unwrap();
     let good = std::fs::read(l.trusted()).unwrap();
@@ -1057,7 +1150,7 @@ fn a_damaged_trusted_list_is_not_written_over() {
         );
         assert!(err.to_string().contains(TRUSTED), "{case}: {err}");
         // and a version put there by hand does not replace it
-        let err = Layout::install(&l.prefix, &next, "0.2.0").unwrap_err();
+        let err = Layout::install(&l.prefix, &next, "0.2.0", &[]).unwrap_err();
         assert!(
             matches!(err, LayoutError::TrustedNotRead(TrustedError::Json { .. })),
             "{case}: {err:?}"
@@ -1071,7 +1164,7 @@ fn a_damaged_trusted_list_is_not_written_over() {
     std::os::unix::fs::symlink(d.join("other.json"), l.trusted()).unwrap();
     assert!(l.verify("0.1.0", &pinned).is_err());
     assert!(matches!(
-        Layout::install(&l.prefix, &next, "0.2.0"),
+        Layout::install(&l.prefix, &next, "0.2.0", &[]),
         Err(LayoutError::TrustedNotRead(TrustedError::File(
             PlainFileError::NotPlain { .. }
         )))
@@ -1080,13 +1173,13 @@ fn a_damaged_trusted_list_is_not_written_over() {
     std::fs::remove_file(l.trusted()).unwrap();
     // the file put back: the old entry is kept beside the new one
     std::fs::write(l.trusted(), &good).unwrap();
-    Layout::install(&l.prefix, &next, "0.2.0").unwrap();
+    Layout::install(&l.prefix, &next, "0.2.0", &[]).unwrap();
     l.verify("0.1.0", &pinned).unwrap();
     l.verify("0.2.0", &pinned).unwrap();
     // no file: an empty list, as on a new prefix
     std::fs::remove_file(l.trusted()).unwrap();
     assert!(l.verify("0.1.0", &pinned).is_err());
-    Layout::install(&l.prefix, &next, "0.2.0").unwrap();
+    Layout::install(&l.prefix, &next, "0.2.0", &[]).unwrap();
     l.verify("0.2.0", &pinned).unwrap();
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -1505,7 +1598,7 @@ fn the_layout_is_checked_and_switched_by_one_rename() {
     // a binary that sits anywhere else is refused, and the reason says so
     let err = Layout::of_broker(&exe, "0.1.0").unwrap_err();
     assert!(matches!(err, LayoutError::NotInLayout { .. }), "{err}");
-    let l = Layout::install(&d.join("opt"), &exe, "0.1.0").unwrap();
+    let l = Layout::install(&d.join("opt"), &exe, "0.1.0", &[]).unwrap();
     assert_eq!(l.current_version().as_deref(), Some("0.1.0"));
     assert_eq!(std::fs::read(l.guard()).unwrap(), b"v1");
     assert_eq!(Layout::of_broker(&l.bin_of("0.1.0"), "0.1.0").unwrap(), l);
@@ -1558,7 +1651,7 @@ fn the_guard_takes_a_failed_trial_back() {
     let d = scratch("guard");
     let exe = d.join("built");
     std::fs::write(&exe, b"v1").unwrap();
-    let l = Layout::install(&d.join("opt"), &exe, "0.1.0").unwrap();
+    let l = Layout::install(&d.join("opt"), &exe, "0.1.0", &[]).unwrap();
     std::fs::create_dir_all(l.versions().join("0.2.0")).unwrap();
     std::fs::write(l.bin_of("0.2.0"), b"v2").unwrap();
     let data = d.join("data");
@@ -1642,7 +1735,7 @@ fn downtime_is_not_a_failed_trial() {
     let d = scratch("guard-clock");
     let exe = d.join("built");
     std::fs::write(&exe, b"v1").unwrap();
-    let l = Layout::install(&d.join("opt"), &exe, "0.1.0").unwrap();
+    let l = Layout::install(&d.join("opt"), &exe, "0.1.0", &[]).unwrap();
     std::fs::create_dir_all(l.versions().join("0.2.0")).unwrap();
     std::fs::write(l.bin_of("0.2.0"), b"v2").unwrap();
     l.switch("0.2.0").unwrap();
@@ -1728,7 +1821,7 @@ fn a_version_that_does_not_come_up_after_a_rollback_is_changed() {
     let d = scratch("guard-starts");
     let exe = d.join("built");
     std::fs::write(&exe, b"v1").unwrap();
-    let l = Layout::install(&d.join("opt"), &exe, "0.1.0").unwrap();
+    let l = Layout::install(&d.join("opt"), &exe, "0.1.0", &[]).unwrap();
     std::fs::create_dir_all(l.versions().join("0.2.0")).unwrap();
     std::fs::write(l.bin_of("0.2.0"), b"v2").unwrap();
     l.switch("0.2.0").unwrap();
@@ -1805,7 +1898,7 @@ fn the_guard_starts_only_a_verified_binary() {
     let d = scratch("guard-verify");
     let exe = d.join("built");
     std::fs::write(&exe, b"v1").unwrap();
-    let l = Layout::install(&d.join("opt"), &exe, "0.1.0").unwrap();
+    let l = Layout::install(&d.join("opt"), &exe, "0.1.0", &[]).unwrap();
     let data = d.join("data");
     std::fs::create_dir_all(&data).unwrap();
     let pinned = [key(1).verifying_key()];
@@ -1986,7 +2079,7 @@ fn the_guard_can_be_run_whatever_the_umask() {
     let bin = d.join("wyrmd");
     std::fs::write(&bin, b"v1").unwrap();
     assert_eq!(mode(&bin), 0o600, "the umask is not in force");
-    let l = Layout::install(&d.join("wyrm"), &bin, "0.1.0").unwrap();
+    let l = Layout::install(&d.join("wyrm"), &bin, "0.1.0", &[]).unwrap();
     assert_eq!(mode(&l.bin_of("0.1.0")), 0o755);
     assert_eq!(mode(&l.guard()), 0o755);
     assert_eq!(mode(&l.trusted()), 0o644);

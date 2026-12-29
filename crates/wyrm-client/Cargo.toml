@@ -18,7 +18,8 @@ testkit = []
 [dependencies]
 wyrm-core = { workspace = true, features = ["rand"] }
 # `unstable`: `CancellationToken` ends the query of a dropped `invoke` stream
-zenoh = { workspace = true, features = ["unstable"] }
+# `internal`: `Session::downgrade`, for the count of a session's declarations (`ids.rs`)
+zenoh = { workspace = true, features = ["unstable", "internal"] }
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 futures-core.workspace = true
 minicbor.workspace = true

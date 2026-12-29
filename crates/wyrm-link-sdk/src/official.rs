@@ -225,6 +225,10 @@ pub struct OfficialLink {
     pub wyrm_link: u32,
     /// The oldest broker that runs it, `major.minor.patch`.
     pub min_broker: String,
+    /// Its app is told its place (`wyrm_link_api::App::PLACE`): the broker says it to the
+    /// component, which cannot ask.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub place: bool,
     pub forms: Forms,
 }
 

@@ -43,12 +43,13 @@ pub static HEAVY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 ///
 /// The ports come from below the ephemeral ranges (Linux from 32768, macOS
 /// from 49152), which the kernel never assigns on its own, so no `bind(0)`
-/// or outgoing socket takes one. A lock file per port keeps e2e processes
+/// or outgoing socket takes one, and from above 27446, where a broker looks for the port of
+/// its own loopback listener (`LINK_PORTS`, ADR 0083). A lock file per port keeps e2e processes
 /// run side by side apart; the lock goes with the process.
 pub fn free_port() -> u16 {
     use std::sync::atomic::{AtomicU32, Ordering};
-    const FIRST: u32 = 20_000;
-    const COUNT: u32 = 12_000;
+    const FIRST: u32 = 27_500;
+    const COUNT: u32 = 4_500;
     static NEXT: AtomicU32 = AtomicU32::new(0);
     static LOCKS: std::sync::Mutex<Vec<std::fs::File>> = std::sync::Mutex::new(Vec::new());
     let dir = std::env::temp_dir().join("wyrmd-e2e-ports");
@@ -139,12 +140,24 @@ impl Env {
 
     /// Like `start_in`, on the given `tcp/` and `tls/` ports (from `free_port`).
     pub async fn start_on(dir: &std::path::Path, extra: &str, port: u16, tls: u16) -> Self {
+        Self::start_with_tls(dir, extra, port, tls, "").await
+    }
+
+    /// Like `start_on`; `tls_config` is what the `tls/` listener has behind its address
+    /// (`#listen_certificate_file=…`).
+    pub async fn start_with_tls(
+        dir: &std::path::Path,
+        extra: &str,
+        port: u16,
+        tls: u16,
+        tls_config: &str,
+    ) -> Self {
         let key = ed25519_dalek::SigningKey::from_bytes(&SEED);
         let text = format!(
             r#"{{
                 site: "{SITE}",
                 data_dir: "{}",
-                listen: ["tcp/127.0.0.1:{port}", "tls/127.0.0.1:{tls}"],
+                listen: ["tcp/127.0.0.1:{port}", "tls/127.0.0.1:{tls}{tls_config}"],
                 admin_keys: ["{}"],
                 metrics_interval_ms: 200,
                 {extra}

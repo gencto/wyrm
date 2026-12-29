@@ -27,6 +27,11 @@ pub(super) fn update_seen_of(v: &Value) -> Option<u64> {
     number_of(v, wyrm_admin::release::SEEN_NAME)
 }
 
+/// The highest sequence of a links index the active has read (ADR 0083); `None` as above.
+pub(super) fn links_seen_of(v: &Value) -> Option<u64> {
+    number_of(v, wyrm_admin::release::LINKS_SEEN_NAME)
+}
+
 /// The hold the active asks for in its registry page (`hold_until`, unix
 /// ms); `None`: it asks for none.
 pub(super) fn hold_until_of(v: &Value) -> Option<u64> {

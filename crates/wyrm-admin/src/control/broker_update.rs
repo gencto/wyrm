@@ -1479,9 +1479,17 @@ async fn run(
         .filter(|id| live.contains(*id))
         .cloned()
         .collect();
+    let apps = OwnLink::ALL
+        .iter()
+        .filter(|l| l.is_builtin() && live.contains(l.name()))
+        .map(|l| l.name().to_owned())
+        .collect();
     let now = now_s();
     let previous = UpdateFile::load(&d);
-    let u = trial_file(ctl, &plan, me, &job, links, now);
+    let u = UpdateFile {
+        apps: Some(apps),
+        ..trial_file(ctl, &plan, me, &job, links, now)
+    };
     let exe = ctl.cfg.link_exe.clone();
     // `update.json` says trial from here on: written under the lock of the
     // file, then the journal writes what the version that may run next,
@@ -2022,24 +2030,48 @@ async fn healthy(ctl: &Control, session: &Session, u: &UpdateFile) -> Result<(),
             return Err(Unhealthy::Gateway(addr));
         }
     }
-    let reg = ctl.registry();
     let (_, live) = live_tokens(session, site).await;
-    let missing: Vec<&String> = u
+    all_back(ctl, u, &live)
+}
+
+/// The links and the broker's own apps that ran before the update are there again (`live`).
+fn all_back(ctl: &Control, u: &UpdateFile, live: &HashSet<String>) -> Result<(), Unhealthy> {
+    let reg = ctl.registry();
+    // a link an operator stopped during the trial is not expected back
+    let links: Vec<&str> = u
         .links
         .iter()
-        // a link an operator stopped during the trial is not expected back
-        .filter(|id| {
-            reg.links.contains_key(*id) && !reg.stopped.contains(*id) && !live.contains(*id)
-        })
+        .map(String::as_str)
+        .filter(|id| reg.links.contains_key(*id) && !reg.stopped.contains(*id))
         .collect();
-    if !missing.is_empty() {
-        return Err(Unhealthy::Links {
-            missing: missing.len(),
-            of: u.links.len(),
-            shown: missing.iter().take(10).map(|s| (*s).clone()).collect(),
-        });
+    let on = [
+        (SCHEDULER_LINK, ctl.scheduler_runs()),
+        (DQL_LINK, ctl.dql_runs()),
+        (ALARM_LINK, ctl.alarm_runs()),
+    ];
+    // a version that did not note its apps had them all in its binary
+    let ran = |id: &str| match &u.apps {
+        Some(apps) => apps.iter().any(|a| a == id),
+        None => ctl.cfg.package_apps.contains(&id),
+    };
+    let apps = on
+        .into_iter()
+        .filter(|(id, runs)| *runs && ran(id))
+        .map(|(id, _)| id);
+    let expected: Vec<&str> = links.into_iter().chain(apps).collect();
+    let missing: Vec<&str> = expected
+        .iter()
+        .copied()
+        .filter(|id| !live.contains(*id))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    Err(Unhealthy::Links {
+        missing: missing.len(),
+        of: expected.len(),
+        shown: missing.iter().take(10).map(|s| (*s).to_owned()).collect(),
+    })
 }
 
 /// The version a rollback left current came up: the guard leaves it, and the
@@ -2440,6 +2472,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// An app of the broker's own that is on and ran before the update is back in a healthy
+    /// trial. 0.4.3 did not note its apps: every app this build runs from a package counts.
+    #[test]
+    fn a_trial_without_an_app_that_ran_is_not_healthy() {
+        let ctl = crate::control::tests::control_tweaked("trial-apps", |c| {
+            c.scheduler = true;
+            c.package_apps = vec!["scheduler", "dql"];
+        });
+        ctl.prepare_scheduler();
+        assert!(ctl.scheduler_runs() && !ctl.dql_runs());
+        let of = |more: &str| -> UpdateFile {
+            serde_json::from_str(&format!(
+                r#"{{"from":"0.4.3","to":"0.5.0","state":"trial"{more}}}"#
+            ))
+            .unwrap()
+        };
+        let live = |ids: &[&str]| ids.iter().map(|i| (*i).to_owned()).collect();
+        let old = of("");
+        assert_eq!(old.apps, None);
+        let e = all_back(&ctl, &old, &live(&[])).unwrap_err();
+        assert!(e.to_string().contains("not back: scheduler"), "{e}");
+        all_back(&ctl, &old, &live(&["scheduler"])).unwrap();
+        // one that did not run before is not expected
+        all_back(&ctl, &of(r#","apps":[]"#), &live(&[])).unwrap();
+        assert!(all_back(&ctl, &of(r#","apps":["scheduler"]"#), &live(&[])).is_err());
+        // nor one that is off now
+        all_back(&ctl, &of(r#","apps":["alarm"]"#), &live(&[])).unwrap();
+    }
+
     /// Audit of #152, round 2: `rollback_update` hands the files to the previous
     /// version (the guard goes back at the next start, however this process ends).
     /// Through the action itself: when it answers, `update.json` names who asked
@@ -2455,7 +2516,7 @@ mod tests {
         std::fs::create_dir_all(&prefix).unwrap();
         let built = prefix.join("built");
         std::fs::write(&built, b"this version").unwrap();
-        let l = Layout::install(&prefix.join("opt"), &built, &me).unwrap();
+        let l = Layout::install(&prefix.join("opt"), &built, &me, &[]).unwrap();
         std::fs::create_dir_all(l.versions().join("0.0.1")).unwrap();
         std::fs::write(l.bin_of("0.0.1"), b"the version before").unwrap();
         let exe = l.bin_of(&me);
@@ -2519,7 +2580,7 @@ mod tests {
         std::fs::create_dir_all(&prefix).unwrap();
         let built = prefix.join("built");
         std::fs::write(&built, b"this version").unwrap();
-        let l = Layout::install(&prefix.join("opt"), &built, &me).unwrap();
+        let l = Layout::install(&prefix.join("opt"), &built, &me, &[]).unwrap();
         std::fs::create_dir_all(l.versions().join("0.0.1")).unwrap();
         std::fs::write(l.bin_of("0.0.1"), b"the version before").unwrap();
         let exe = l.bin_of(&me);
@@ -2664,7 +2725,7 @@ mod tests {
         // the layout: 0.1.0 put there by hand, 0.2.0 current, in its trial
         let exe = d.join("built");
         std::fs::write(&exe, b"v1").unwrap();
-        let l = Layout::install(&d.join("opt"), &exe, "0.1.0").unwrap();
+        let l = Layout::install(&d.join("opt"), &exe, "0.1.0", &[]).unwrap();
         std::fs::create_dir_all(l.versions().join("0.2.0")).unwrap();
         std::fs::write(l.bin_of("0.2.0"), b"v2").unwrap();
         let schemas = |registry: u32, users: u32| {

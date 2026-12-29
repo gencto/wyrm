@@ -12,15 +12,16 @@ branch     = "downstream/" link ("/" path)? ("/" suffix)?
            | "pub/" profile "/~meta"
            | "sys/" syspath
 path       = seg ("/" seg)*
-suffix     = "~meta" | "~val" | "~set" | "~act/" name | "~state"
+suffix     = "~meta" | "~val" | "~set" | "~act/" name | "~state" | "~busy"
 seg        = 1*( ALPHA / DIGIT / "_" / "-" / "." )     ; no "/", no spaces, does not start with "~"
 link       = seg ; = Link id, = cert CN
 profile    = "wy:" seg ; or "<vendor>:" seg
 ```
 
 ## Reserved
-- Suffixes `~meta ~val ~set ~act ~state ~def`; any segment that starts with `~` is a validation error in the SDK.
+- Suffixes `~meta ~val ~set ~act ~state ~def ~busy`; any segment that starts with `~` is a validation error in the SDK.
 - The Zenoh special characters `* ** $* ? # @` are not allowed in segments; protocol names that have them are percent-encoded (`%2A`), and the SDK decodes them into `display`.
+- `wy/<site>/downstream/<link>/~busy` (0.2.53) is a question of the broker to a link in a process of its own, never of a requester: which points does it put often? The answer is a value (03) with the array of their node paths, relative to the link, and `t` = the number of this list; `?rev=<t>` answers `status=ok` without a body when the list is the same. `t` is 0 until the link has told a point, and `rev=0` always gets the list. It has at most 10 000 paths of at most 512 bytes in 1 000 folders, whole folders only, the first by name. Restricted nodes are not named. A link that does not know the question answers `not_supported`, and nothing changes for it.
 - The action `~remove` in `~act/` is reserved (removal of a node or an attribute).
 - Only `wyrm-admin` writes the prefixes `wy/<site>/sys/` and `wy/<site>/pub/`.
 

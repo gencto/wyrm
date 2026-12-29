@@ -1,6 +1,6 @@
 # ADR 0073 — What a broker build carries
 
-- **Status:** proposed, step 1 built · 2026-12-19
+- **Status:** step 1 built · 2026-12-19; the release is no longer `full`: ADR 0083 (2026-12-28)
 - **Asked by:** the owner, 2026-12-18 and 2026-12-19: the broker's binary grew from 76.2 MB to 91.5 MB with 17 link changes, and "with each link our broker grows".
 - **Touches:** ADR 0004 (driver framework), ADR 0011 and 0012 (packages, WASM links), ADR 0023 (portable links), ADR 0035 (uplink), ADR 0043 (official links and their forms).
 

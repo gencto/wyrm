@@ -6,7 +6,7 @@
 
 use crate::{Config, Error};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -270,6 +270,82 @@ pub fn check_state(dir: &Path) -> Result<Vec<String>, StateCheckError> {
         done.push(format!("{store}: {lsn} records"));
     }
     Ok(done)
+}
+
+/// How long the check of an update may take. The broker that asks ends it after 120 s
+/// (`BINARY_TIMEOUT`, also in 0.4.3) without saying what was missing.
+const CHECK_FOR: Duration = Duration::from_secs(100);
+
+/// `wyrmd check --state <dir>` of an update: the packages this binary needs for the links of
+/// the copy `dir`, of `wyrmd.json5` and for its own apps, fetched into
+/// `data_dir/package-files` where no file is there (ADR 0083). Refused with their names when
+/// one cannot be had, so the version that runs stays. That version waits [`CHECK_FOR`] from
+/// `started` at most: what is not whole by then is kept, and the next try goes on.
+pub async fn bring_packages(
+    cfg: &Config,
+    dir: &Path,
+    started: std::time::Instant,
+) -> Result<(), Error> {
+    use wyrm_admin::control::providers::{self, PackageFiles};
+    use wyrm_admin::EmbeddedHost;
+    let which = ControlStore::Registry;
+    let reg = if dir.join(which.dir()).is_dir() {
+        let key = crate::read_key(&dir.join(which.key_file()))?;
+        wyrm_state::Store::<wyrm_admin::registry::Registry>::open(dir.join(which.dir()), &key)?
+            .state()
+            .clone()
+    } else {
+        Default::default()
+    };
+    let exe = std::env::current_exe()?;
+    let files = PackageFiles::of(&exe, &cfg.data_dir);
+    let drivers = crate::embedded::Drivers.drivers();
+    // the trial would take the update back: say it before
+    let lost = providers::without_driver(&drivers, &reg);
+    if !lost.is_empty() {
+        return Err(format!(
+            "this version has no driver for these links; stop or remove them before the update: {}",
+            lost.join(", ")
+        )
+        .into());
+    }
+    let look = || {
+        providers::missing(
+            &drivers,
+            &reg,
+            &cfg.config_links(),
+            &cfg.package_apps(),
+            &files,
+        )
+    };
+    let mut still = look();
+    if still.is_empty() {
+        return Ok(());
+    }
+    let index = cfg.packages.missing_from();
+    let keys = release::pinned_keys(&cfg.updates.keys).map_err(said)?;
+    let within = CHECK_FOR.saturating_sub(started.elapsed());
+    let why = match &index {
+        None => "packages.repository is empty".to_owned(),
+        Some(index) => {
+            match providers::bring(index, &keys, &still, &cfg.data_dir, within, || {}).await {
+                Err(e) => e.to_string(),
+                Ok(b) => {
+                    // asked again: what came counts when it is a file this version takes
+                    still = look();
+                    if still.is_empty() {
+                        return Ok(());
+                    }
+                    // one reason: the text that is shown is short
+                    b.failed.into_values().next().map_or_else(
+                        || "a file that came is not one this version takes".to_owned(),
+                        |e| e.to_string(),
+                    )
+                }
+            }
+        }
+    };
+    Err(providers::refusal(&why, &still, &cfg.data_dir).into())
 }
 
 /// Why a copy of the control plane is not read by this binary
@@ -758,7 +834,13 @@ pub enum ReleaseCmd {
     Keygen,
     /// Pack this binary as wyrmd-<version>-<target>.tar.gz in DIR, with
     /// what it is beside it (<archive>.json).
-    Pack { dir: PathBuf },
+    Pack {
+        dir: PathBuf,
+        /// A package that travels beside the binary: each of the broker's own apps (scheduler,
+        /// dql, alarm) that this build does not have compiled in, as its wasm zip.
+        #[arg(long = "with", value_name = "ZIP")]
+        with: Vec<PathBuf>,
+    },
     /// Write wyrmd-<version>.release.json in DIR from the archives packed
     /// there (one per target, all of one version).
     Doc {
@@ -815,12 +897,17 @@ pub enum ReleaseCmd {
         #[arg(long)]
         key: Vec<String>,
     },
-    /// Sign FILE (a release document, or an index with --index) with the
+    /// Sign FILE (a release document, an index with --index, or the
+    /// links-index.json of a links release with --links-index) with the
     /// seed in WYRMD_RELEASE_KEY; writes FILE.sig.
     Sign {
         file: PathBuf,
         #[arg(long)]
         index: bool,
+        #[arg(long, conflicts_with = "index")]
+        links_index: bool,
+        #[command(flatten)]
+        links: LinksSign,
     },
     /// Check FILE against FILE.sig with the keys built into this binary and
     /// the ones given; with --channel, FILE is a channel file (it holds its
@@ -829,11 +916,79 @@ pub enum ReleaseCmd {
         file: PathBuf,
         #[arg(long)]
         index: bool,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "index")]
+        links_index: bool,
+        #[arg(long, conflicts_with = "links_index")]
         channel: bool,
         #[arg(long)]
         key: Vec<String>,
     },
+}
+
+/// What `release sign --links-index` takes besides the file.
+#[derive(clap::Args, Debug)]
+pub struct LinksSign {
+    /// With --links-index: the index that is published now, with its
+    /// signature beside it (<from>.sig). It must verify, and FILE must
+    /// have no package in a lower version. FILE gets the next sequence:
+    /// a broker takes no index with a lower one than it has read.
+    #[arg(long, requires = "links_index", conflicts_with = "new")]
+    from: Option<PathBuf>,
+    /// With --links-index: the first index (sequence 1); refused when
+    /// FILE.sig exists.
+    #[arg(long, requires = "links_index")]
+    new: bool,
+    /// With --links-index: the tag of the links release FILE belongs to; it is signed
+    /// with the index.
+    #[arg(long, default_value = "", requires = "links_index")]
+    tag: String,
+    /// With --from: the published index must be the one signed for this tag.
+    #[arg(long, requires = "from")]
+    from_tag: Option<String>,
+    /// With --from: a package of the published index that FILE has no more. Without it such an
+    /// index is refused; so is a name that is still in FILE or was never there.
+    #[arg(long = "drop", value_name = "PACKAGE", requires = "from")]
+    dropped: Vec<String>,
+    /// With --links-index: refuse a sequence that is not above this one.
+    #[arg(long, requires = "links_index")]
+    above: Option<u64>,
+    /// With --from: a public key besides the ones built into this binary.
+    #[arg(long = "key", value_name = "PUBLIC", requires = "from")]
+    public: Vec<String>,
+    /// With --links-index: YYYY-MM-DD.
+    #[arg(long, default_value = "", requires = "links_index")]
+    created: String,
+}
+
+impl LinksSign {
+    /// What signs `file`: refused where its sequence cannot be told or is not above `--above`.
+    fn of(self, file: &Path) -> Result<Signs, Error> {
+        let before = match (&self.from, self.new) {
+            (None, false) => {
+                return Err("--from <published index>, or --new for the first one".into())
+            }
+            (None, true) => None,
+            (Some(index), _) => Some(Published {
+                index,
+                tag: self.from_tag.as_deref(),
+                public: &self.public,
+                dropped: &self.dropped,
+            }),
+        };
+        let sequence = links_sequence(file, before.as_ref())?;
+        if let Some(n) = self.above.filter(|n| sequence <= *n) {
+            return Err(format!(
+                "{}: not signed, sequence {sequence} is not above {n}",
+                file.display()
+            )
+            .into());
+        }
+        Ok(Signs::LinksIndex {
+            sequence,
+            created: self.created,
+            tag: self.tag,
+        })
+    }
 }
 
 /// The environment variable `release sign` reads the seed from (hex).
@@ -871,8 +1026,8 @@ pub fn release_cmd(cmd: ReleaseCmd) -> Result<(), Error> {
                 hex::encode(key.verifying_key().to_bytes())
             );
         }
-        ReleaseCmd::Pack { dir } => {
-            let out = pack_this(&dir)?;
+        ReleaseCmd::Pack { dir, with } => {
+            let out = pack_this(&dir, &with)?;
             println!("{}", out.display());
         }
         ReleaseCmd::Doc {
@@ -958,15 +1113,32 @@ pub fn release_cmd(cmd: ReleaseCmd) -> Result<(), Error> {
                 checked.releases.len()
             );
         }
-        ReleaseCmd::Sign { file, index } => {
-            let (out, public) = sign_file(&file, index)?;
+        ReleaseCmd::Sign {
+            file,
+            index,
+            links_index,
+            links,
+        } => {
+            let what = match (index, links_index) {
+                (_, true) => links.of(&file)?,
+                (true, false) => Signs::Index,
+                (false, false) => Signs::Release,
+            };
+            let (out, public) = sign_file(&file, &what)?;
             println!("{} (public key {public})", out.display());
         }
+        ReleaseCmd::Verify {
+            file,
+            links_index: true,
+            key,
+            ..
+        } => println!("{}", verify_links_index(&file, &key)?),
         ReleaseCmd::Verify {
             file,
             index,
             channel,
             key,
+            ..
         } => println!("{}", verify_file(&file, index, channel, &key)?),
     }
     Ok(())
@@ -978,14 +1150,43 @@ fn read(p: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// `release pack`: this binary packed into `dir`, with the description of the archive
-/// beside it. The archive's path.
-fn pack_this(dir: &Path) -> Result<PathBuf, Error> {
+/// beside it. The archive's path. `with`: the packages of the broker's own apps, every one
+/// that this build runs from its package (ADR 0083); a release without one would lose the
+/// schedules or alarms of each broker it updates.
+fn pack_this(dir: &Path, with: &[PathBuf]) -> Result<PathBuf, Error> {
     let me = release::identity().clone();
+    let mut wants = Config::unbuilt_apps();
+    let mut extras = Vec::new();
+    for path in with {
+        let zip = read(path)?;
+        let (name, _) = wyrm_admin::packages::runs_here(&zip)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if !wants.contains(&name.as_str()) {
+            return Err(format!(
+                "{}: package {name} is no app this build runs from a package",
+                path.display()
+            )
+            .into());
+        }
+        wants.retain(|w| *w != name);
+        extras.push((format!("{name}.zip"), zip));
+    }
+    if !wants.is_empty() {
+        return Err(format!(
+            "--with: the packages of {} are missing (`wyr repo build --form wasm`)",
+            wants.join(", ")
+        )
+        .into());
+    }
+    let extras: Vec<(&str, &[u8])> = extras
+        .iter()
+        .map(|(n, z)| (n.as_str(), z.as_slice()))
+        .collect();
     std::fs::create_dir_all(dir)?;
     let out = dir.join(format!("wyrmd-{}-{}.tar.gz", me.version, me.target));
     let asset = release::pack(
         &std::env::current_exe()?,
-        &[],
+        &extras,
         &out,
         flate2::Compression::best(),
     )
@@ -1080,9 +1281,20 @@ fn index_to_add_to(
     })
 }
 
+/// What `release sign` signs: each kind of document has a signature of its own.
+enum Signs {
+    Release,
+    Index,
+    LinksIndex {
+        sequence: u64,
+        created: String,
+        tag: String,
+    },
+}
+
 /// `release sign`: `file` signed with the seed in [`RELEASE_KEY_ENV`] into `file.sig`. The
 /// signature's path and the public key, in hex.
-fn sign_file(file: &Path, index: bool) -> Result<(PathBuf, String), Error> {
+fn sign_file(file: &Path, what: &Signs) -> Result<(PathBuf, String), Error> {
     use ed25519_dalek::SigningKey;
     let seed = zeroize::Zeroizing::new(
         std::env::var(RELEASE_KEY_ENV).map_err(|_| format!("{RELEASE_KEY_ENV} is not set"))?,
@@ -1095,15 +1307,131 @@ fn sign_file(file: &Path, index: bool) -> Result<(PathBuf, String), Error> {
     );
     let key = SigningKey::from_bytes(&raw);
     let bytes = read(file)?;
-    let sig = if index {
-        release::sign_index(&bytes, &key)
-    } else {
-        release::sign_release(&bytes, &key)
+    let mut sig = match what {
+        Signs::Release => release::sign_release(&bytes, &key).into_bytes(),
+        Signs::Index => release::sign_index(&bytes, &key).into_bytes(),
+        Signs::LinksIndex {
+            sequence,
+            created,
+            tag,
+        } => release::sign_links_index(&bytes, *sequence, created, tag, &key).map_err(said)?,
     };
     let out = sig_path(file);
-    std::fs::write(&out, format!("{sig}\n"))?;
+    sig.push(b'\n');
+    std::fs::write(&out, sig)?;
     let public = hex::encode(key.verifying_key().to_bytes());
     Ok((out, public))
+}
+
+/// The packages the links index `bytes` of `file` names.
+fn links_in(file: &Path, bytes: &[u8]) -> Result<Vec<wyrm_admin::packages::RepoEntry>, Error> {
+    Ok(wyrm_admin::packages::parse_index(bytes).map_err(|e| format!("{}: {e}", file.display()))?)
+}
+
+/// The links index that is published now (`release sign --links-index --from`).
+struct Published<'a> {
+    index: &'a Path,
+    /// The release it must have been signed for.
+    tag: Option<&'a str>,
+    public: &'a [String],
+    /// The packages that the next index has no more.
+    dropped: &'a [String],
+}
+
+/// `release sign --links-index`: the sequence of the links index `file`, one above that of the
+/// published one (`from`, checked), or 1 for the first. Refused when `file` has a package of
+/// the published index in a lower version, or lacks one that is not said to be dropped.
+fn links_sequence(file: &Path, from: Option<&Published>) -> Result<u64, Error> {
+    let next = links_in(file, &read(file)?)?;
+    let Some(from) = from else {
+        let sig = sig_path(file);
+        if sig.exists() {
+            return Err(format!(
+                "{} exists: --new signs the first index and replaces no signature",
+                sig.display()
+            )
+            .into());
+        }
+        return Ok(1);
+    };
+    let (said, before) = checked_links(from.index, from.public)?;
+    if let Some(tag) = from.tag.filter(|t| *t != said.tag) {
+        return Err(format!(
+            "{}: signed for release {:?}, not for {tag:?}",
+            from.index.display(),
+            said.tag
+        )
+        .into());
+    }
+    let lower: Vec<String> = before
+        .iter()
+        .filter_map(|b| {
+            let n = next.iter().find(|n| n.name == b.name)?;
+            let lower = !wyrm_link_sdk::official::version_at_least(&n.version, &b.version)
+                || release::newer(&b.version, &n.version);
+            (n.version != b.version && lower)
+                .then(|| format!("{} {} (published: {})", n.name, n.version, b.version))
+        })
+        .collect();
+    if !lower.is_empty() {
+        return Err(format!(
+            "{}: not signed, a lower version than the published index has: {}",
+            file.display(),
+            lower.join(", ")
+        )
+        .into());
+    }
+    let gone: BTreeSet<&str> = before
+        .iter()
+        .map(|b| b.name.as_str())
+        .filter(|b| !next.iter().any(|n| n.name == *b))
+        .collect();
+    let named: BTreeSet<&str> = from.dropped.iter().map(String::as_str).collect();
+    if gone != named {
+        let list = |l: &BTreeSet<&str>| match l.len() {
+            0 => "none".to_owned(),
+            _ => l.iter().copied().collect::<Vec<_>>().join(", "),
+        };
+        return Err(format!(
+            "{}: not signed, packages of the published index that are not in it: {}; named \
+             with --drop: {}",
+            file.display(),
+            list(&gone),
+            list(&named)
+        )
+        .into());
+    }
+    said.sequence
+        .checked_add(1)
+        .ok_or_else(|| format!("{}: no sequence is left", from.index.display()).into())
+}
+
+/// The links index `file`, checked against its signature.
+fn checked_links(
+    file: &Path,
+    key: &[String],
+) -> Result<
+    (
+        release::LinksStatement,
+        Vec<wyrm_admin::packages::RepoEntry>,
+    ),
+    Error,
+> {
+    let keys = release::pinned_keys(key).map_err(said)?;
+    let bytes = read(file)?;
+    let i = release::check_links_index(&bytes, &read(&sig_path(file))?, &keys)
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok((i, links_in(file, &bytes)?))
+}
+
+/// `release verify --links-index`: the index of a links release with its signature.
+fn verify_links_index(file: &Path, key: &[String]) -> Result<String, Error> {
+    let (i, packages) = checked_links(file, key)?;
+    let mut out = format!("ok: sequence {}, {} packages", i.sequence, packages.len());
+    if !i.tag.is_empty() {
+        out += &format!(", {}", i.tag);
+    }
+    Ok(out)
 }
 
 /// `release verify`: what `file` (a release, an index or a channel file) holds, once it

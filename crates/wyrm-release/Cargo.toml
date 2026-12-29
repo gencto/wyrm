@@ -1,0 +1,30 @@
+[package]
+name = "wyrm-release"
+description = "Releases of wyrmd as files: signed release documents and index, archives, the install layout, the update guard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+# archives of any shape for the update tests of `wyrmd`
+testkit = []
+
+[dependencies]
+wyrm-core = { workspace = true, features = ["ring", "tls"] }
+wyrm-backup.workspace = true
+wyrm-secret.workspace = true
+ed25519-dalek.workspace = true
+flate2.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["process", "time", "io-util"] }
+tracing.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true
