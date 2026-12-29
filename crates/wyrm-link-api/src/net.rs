@@ -167,6 +167,14 @@ enum Entry {
     Name(NameAllow),
 }
 
+/// `udp`, `bind` or `broadcast` at the head of an entry, in another case than ours. A host name is
+/// read without regard to case and written in lower case, so such a "name" would come back from
+/// [`NetPolicy::text`] as a right that nobody gave.
+fn miswritten(e: &str, words: &[&str]) -> bool {
+    e.split_once(':')
+        .is_some_and(|(l, _)| words.iter().any(|w| l != *w && l.eq_ignore_ascii_case(w)))
+}
+
 /// `e` without its `udp:` mark; `whole` is what an error names.
 fn entry(e: &str, whole: &str) -> Result<Entry, NetError> {
     let (addr, port) = e
@@ -255,6 +263,8 @@ pub enum NetError {
     Wildcard(String),
     #[error("{0}: an IP literal or a host name")]
     Address(String),
+    #[error("{0}: udp, bind and broadcast are written in lower case")]
+    Word(String),
     #[error("{0}: bad prefix")]
     Prefix(String),
 }
@@ -277,6 +287,9 @@ impl NetPolicy {
         let mut out = Self::default();
         for e in entries(text) {
             let Some(udp) = e.strip_prefix(UDP) else {
+                if miswritten(e, &[UDP.trim_end_matches(':')]) {
+                    return Err(NetError::Word(e.to_owned()));
+                }
                 match entry(e, e)? {
                     Entry::Ip(a) => out.ips.push(a),
                     Entry::Name(n) => out.names.push(n),
@@ -293,6 +306,8 @@ impl NetPolicy {
                 out.udp.bind.push(port);
             } else if let Some(port) = word(BROADCAST)? {
                 out.udp.broadcast.push(port);
+            } else if miswritten(udp, &[BIND, BROADCAST]) {
+                return Err(NetError::Word(e.to_owned()));
             } else {
                 match entry(udp, e)? {
                     Entry::Ip(a) => out.udp.ips.push(a),
@@ -410,6 +425,29 @@ impl NetPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review of PR 301: what `text` writes gives no right that `parse` did not read.
+    #[test]
+    fn a_reserved_word_in_another_case_is_no_host_name() {
+        for bad in [
+            "udp:BIND:47808",
+            "udp:Broadcast:47808",
+            "UDP:5353",
+            "Udp:bind:5353",
+        ] {
+            assert_eq!(
+                NetPolicy::parse(bad),
+                Err(NetError::Word(bad.to_owned())),
+                "{bad}"
+            );
+        }
+        // a name that only begins so, and the same words for TCP
+        for ok in ["udp:bind.example.com:53", "BIND:80", "udp:binder:53"] {
+            let p = NetPolicy::parse(ok).unwrap();
+            assert_eq!(NetPolicy::parse(&p.text()).unwrap(), p, "{ok}");
+            assert!(!p.udp_bind(53) && !p.udp_bind(80), "{ok}");
+        }
+    }
 
     #[test]
     fn the_text_of_a_policy_reads_back() {

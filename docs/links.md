@@ -742,7 +742,7 @@ and `serial` of `wyrm:io`; no WASI):
 | `wyrm:app@0.1.0` (`wit/app`, frozen) | the tree (`declare-node`, `declare-action`, `remove-node`, `update`), the clock, timers, the store, `subscribe`, `set`, `invoke`, plain TCP (`tcp-connect`, `tcp-send`, `tcp-recv`, `tcp-close`), `log` |
 | `wyrm:app@0.2.0` (`wit/app2`, frozen) | `list` and the export `on-list` (ADR 0025); `subscribe` of `<prefix>/**` |
 | `wyrm:app@0.3.0` (`wit/app3`, frozen) | `tls-connect`, `tls-upgrade` (TLS within `net`, the certificate verified against the system roots or a given CA; the keys stay in the host) and `random-bytes` (at most 1024 bytes per call, from the OS) (ADR 0030) |
-| `wyrm:app@0.4.0` (`wit/app4`) | datagrams (`wyrm:io/udp`), serial ports (`wyrm:io/serial`), a monotonic clock, `watch` with the export `on-ready`; `on-check` (`~act/<a>?check`); `on-values` in place of `on-value` (ADR 0086) |
+| `wyrm:app@0.4.0` (`wit/app4`) | datagrams (`wyrm:io/udp`), serial ports (`wyrm:io/serial`), a monotonic clock, `watch` with the export `on-ready`; `on-check` (`~act/<a>?check`); `on-values` in place of `on-value`, up to `max-values` in one call (ADR 0086) |
 
 A broker runs all four; one up to 0.4.3 does not run 0.4.0. The calls go to the same host code as the native
 and process forms, under the same `net` list, call time and bounds; a
@@ -768,6 +768,9 @@ impl App for Meter {
   of the line: the silence before a request (`quiet_us`), RTS of an RS-485 adapter with the time before
   and after, the echo, and the end of a frame by silence (`gap_us` of `serial_recv`). A USB adapter
   delays characters by milliseconds: compute the length of an answer where the protocol allows it.
+- `const VALUES: usize`: how many values one `on_values` takes (1 by default, at most 256). They share the
+  time of the call, so leave it at 1 when each value waits for the network.
+- `echo` in the settings: only for an adapter that echoes. A whole echo is dropped, a part is not.
 - `watch(handle)`: one `on_ready(handle)` when something is there. Read with a timeout of 0 until nothing
   is left, then watch again.
 - At most 4 handles are open together (connections, sockets and ports), 2 of them serial ports.

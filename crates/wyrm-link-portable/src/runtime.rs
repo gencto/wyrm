@@ -33,7 +33,7 @@ use wyrm_client::{ClientError, ListEvent, SigningTokens, ValEvent, WyrmClient};
 use wyrm_core::ptok::Grant;
 use wyrm_core::status::StatusCode;
 use wyrm_core::{keyspace, NodeMeta, Quality, Sample, Status, Value};
-use wyrm_link_api::buffer::{BufferHost, Command, Counts, Limits};
+use wyrm_link_api::buffer::{BufferHost, Command, Counts, Limits, MAX_COMMAND_BYTES};
 use wyrm_link_api::{
     AppError, Handle, Level, ListChange, ReqId, SubId, TimerId, Who, MAX_VALUES, MAX_VALUES_BYTES,
 };
@@ -394,35 +394,6 @@ struct InFlight {
     start: bool,
     /// The old instance's `stop` before a hot start.
     swap: bool,
-    /// Values in the call; 0: another event.
-    values: usize,
-}
-
-/// How many waiting values go into one call (ADR 0086). It starts at one and doubles while the
-/// calls are quick, so an app that works long on each value, or waits for the network in it,
-/// keeps the whole `call_ms` for one value; an app that is quick gets a burst in a few calls.
-#[derive(Debug, Clone, Copy)]
-struct Batch {
-    /// What the engine's code takes.
-    max: usize,
-    now: usize,
-}
-
-impl Batch {
-    const ONE: Self = Self { max: 1, now: 1 };
-
-    fn size(self) -> usize {
-        self.now.clamp(1, self.max.clamp(1, MAX_VALUES))
-    }
-
-    /// A call with `n` values took `took` of `call`.
-    fn learn(&mut self, n: usize, took: Duration, call: Duration) {
-        if took > call / 16 {
-            self.now = 1;
-        } else if n >= self.now {
-            self.now = (self.now * 2).min(MAX_VALUES);
-        }
-    }
 }
 
 /// About the bytes of a value as the engine passes it.
@@ -500,8 +471,8 @@ struct Actor {
     /// Values dropped because `overflow` was full, since start.
     overflow_dropped: u64,
     inflight: Option<InFlight>,
-    batch: Batch,
-    call_time: Duration,
+    /// Values the engine's code takes in one call.
+    max_values: usize,
     /// Datagrams of strangers, dropped by the engine thread; what the root shows of them, and
     /// when it was written.
     udp_dropped: Arc<AtomicU64>,
@@ -748,7 +719,7 @@ impl Actor {
                     self.push(Event::Reply(ReqId(id), r));
                 }
             }
-            // at most one per watch, and an app has few handles: always queued
+            // one at a time (`Notices`): always queued
             Internal::Ready(h) => self.push(Event::Ready(h)),
             Internal::Value(id, key, sample) => {
                 if !self.subs.contains_key(&id) {
@@ -942,10 +913,8 @@ impl Actor {
             break p;
         };
         let mut p = p;
-        let mut values = 0;
         if let Event::Values(v) = &mut p.ev {
-            take_along(v, &mut self.queue, self.batch.size());
-            values = v.len();
+            take_along(v, &mut self.queue, self.max_values);
         }
         self.seq += 1;
         if self
@@ -969,7 +938,6 @@ impl Actor {
             answer: p.answer,
             start: false,
             swap: false,
-            values,
         });
     }
 
@@ -984,7 +952,6 @@ impl Actor {
             _ => {}
         }
         self.state = State::Starting;
-        self.batch = Batch::ONE;
         // the engine instantiates its current code: at least the one announced so far
         self.started_gen = self.code_gen;
         self.seq += 1;
@@ -999,7 +966,6 @@ impl Actor {
             answer: None,
             start: true,
             swap: false,
-            values: 0,
         });
     }
 
@@ -1009,11 +975,7 @@ impl Actor {
             return false;
         };
         let was_stuck = std::mem::take(&mut self.stuck);
-        self.batch.max = o.max_values;
-        if f.values > 0 {
-            self.batch
-                .learn(f.values, f.since.elapsed(), self.call_time);
-        }
+        self.max_values = o.max_values.clamp(1, MAX_VALUES);
         if f.swap {
             // as on a link stop: its store writes are in, its tree commands no longer apply
             if let Err(Failure::Fault(m) | Failure::Apply(AppError { msg: m, .. })) = &o.result {
@@ -1142,7 +1104,6 @@ impl Actor {
             answer: None,
             start: false,
             swap: true,
-            values: 0,
         });
     }
 
@@ -1379,7 +1340,6 @@ impl Actor {
                         answer: None,
                         start: false,
                         swap: false,
-                        values: 0,
                     };
                     self.give_up(f, outcomes).await;
                     return;
@@ -1592,6 +1552,9 @@ where
         });
         let limits = Limits {
             store_bytes: u64::from(cfg.store_mb) * MIB,
+            // room for one store's worth of writes beside the rest
+            max_command_bytes: MAX_COMMAND_BYTES
+                .saturating_add(usize::try_from(cfg.store_mb).unwrap_or(0) << 20),
             ..Limits::default()
         };
         let host = BufferHost::new(
@@ -1629,8 +1592,7 @@ where
             overflow: HashMap::new(),
             overflow_dropped: 0,
             inflight: None,
-            batch: Batch::ONE,
-            call_time,
+            max_values: 1,
             udp_dropped,
             udp_dropped_shown: (0, None),
             timers: HashMap::new(),
@@ -1786,28 +1748,6 @@ mod tests {
         ]);
         take_along(&mut Vec::new(), &mut queue, MAX_VALUES);
         assert_eq!(queue.len(), 2);
-    }
-
-    #[test]
-    fn a_batch_grows_while_calls_are_quick() {
-        let call = Duration::from_secs(2);
-        let mut b = Batch {
-            max: MAX_VALUES,
-            now: 1,
-        };
-        for _ in 0..20 {
-            b.learn(b.size(), Duration::from_millis(1), call);
-        }
-        assert_eq!(b.size(), MAX_VALUES);
-        // fewer than it may take: nothing learned
-        b.now = 4;
-        b.learn(2, Duration::from_millis(1), call);
-        assert_eq!(b.size(), 4);
-        b.learn(4, Duration::from_millis(500), call);
-        assert_eq!(b.size(), 1);
-        b.max = 1;
-        b.now = 8;
-        assert_eq!(b.size(), 1);
     }
 
     #[test]

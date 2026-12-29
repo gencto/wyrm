@@ -4,7 +4,7 @@ Detail for this directory; the root `CLAUDE.md` holds the rules of the whole rep
 
 ## What it is
 
-Wasmtime component host: WIT wyrm:flow/node + wyrm:link/point, no imports, fuel/memory/time limits (ADR 0010); world `wyrm:app` (`wit/app/app.wit` 0.1.0 frozen, `wit/app2/app.wit` 0.2.0 with `list`/`on-list` frozen, `wit/app3/app.wit` 0.3.0 with `tls-connect`/`tls-upgrade`/`random-bytes` (≤ 1024) on the same services as native; 0.3.0 told by its `wyrm:app/host@0.3.0` import; `wit/app4` 0.4.0 (ADR 0086): `wyrm:io` clock, udp and serial (`wit/app4/deps/io/io.wit`, host side `src/io.rs`), `watch`/`on-ready`, `on-check`, `on-values`, told by its host import or `on-ready`; all four run; no other import), `component_imports` (what the install compares with the manifest), `component_world`, `app_version` (ADR 0023, 0025, 0030)
+Wasmtime component host: WIT wyrm:flow/node + wyrm:link/point, no imports, fuel/memory/time limits (ADR 0010); world `wyrm:app` (`wit/app/app.wit` 0.1.0 frozen, `wit/app2/app.wit` 0.2.0 with `list`/`on-list` frozen, `wit/app3/app.wit` 0.3.0 with `tls-connect`/`tls-upgrade`/`random-bytes` (≤ 1024) on the same services as native; 0.3.0 told by its `wyrm:app/host@0.3.0` import; `wit/app4` 0.4.0 (ADR 0086): `wyrm:io` clock, udp and serial (`wit/app4/deps/io/io.wit`, host side `src/io.rs`), `watch`/`on-ready`, `on-check`, `on-values` (`max-values`, asked before `start`), told by its host import or `on-ready`; all four run; no other import), `component_imports` (what the install compares with the manifest), `component_world`, `app_version` (ADR 0023, 0025, 0030)
 
 ## Iteration 8
 

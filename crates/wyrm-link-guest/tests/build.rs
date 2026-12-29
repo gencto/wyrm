@@ -33,7 +33,8 @@ fn wasm32_installed() -> bool {
 }
 
 /// The world's exports, written by the generated glue that `export!` expands in the app crate.
-const EXPORTS: [&str; 11] = [
+const EXPORTS: [&str; 12] = [
+    "max-values",
     "start",
     "on-set",
     "on-invoke",

@@ -34,6 +34,34 @@ pub fn store_cost(key_len: usize, value_len: usize) -> u64 {
     n.div_ceil(STORE_BLOCK).max(1).saturating_mul(STORE_BLOCK)
 }
 
+/// Most bytes, as [`size`] counts them, of the commands of one event.
+pub const MAX_COMMAND_BYTES: usize = 32 << 20;
+
+/// Bytes of an encoding, with the room each item takes in memory: an array of small numbers is far
+/// larger there than on the wire.
+struct Size(usize);
+
+impl minicbor::encode::Write for Size {
+    type Error = core::convert::Infallible;
+    fn write_all(&mut self, buf: &[u8]) -> Result<(), Self::Error> {
+        self.0 = self.0.saturating_add(ITEM).saturating_add(buf.len());
+        Ok(())
+    }
+}
+
+/// A command without what it points to.
+const COMMAND: usize = core::mem::size_of::<Command>();
+const ITEM: usize = core::mem::size_of::<Value>();
+
+/// About what `v` holds in memory. One that does not encode is not sent either: as large as can be.
+fn size(v: &impl minicbor::Encode<()>) -> usize {
+    let mut n = Size(0);
+    match minicbor::encode(v, &mut n) {
+        Ok(()) => n.0,
+        Err(_e) => usize::MAX,
+    }
+}
+
 /// Longest address or name an app gives for a host or a serial port: a DNS name has at most 253
 /// characters.
 pub const MAX_NAME_LEN: usize = 255;
@@ -287,6 +315,8 @@ pub struct Limits {
     pub max_lists: usize,
     pub max_inflight: usize,
     pub max_commands: usize,
+    /// All commands of one event together, whatever number of values it carries.
+    pub max_command_bytes: usize,
     /// Quota of the store, counted in [`store_cost`].
     pub store_bytes: u64,
     pub max_store_keys: usize,
@@ -303,6 +333,7 @@ impl Default for Limits {
             max_lists: 2_000,
             max_inflight: 100,
             max_commands: 1_000,
+            max_command_bytes: MAX_COMMAND_BYTES,
             store_bytes: 1024 * 1024,
             max_store_keys: MAX_STORE_KEYS,
             max_actions: MAX_ACTIONS,
@@ -330,6 +361,8 @@ pub struct BufferHost {
     values: usize,
     // per-event state
     cmds: Vec<Command>,
+    /// What `cmds` hold, of `max_command_bytes`.
+    bytes: usize,
     failed: Option<AppError>,
     added_timers: HashSet<u64>,
     added_subs: HashSet<u64>,
@@ -357,6 +390,7 @@ impl BufferHost {
             site_prefix,
             values: 1,
             cmds: Vec::new(),
+            bytes: 0,
             failed: None,
             added_timers: HashSet::new(),
             added_subs: HashSet::new(),
@@ -370,6 +404,7 @@ impl BufferHost {
     /// the app could not see (a void call). Clears the per-event state either way.
     pub fn finish(&mut self) -> Result<Vec<Command>, AppError> {
         let cmds = std::mem::take(&mut self.cmds);
+        self.bytes = 0;
         let failed = self.failed.take();
         self.added_timers.clear();
         self.added_subs.clear();
@@ -412,19 +447,28 @@ impl BufferHost {
         self.failed.get_or_insert(e);
     }
 
-    /// Room for one more command. At the cap the event is marked failed and the caller drops its command.
-    fn room(&mut self) -> Result<(), AppError> {
+    /// Room for one more command that holds `bytes`. At the cap the event is marked failed and the
+    /// caller drops its command.
+    fn room(&mut self, bytes: usize) -> Result<(), AppError> {
         if self.cmds.len() >= self.limits.max_commands.saturating_mul(self.values) {
             let e = exhausted("too many commands in one event");
             self.fail(e.clone());
             return Err(e);
         }
+        let held = self.bytes.saturating_add(bytes).saturating_add(COMMAND);
+        if held > self.limits.max_command_bytes {
+            let e = exhausted("too many bytes in the commands of one event");
+            self.fail(e.clone());
+            return Err(e);
+        }
+        self.bytes = held;
         Ok(())
     }
 
-    /// A void command: the buffer keeps it, or marks the event failed when it cannot.
-    fn push(&mut self, c: Command) {
-        if self.room().is_ok() {
+    /// A void command that holds `bytes`: the buffer keeps it, or marks the event failed when it
+    /// cannot.
+    fn push(&mut self, bytes: usize, c: Command) {
+        if self.room(bytes).is_ok() {
             self.cmds.push(c);
         }
     }
@@ -498,12 +542,12 @@ impl BufferHost {
         (used, keys)
     }
 
-    fn request(&mut self, key: &str, perm: Perm) -> Result<ReqId, AppError> {
+    fn request(&mut self, key: &str, perm: Perm, bytes: usize) -> Result<ReqId, AppError> {
         self.check_key(key, perm)?;
         if self.counts.inflight + self.added_inflight >= self.limits.max_inflight {
             return Err(exhausted("too many requests in flight"));
         }
-        self.room()?;
+        self.room(key.len().saturating_add(bytes))?;
         self.added_inflight += 1;
         Ok(ReqId(self.id()))
     }
@@ -525,7 +569,8 @@ impl Host for BufferHost {
                 return;
             }
         }
-        self.push(Command::DeclareNode(path.to_owned(), meta));
+        let n = path.len().saturating_add(size(&meta));
+        self.push(n, Command::DeclareNode(path.to_owned(), meta));
     }
 
     fn declare_action(&mut self, path: &str, name: &str, action: ActionMeta) {
@@ -533,19 +578,20 @@ impl Host for BufferHost {
             self.fail(e);
             return;
         }
-        self.push(Command::DeclareAction(
-            path.to_owned(),
-            name.to_owned(),
-            action,
-        ));
+        let n = (path.len() + name.len()).saturating_add(size(&action));
+        self.push(
+            n,
+            Command::DeclareAction(path.to_owned(), name.to_owned(), action),
+        );
     }
 
     fn remove_node(&mut self, path: &str) {
-        self.push(Command::RemoveNode(path.to_owned()));
+        self.push(path.len(), Command::RemoveNode(path.to_owned()));
     }
 
     fn update(&mut self, path: &str, sample: Sample) {
-        self.push(Command::Update(path.to_owned(), sample));
+        let n = path.len().saturating_add(size(&sample));
+        self.push(n, Command::Update(path.to_owned(), sample));
     }
 
     fn now_us(&self) -> u64 {
@@ -556,7 +602,7 @@ impl Host for BufferHost {
         if self.counts.timers + self.added_timers.len() >= self.limits.max_timers {
             return Err(exhausted("too many timers"));
         }
-        self.room()?;
+        self.room(0)?;
         let id = self.id();
         self.added_timers.insert(id);
         self.cmds.push(Command::SetTimer(TimerId(id), after_ms));
@@ -565,7 +611,7 @@ impl Host for BufferHost {
 
     fn cancel_timer(&mut self, t: TimerId) {
         self.added_timers.remove(&t.0);
-        self.push(Command::CancelTimer(t));
+        self.push(0, Command::CancelTimer(t));
     }
 
     fn store_get(&self, key: &str) -> Option<Vec<u8>> {
@@ -596,7 +642,8 @@ impl Host for BufferHost {
                 self.limits.max_store_keys
             )));
         }
-        self.room()?;
+        // the value is held twice: for `store_get`, and as the command
+        self.room((key.len() + value.len()).saturating_mul(2))?;
         self.pending.insert(key.to_owned(), Some(value.to_vec()));
         self.cmds
             .push(Command::StorePut(key.to_owned(), value.to_vec()));
@@ -605,7 +652,7 @@ impl Host for BufferHost {
 
     fn store_delete(&mut self, key: &str) {
         // any key: a store written before the key bound may hold longer ones
-        if self.room().is_ok() {
+        if self.room(key.len() * 2).is_ok() {
             self.pending.insert(key.to_owned(), None);
             self.cmds.push(Command::StoreDelete(key.to_owned()));
         }
@@ -617,7 +664,7 @@ impl Host for BufferHost {
         if self.counts.subs + self.added_subs.len() >= self.limits.max_subs {
             return Err(exhausted("too many subscriptions"));
         }
-        self.room()?;
+        self.room(key.len())?;
         let id = self.id();
         self.added_subs.insert(id);
         self.cmds
@@ -628,7 +675,7 @@ impl Host for BufferHost {
     fn unsubscribe(&mut self, sub: SubId) {
         self.added_subs.remove(&sub.0);
         self.added_lists.remove(&sub.0);
-        self.push(Command::Unsubscribe(sub));
+        self.push(0, Command::Unsubscribe(sub));
     }
 
     fn list(&mut self, key: &str, full: bool) -> Result<SubId, AppError> {
@@ -636,7 +683,7 @@ impl Host for BufferHost {
         if self.counts.lists + self.added_lists.len() >= self.limits.max_lists {
             return Err(exhausted("too many lists"));
         }
-        self.room()?;
+        self.room(key.len())?;
         let id = self.id();
         self.added_lists.insert(id);
         self.cmds
@@ -645,14 +692,14 @@ impl Host for BufferHost {
     }
 
     fn set(&mut self, key: &str, value: Value) -> Result<ReqId, AppError> {
-        let id = self.request(key, Perm::Write)?;
+        let id = self.request(key, Perm::Write, size(&value))?;
         self.cmds.push(Command::Set(id, key.to_owned(), value));
         Ok(id)
     }
 
     fn invoke(&mut self, key: &str, action: &str, request: Value) -> Result<ReqId, AppError> {
         check_action_name(action)?;
-        let id = self.request(key, Perm::Read)?;
+        let id = self.request(key, Perm::Read, action.len().saturating_add(size(&request)))?;
         self.cmds.push(Command::Invoke(
             id,
             key.to_owned(),
@@ -845,7 +892,8 @@ impl Host for BufferHost {
     }
 
     fn log(&mut self, level: Level, msg: &str) {
-        self.push(Command::Log(level, cut(msg, MAX_LOG_LEN).to_owned()));
+        let msg = cut(msg, MAX_LOG_LEN);
+        self.push(msg.len(), Command::Log(level, msg.to_owned()));
     }
 }
 
@@ -1022,6 +1070,55 @@ mod tests {
         assert_eq!(cmds.len(), 2);
         // The overlay is gone after finish.
         assert_eq!(h.store_get("a"), None);
+    }
+
+    /// Review of PR 301: the commands of one event are bounded by what they hold too.
+    #[test]
+    fn the_bytes_of_commands_are_bounded() {
+        let limits = Limits {
+            max_command_bytes: 64 << 10,
+            store_bytes: 1 << 20,
+            ..Limits::default()
+        };
+        let sample = |v| Sample {
+            v,
+            q: Quality::Good,
+            t: 1,
+        };
+        let big = |n: usize| sample(Value::Bytes(vec![0; n]));
+        let acts: [fn(&mut BufferHost, Sample); 4] = [
+            |h, s| h.update("a", s),
+            |h, s| {
+                let attr = [("x".to_owned(), s.v)].into();
+                let meta = NodeMeta {
+                    attr: Some(attr),
+                    ..NodeMeta::default()
+                };
+                h.declare_node("a", meta);
+            },
+            |h, s| drop(h.set("wy/s/downstream/x", s.v)),
+            |h, _| drop(h.store_put("k", &[0; 10 << 10])),
+        ];
+        for act in acts {
+            let mut h = host(0, true, limits.clone());
+            // many values in the event make no more room
+            h.set_values(256);
+            for _ in 0..3 {
+                act(&mut h, big(10 << 10));
+            }
+            assert_eq!(h.finish().unwrap().len(), 3);
+            for _ in 0..8 {
+                act(&mut h, big(10 << 10));
+            }
+            assert!(exhausted(&h.finish().unwrap_err()));
+            // the next event starts at zero
+            act(&mut h, big(10 << 10));
+            assert_eq!(h.finish().unwrap().len(), 1);
+        }
+        // small on the wire, large in memory
+        let mut h = host(0, true, limits);
+        h.update("a", sample(Value::Array(vec![Value::Null; 8 << 10])));
+        assert!(exhausted(&h.finish().unwrap_err()));
     }
 
     #[test]

@@ -194,6 +194,11 @@ impl RuntimeServices {
         self
     }
 
+    #[cfg(test)]
+    pub(crate) fn io_mut(&mut self) -> &mut IoTable {
+        &mut self.io
+    }
+
     /// The instance of the last call may be gone, and a check does no I/O at all.
     fn acting(&mut self) -> Result<(), AppError> {
         self.sweep();

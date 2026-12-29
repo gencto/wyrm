@@ -1575,6 +1575,8 @@ impl Control {
             tmp,
             data: tmp.join("data"),
             asks: Vec::new(),
+            restored: None,
+            changed: BTreeSet::new(),
             plan: Plan {
                 by: by.to_owned(),
                 backup: format!("{} {}", c.manifest.site, c.manifest.created),
@@ -1588,7 +1590,7 @@ impl Control {
         if keys {
             st.key_files()?;
         }
-        st.wals(d, keys, self)?;
+        st.wals(d, keys)?;
         if st.has(SectionName::Dataflows) {
             st.artifacts()?;
         }
@@ -1605,6 +1607,10 @@ impl Control {
         }
         if st.has(SectionName::Packages) {
             st.packages(&self.registry(), d)?;
+        }
+        if let Some(restored) = &st.restored {
+            let open = super::params_reach::opened_by(restored, &self.registry(), &st.changed);
+            st.asks.extend(open);
         }
         if !st.asks.is_empty() && !accept {
             return Err(BrokerRestoreError::Asks { asks: st.asks });
@@ -1637,6 +1643,10 @@ struct Staging<'a> {
     data: PathBuf,
     /// What the backup brings that a person must have seen: refused without `accept`.
     asks: Vec<String>,
+    /// The registry of the backup, when it replaces this one.
+    restored: Option<Registry>,
+    /// Packages whose files here are not those of the backup.
+    changed: BTreeSet<String>,
     plan: Plan,
 }
 
@@ -1674,7 +1684,7 @@ impl Staging<'_> {
     /// replaced) with `control`; the flow store with `control` or
     /// `dataflows`. Each is read through with the key that will be in place
     /// and must hold every record the backup says it holds.
-    fn wals(&mut self, d: &Path, keys: bool, ctl: &Control) -> Result<(), BrokerRestoreError> {
+    fn wals(&mut self, d: &Path, keys: bool) -> Result<(), BrokerRestoreError> {
         let c = self.c;
         let key = c.key.as_ref();
         let (data, tmp) = (&self.data, self.tmp);
@@ -1728,8 +1738,7 @@ impl Staging<'_> {
                         store: name,
                         source,
                     })?;
-                let open = super::params_reach::opened_by(restored.state(), &ctl.registry());
-                self.asks.extend(open);
+                self.restored = Some(restored.state().clone());
             }
             self.plan.dirs.push(dir.to_owned());
         }
@@ -1906,6 +1915,7 @@ impl Staging<'_> {
                 p.version == def.version && packages::repack(&d.join(&rel)).is_ok_and(|z| z == zip)
             });
             if !here {
+                self.changed.insert(def.name.clone());
                 self.asks.extend(super::restore::package_asks(&checked));
             }
             let to = data.join(&rel);
@@ -3456,6 +3466,64 @@ mod tests {
         assert!(!d.join(PENDING).exists() && !d.join(PENDING_TMP).exists());
         stage(true).unwrap();
         assert!(d.join(PENDING).is_dir());
+    }
+
+    /// Review of PR 301: the registry of the backup says the same of a link as the one here, and the
+    /// backup brings other code for it: what the link has was not given to that code.
+    #[test]
+    fn other_code_for_a_link_of_a_replace_needs_accept() {
+        let ctl = exporting("restore-other-code");
+        let d = ctl.cfg.data_dir.clone();
+        let dir = d.join("packages/demo/1.0.0");
+        let manifest = format!(
+            r#"{{ "name": "demo", "version": "1.0.0", "wyrm_link": {}, "kind": "process",
+                 "entries": {{ "{}": "bin/run" }} }}"#,
+            wyrm_link_sdk::LINK_PROTOCOL,
+            packages::platform()
+        );
+        put(&dir, "wyrm-link.json", manifest.as_bytes());
+        put(&dir, "bin/run", b"#!/bin/sh\n");
+        let zip = packages::repack(&dir).unwrap();
+        let def = packages::unpack(&zip, &d.join("scratch"), "zip", 1)
+            .unwrap()
+            .def
+            .clone();
+        ctl.apply(Op::PutPackage(def)).unwrap();
+        let params = Value::Map(BTreeMap::from([(
+            "serial".to_owned(),
+            Value::from("bus=/dev/ttyUSB0"),
+        )]));
+        ctl.apply(Op::Install(LinkDef {
+            id: "a".into(),
+            driver: "pkg:demo".into(),
+            mode: Mode::Process,
+            params: crate::control::encode_params(&params).unwrap(),
+            token_hash: "x".into(),
+            rev: 1,
+            origin: Origin::Runtime,
+            created: 1,
+            display: None,
+            granted: None,
+            log_level: None,
+            grants: Vec::new(),
+        }))
+        .unwrap();
+        let sections = [SectionName::Control, SectionName::Packages];
+        let path = made(&ctl, "code.wyrm-backup", &sections);
+        let stage = || {
+            let mut r = format::Reader::open(&path, MAX_UPLOAD).unwrap();
+            let c = ctl.check_broker_backup(&mut r, None).unwrap();
+            ctl.stage_replace(&mut r, &c, &sections, false, "user:a")
+        };
+        stage().unwrap();
+        std::fs::remove_dir_all(d.join(PENDING)).unwrap();
+        put(&dir, "bin/run", b"#!/bin/sh\n# as installed here\n");
+        let e = stage().unwrap_err();
+        let BrokerRestoreError::Asks { asks } = &e else {
+            panic!("{e:?}")
+        };
+        assert_eq!(asks, &["link a: serial port bus=/dev/ttyUSB0"]);
+        assert!(!d.join(PENDING).exists());
     }
 
     /// Review 2026-11-16: a plan's sections are typed. One written as text then reads the

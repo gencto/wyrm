@@ -1346,6 +1346,7 @@ pub struct AppRunner {
     slot: Slot<AppWorld>,
     limits: Limits,
     live: Option<Live<AppWorld>>,
+    max_values: usize,
     live_sha: Option<String>,
     fuel_used: u64,
 }
@@ -1359,6 +1360,7 @@ impl AppRunner {
             slot,
             limits,
             live: None,
+            max_values: 1,
             live_sha: None,
             fuel_used: 0,
         }
@@ -1426,6 +1428,16 @@ impl AppRunner {
             generation,
         });
         self.live_sha = Some(art.sha.clone());
+        self.max_values = 1;
+        if self.is_v4() {
+            let n = self.call(host, |w, s| match w {
+                AppWorld::V4(x) => x.call_max_values(s),
+                _ => Ok(1),
+            })?;
+            self.max_values = usize::try_from(n)
+                .unwrap_or(usize::MAX)
+                .clamp(1, wyrm_link_api::MAX_VALUES);
+        }
         let r = self.call(host, |w, s| on_world!(w, s, |x| x.call_start(s, config)))?;
         Ok(r.map_err(|e| AppError::from_cbor(&e)))
     }
@@ -1517,13 +1529,9 @@ impl AppRunner {
         })
     }
 
-    /// Values one call takes: many since 0.4.0.
+    /// Values one call takes, as the instance said: 1 before 0.4.0.
     pub fn max_values(&self) -> usize {
-        if self.is_v4() {
-            wyrm_link_api::MAX_VALUES
-        } else {
-            1
-        }
+        self.max_values
     }
 
     fn is_v4(&self) -> bool {

@@ -106,6 +106,7 @@ impl App for Echo {
     const VERSION: &'static str = "0.1.0";
     const UDP: bool = true;
     const SERIAL: bool = true;
+    const VALUES: usize = 4;
 
     fn start(host: &mut dyn Host, config: Value) -> Result<Self, AppError> {
         host.declare_node("n", NodeMeta::number().writable(Writable::Write));

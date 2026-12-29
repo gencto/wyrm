@@ -401,6 +401,7 @@ fn watch_sees_the_end_of_a_connection() {
     std::io::Write::write_all(&mut far, b"hi").unwrap();
     let wait = Duration::from_secs(3);
     assert_eq!(b.ready.recv_timeout(wait).unwrap(), c.into());
+    assert!(b.s.take_ready(c.into()));
     assert_eq!(b.s.tcp_recv(c, 10, 1000).unwrap(), b"hi");
     b.s.watch(c.into()).unwrap();
     drop(far);
@@ -522,14 +523,134 @@ fn unread_input_is_bounded() {
 fn the_echo_of_our_own_bytes_goes() {
     let now = Instant::now();
     let mut r = Rx::default();
-    r.echo.extend(b"req");
+    r.expect(b"req");
     assert!(r.take_in(b"re", now) && r.take_in(b"qanswer", now));
     assert_eq!(r.buf.make_contiguous(), b"answer");
     // no echo comes: the answer is whole
     let mut r = Rx::default();
-    r.echo.extend(b"req");
+    r.expect(b"req");
     assert!(r.take_in(b"answer", now));
     assert_eq!(r.buf.make_contiguous(), b"answer");
+    // nor when the answer begins as the request did (Modbus: the address and the function)
+    let mut r = Rx::default();
+    r.expect(b"\x01\x03\x00\x10");
+    assert!(r.take_in(b"\x01\x03", now));
+    assert!(!r.something(), "not decided yet");
+    assert!(r.take_in(b"\x02\x00\x10", now));
+    assert_eq!(r.buf.make_contiguous(), b"\x01\x03\x02\x00\x10");
+}
+
+/// An answer that is no more than the head of the request: silence ends the wait for the rest.
+#[test]
+fn a_part_of_an_echo_is_an_answer() {
+    let (mut b, mut far) = port_bench();
+    let mut s = fast();
+    s.rs485 = Some(Rs485 {
+        echo: true,
+        ..Rs485::default()
+    });
+    let p = b.s.serial_open("meter", &s).unwrap();
+    let far = std::thread::spawn(move || {
+        let mut buf = [0u8; 4];
+        far.read_exact(&mut buf).unwrap();
+        far.write_all(b"re").unwrap();
+        far
+    });
+    b.s.serial_write(p, b"req!", 3000).unwrap();
+    assert_eq!(b.s.serial_recv(p, 10, 3000, 0).unwrap(), b"re");
+    drop(far.join().unwrap());
+}
+
+/// Review of PR 301: a change that failed half way leaves the device with some of the new
+/// settings, so the next one sets all of them.
+#[test]
+fn after_a_failed_change_all_settings_are_set() {
+    let (mut b, _far) = port_bench();
+    let p = b.s.serial_open("meter", &fast()).unwrap();
+    let port = |b: &mut Bench| b.s.io_mut().ports.get(&p.0).map(|p| (p.known, p.settings));
+    // a pseudo-terminal has no RTS: the last step fails, after the parity was set
+    let mut s = fast();
+    s.parity = Parity::Even;
+    s.rs485 = Some(Rs485 {
+        rts_when_sending: Some(true),
+        ..Rs485::default()
+    });
+    assert!(b.s.serial_configure(p, &s).is_err());
+    assert_eq!(port(&mut b), Some((false, fast())));
+}
+
+/// Review of PR 301: a guest that watches a ready handle in a loop fills nothing: one notice is
+/// under way for all of a link, and a handle waits for its turn once.
+#[test]
+fn notices_do_not_pile_up() {
+    let (p, port) = peer();
+    let mut b = udp(&format!("udp:127.0.0.1:{port}"));
+    let wait = Duration::from_secs(3);
+    let quiet = Duration::from_millis(100);
+    let ready = |b: &mut Bench| {
+        let s = b.s.udp_bind(&any()).unwrap();
+        let at = SocketAddr::new(LO, b.s.udp_local_addr(s).unwrap().1);
+        p.send_to(b"x", at).unwrap();
+        s
+    };
+    let one = ready(&mut b);
+    for n in 0..2_000 {
+        b.s.watch(one.into()).unwrap();
+        if n % 2 == 0 {
+            b.s.unwatch(one.into());
+        }
+    }
+    assert_eq!(b.ready.recv_timeout(wait).unwrap(), one.into());
+    // sockets that come and go: what waits goes with them
+    for _ in 0..200 {
+        let s = ready(&mut b);
+        b.s.watch(s.into()).unwrap();
+        std::thread::sleep(Duration::from_micros(200));
+        b.s.udp_close(s);
+    }
+    let two = ready(&mut b);
+    b.s.watch(two.into()).unwrap();
+    assert!(b.ready.recv_timeout(quiet).is_err(), "one at a time");
+    assert_eq!(b.s.io_mut().waiting(), 1);
+    // delivered to nobody (`unwatch`), it still makes room for the next
+    b.s.unwatch(one.into());
+    assert!(!b.s.take_ready(one.into()));
+    assert_eq!(b.ready.recv_timeout(wait).unwrap(), two.into());
+    assert!(b.s.take_ready(two.into()));
+    assert!(b.ready.recv_timeout(quiet).is_err());
+    // a notice the runtime dropped with the instance does not hold up the next instance's
+    b.s.watch(two.into()).unwrap();
+    assert_eq!(b.ready.recv_timeout(wait).unwrap(), two.into());
+    b.s.close_all();
+    let three = ready(&mut b);
+    b.s.watch(three.into()).unwrap();
+    assert_eq!(b.ready.recv_timeout(wait).unwrap(), three.into());
+}
+
+/// The same for a port with bytes that nobody reads.
+#[test]
+fn a_port_with_unread_bytes_tells_once() {
+    let (mut b, mut far) = port_bench();
+    let p = b.s.serial_open("meter", &fast()).unwrap();
+    b.s.watch(p.into()).unwrap();
+    far.write_all(b"unread").unwrap();
+    assert_eq!(
+        b.ready.recv_timeout(Duration::from_secs(3)).unwrap(),
+        p.into()
+    );
+    for _ in 0..2_000 {
+        b.s.watch(p.into()).unwrap();
+        b.s.unwatch(p.into());
+        b.s.watch(p.into()).unwrap();
+    }
+    assert!(b.ready.try_recv().is_err());
+    assert_eq!(b.s.io_mut().waiting(), 0);
+    assert!(b.s.take_ready(p.into()));
+    b.s.watch(p.into()).unwrap();
+    assert_eq!(
+        b.ready.recv_timeout(Duration::from_secs(3)).unwrap(),
+        p.into()
+    );
 }
 
 #[test]

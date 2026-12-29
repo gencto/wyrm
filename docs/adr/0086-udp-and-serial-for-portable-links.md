@@ -760,10 +760,10 @@ native engine, the process form and the WASM engine use one table of sockets and
 | The error of `serial.open` names the path | The app's error names the port, the log of the broker names the path | The app is not told the path |
 | `join` needs an entry for the group | Yes, and the entry does not cover the senders: members of a group send from their own addresses, so an app also needs the subnet, as `udp:10.0.5.0/24:3671` | A group entry that lets everyone send would undo the sender filter |
 | `recv` of a serial port waits `timeout-ms` | It is the wait for the first character. A line that is not silent when the call ends gives `timeout`, and what came stays | A frame at 300 baud is longer than any useful wait for its start |
-| Several values in one event | At most 256 values and 64 KiB. The runtime starts with one and doubles while the calls are quick (1/16 of `call_ms`) | An app that waits for the network for each value keeps its whole call for one. An instance may have 1 MiB of memory |
+| Several values in one event | The app says how many it takes: `App::VALUES`, export `max-values`, 1 by default, at most 256. One event has at most 64 KiB of values | All values of a call share its `call_ms` and are lost with it, so an app that waits for the network for each value must get one at a time. The host cannot tell such an app from one that answers many values with one request; the app can |
 | `on-check` | All I/O is refused in it (`not_supported`), and its effects are dropped | A check does nothing |
 | Counted drops are on the link's status | The attribute `udp_dropped` on the root of the link, written at most each 10 s | A flood must not become a flood of writes |
-| A broker backup | What its links may do and what their params open beyond the links here is shown and needs `accept`: grants, and the network entries and serial ports in their params | The backup says it itself |
+| A broker backup | What its links may do and what their params open beyond the links here is shown and needs `accept`: grants, and the network entries and serial ports in their params. A link counts as the same only with the same package and the same files of it | The backup says it itself |
 
 **The number in `serial`.** It is what the package asks for: the install shows it, an update that
 raises it asks again, and a component that imports `serial` without it is refused on every way in. The
@@ -773,6 +773,14 @@ decided it, and a manifest cannot name one.
 
 **Bounds on what an app says.** A name of a host or a port has at most 255 bytes, an address of a
 component 64, a line of the log 4 096 (the rest is cut); an error repeats at most 256 bytes of a key.
+The commands of one event hold at most 32 MiB in memory beside one store's worth of writes, whatever
+number of values it carries. One notice of readiness is under way for all of a link; a handle waits
+for its turn once, and not after it is closed. So `watch` in a loop costs the host nothing.
+
+**Echo.** `echo` says that the adapter echoes. The host holds our own bytes back until all came and
+then drops them. A part of them that nothing follows for 50 ms, or that something else follows, was an
+answer and goes to the app. An answer that repeats the whole request (Modbus function 5 or 6) cannot be
+told from an echo, so `echo` is wrong for an adapter without one.
 
 **What breaks.**
 
@@ -782,6 +790,10 @@ component 64, a line of the log 4 096 (the rest is cut); an error repeats at mos
 - `udp:<port>` in `net` was a host with the name `udp`. It is refused.
 - `Event::Value` of an engine is `Event::Values`, and `GuestHost` has a type parameter.
 - `install_backup` and `restore_apply` ask for `accept` in more cases (the last row above).
+
+**Known limits.** Values of a subscription that the app ends inside `on_values` are still in that call.
+Closing a watched handle waits until its copy is closed: microseconds, at most 1 s when the runtime
+hangs.
 
 **Not measured:** the size of the serial library in the broker, real adapters (a pseudo-terminal has no
 timing), the turn of RTS on a line, and Windows.

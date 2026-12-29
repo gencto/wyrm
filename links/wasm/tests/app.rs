@@ -987,3 +987,35 @@ fn an_app_component_is_told_by_its_exports() {
     );
     assert_eq!(wyrm_link_wasm::package_world("missing"), None);
 }
+
+/// `App::VALUES` is what the host hears from the component.
+#[test]
+fn a_component_says_how_many_values_it_takes() {
+    use wyrm_link_api::buffer::{BufferHost, Counts, Limits};
+    use wyrm_link_portable::{services::RuntimeServices, store::Store};
+    let Some(bytes) = component("a_component_says_how_many_values_it_takes") else {
+        return;
+    };
+    let art = wyrm_wasm_host::Host::new().unwrap().load(bytes).unwrap();
+    let mut r = wyrm_wasm_host::AppRunner::new(
+        wyrm_wasm_host::Slot::new(art),
+        wyrm_wasm_host::Limits::app(16, 2_000),
+    );
+    assert_eq!(r.max_values(), 1, "before the start");
+    let services = RuntimeServices::new(
+        std::sync::Arc::new(std::sync::Mutex::new(Store::none())),
+        Vec::new(),
+        Default::default(),
+        Default::default(),
+    );
+    let mut host = BufferHost::new(
+        Box::new(services),
+        Limits::default(),
+        Counts::default(),
+        1,
+        "wy/s".into(),
+    );
+    // an empty map
+    let _ = r.start(&mut host, &[0xa0]).unwrap();
+    assert_eq!(r.max_values(), 4);
+}

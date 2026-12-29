@@ -1806,6 +1806,7 @@ impl Admin {
         let ctl = &self.ctl;
         let accept = opts.accept;
         let def = unpacked.def.clone();
+        let note = unpacked.note.clone();
         let name = def.name.clone();
         let root = ctl.packages_root();
         let changes_state = !unpacked.reads_state.contains(&old.state());
@@ -1924,6 +1925,9 @@ impl Admin {
             debug!(package = %name, "values after the update: {e}");
         }
         let mut m = format!("package {name} {} → {}", old.version, def.version);
+        if let Some(n) = note {
+            m.push_str(&format!("; {n}"));
+        }
         let hot = self
             .links_on_new_version(&links, &def, app, sub, &mut m)
             .await;

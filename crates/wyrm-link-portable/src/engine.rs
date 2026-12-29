@@ -80,8 +80,8 @@ pub trait Engine: Send + 'static {
         host: &mut BufferHost,
         ev: Event,
     ) -> Result<Result<Option<Value>, AppError>, Fault>;
-    /// Values the code that runs now takes in one call, at most `wyrm_link_api::MAX_VALUES`. 1: an
-    /// old component, which gets one call per value.
+    /// Values the code that runs now takes in one call (`App::VALUES`); the runtime keeps to 1 to
+    /// `wyrm_link_api::MAX_VALUES`.
     fn max_values(&self) -> usize {
         1
     }

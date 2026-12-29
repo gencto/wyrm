@@ -342,6 +342,10 @@ pub trait App: Sized {
     /// The app uses serial ports ([`Host::serial_open`] and the calls after it), as
     /// [`Self::UDP`]. A package whose component imports `wyrm:io/serial` must ask for ports.
     const SERIAL: bool = false;
+    /// Most values of one [`Self::on_values`], at most [`MAX_VALUES`]. All values of a call share its
+    /// time and go with it when it fails, so an app that waits for the network for each value stays
+    /// at 1. An app that answers many with one piece of work says how many it takes.
+    const VALUES: usize = 1;
 
     fn start(host: &mut dyn Host, config: Value) -> Result<Self, AppError>;
     fn on_set(
@@ -376,9 +380,10 @@ pub trait App: Sized {
     }
     fn on_timer(&mut self, _host: &mut dyn Host, _timer: TimerId) {}
     fn on_value(&mut self, _host: &mut dyn Host, _sub: SubId, _key: &str, _sample: Sample) {}
-    /// The values that wait, in the order they came, at most [`MAX_VALUES`]: one call in place of
+    /// The values that wait, in the order they came, at most [`Self::VALUES`]: one call in place of
     /// one [`Self::on_value`] each. An app that answers a burst with one piece of work
-    /// implements this one; the default calls `on_value` for each.
+    /// implements this one; the default calls `on_value` for each. Values of a subscription that
+    /// the app ends in this call are still among them.
     fn on_values(&mut self, host: &mut dyn Host, values: Vec<(SubId, String, Sample)>) {
         for (sub, key, sample) in values {
             self.on_value(host, sub, &key, sample);
@@ -630,7 +635,7 @@ pub fn no_serial() -> AppError {
     )
 }
 
-/// Most values of one [`App::on_values`].
+/// Most values of one [`App::on_values`], whatever [`App::VALUES`] says.
 pub const MAX_VALUES: usize = 256;
 /// Most bytes of values that wait for one [`App::on_values`]: a value more than that comes alone. An
 /// instance may have 1 MiB of memory for all it does.

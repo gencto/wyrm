@@ -5,7 +5,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use wyrm_core::{Status, Value};
 use wyrm_link_api::buffer::BufferHost;
-use wyrm_link_api::{App, AppError, Host, MAX_VALUES};
+use wyrm_link_api::{App, AppError, Host};
 use wyrm_link_sdk::{LinkCtx, LinkError};
 
 use crate::engine::{Engine, Event, Fault, MakeEngine};
@@ -119,7 +119,7 @@ impl<A: App + Send + 'static> Engine for NativeEngine<A> {
     }
 
     fn max_values(&self) -> usize {
-        MAX_VALUES
+        A::VALUES
     }
 
     fn reset(&mut self) {

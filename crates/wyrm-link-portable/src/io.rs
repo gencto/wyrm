@@ -34,6 +34,8 @@ pub const MAX_SERIAL_BYTES: usize = 64 << 10;
 const MAX_ANSWERS: usize = 64;
 /// Datagrams of strangers that one `udp_recv` drops without waiting. The rest waits for the next.
 const MAX_DROPS: usize = 1024;
+/// After a part of our own bytes: longer than an adapter holds the next ones back.
+const ECHO_WAIT: Duration = Duration::from_millis(50);
 /// A closed port is free again when its reader is gone; it always is within this.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
 
@@ -126,9 +128,65 @@ impl IoSetup {
     }
 }
 
+/// The notices of readiness of one link on their way to the app: one at a time. A handle waits for
+/// its turn once at most, however often the app watches it, and not at all once it is closed, so
+/// what is held is never more than the open handles.
+struct Notices {
+    send: ReadyFn,
+    turn: Mutex<Turn>,
+}
+
+#[derive(Default)]
+struct Turn {
+    /// Sent, and not delivered yet. It stays so when the app takes its watch back.
+    sent: Option<Handle>,
+    next: VecDeque<Handle>,
+}
+
+impl Notices {
+    fn tell(&self, h: Handle) {
+        let mut t = lock(&self.turn);
+        match t.sent {
+            None => {
+                t.sent = Some(h);
+                (self.send)(h);
+            }
+            Some(s) if s == h || t.next.contains(&h) => {}
+            Some(_) => t.next.push_back(h),
+        }
+    }
+
+    /// `h` has a notice under way or waiting.
+    fn told(&self, h: Handle) -> bool {
+        let t = lock(&self.turn);
+        t.sent == Some(h) || t.next.contains(&h)
+    }
+
+    fn drop_waiting(&self, h: Handle) {
+        lock(&self.turn).next.retain(|n| *n != h);
+    }
+
+    /// The notice of `h` arrived: the next one goes. One from before [`Self::clear`] changes nothing.
+    fn delivered(&self, h: Handle) {
+        let mut t = lock(&self.turn);
+        if t.sent == Some(h) {
+            t.sent = t.next.pop_front();
+            if let Some(n) = t.sent {
+                (self.send)(n);
+            }
+        }
+    }
+
+    /// The instance is gone, and the runtime may have dropped the notice under way with it.
+    fn clear(&self) {
+        *lock(&self.turn) = Turn::default();
+    }
+}
+
 /// The sockets, ports and watches of one link.
 pub(crate) struct IoTable {
     setup: IoSetup,
+    notices: Option<Arc<Notices>>,
     /// The runtime's reactor: it reports readiness and reads the ports.
     rt: Option<tokio::runtime::Handle>,
     next: u32,
@@ -212,12 +270,14 @@ struct Rx {
     buf: VecDeque<u8>,
     /// When the last byte came.
     last: Option<Instant>,
-    /// Our own bytes, expected back from an adapter that echoes.
-    echo: VecDeque<u8>,
+    /// Our own bytes, expected back from an adapter that echoes, and how many of them came. Those are
+    /// held until all came: only a whole echo is dropped.
+    echo: Vec<u8>,
+    came: usize,
     /// The reader ended.
     error: Option<AppError>,
     /// Tell when something is there.
-    tell: Option<ReadyFn>,
+    tell: Option<Arc<Notices>>,
 }
 
 impl Rx {
@@ -229,14 +289,17 @@ impl Rx {
     fn take_in(&mut self, data: &[u8], now: Instant) -> bool {
         self.last = Some(now);
         for b in data {
-            match self.echo.front() {
+            match self.echo.get(self.came) {
                 Some(e) if e == b => {
-                    self.echo.pop_front();
+                    self.came += 1;
+                    if self.came == self.echo.len() {
+                        self.expect(&[]);
+                    }
                 }
                 other => {
                     // not what we sent: another sender, or no echo at all
                     if other.is_some() {
-                        self.echo.clear();
+                        self.no_echo();
                     }
                     if self.buf.len() >= MAX_SERIAL_BYTES {
                         return false;
@@ -248,7 +311,22 @@ impl Rx {
         true
     }
 
+    /// `sent` goes out: its echo may come back.
+    fn expect(&mut self, sent: &[u8]) {
+        self.echo.clear();
+        self.echo.extend_from_slice(sent);
+        self.came = 0;
+    }
+
+    /// What came as the echo was none: the app gets it.
+    fn no_echo(&mut self) {
+        let came = self.echo.get(..self.came).unwrap_or_default();
+        self.buf.extend(came);
+        self.expect(&[]);
+    }
+
     fn fail(&mut self, e: AppError) {
+        self.no_echo();
         self.error.get_or_insert(e);
     }
 }
@@ -258,6 +336,8 @@ type Shared = Arc<(Mutex<Rx>, Condvar)>;
 struct Port {
     tty: TTYPort,
     settings: SerialSettings,
+    /// The device has `settings`: not so after a change that failed half way.
+    known: bool,
     rx: Shared,
     reader: AbortHandle,
     /// Ends when the reader has dropped its side of the port.
@@ -508,12 +588,16 @@ struct Side {
 async fn read_port(mut side: Side, rx: Shared, h: Handle) {
     let mut chunk = [0u8; 4096];
     loop {
-        let got = side.port.read(&mut chunk).await;
+        let part = lock(&rx.0).came > 0;
+        // the rest of an echo comes at once; without it this was an answer that begins the same
+        let wait = if part { ECHO_WAIT } else { Duration::MAX };
+        let got = tokio::time::timeout(wait, side.port.read(&mut chunk)).await;
         let now = Instant::now();
         let mut r = lock(&rx.0);
         match got {
-            Ok(0) => r.fail(err(Status::Disconnected, "the serial port is gone")),
-            Ok(n) => {
+            Err(_elapsed) => r.no_echo(),
+            Ok(Ok(0)) => r.fail(err(Status::Disconnected, "the serial port is gone")),
+            Ok(Ok(n)) => {
                 if !r.take_in(chunk.get(..n).unwrap_or_default(), now) {
                     r.buf.clear();
                     r.fail(err(
@@ -522,15 +606,17 @@ async fn read_port(mut side: Side, rx: Shared, h: Handle) {
                     ));
                 }
             }
-            Err(e) => r.fail(err(Status::Disconnected, format!("serial read: {e}"))),
+            Ok(Err(e)) => r.fail(err(Status::Disconnected, format!("serial read: {e}"))),
         }
         let end = r.error.is_some();
-        let tell = if r.something() { r.tell.take() } else { None };
+        if r.something() {
+            // with the lock: who ends this watch gets no notice of it afterwards
+            if let Some(t) = r.tell.take() {
+                t.tell(h);
+            }
+        }
         drop(r);
         rx.1.notify_all();
-        if let Some(t) = tell {
-            t(h);
-        }
         if end {
             return;
         }
@@ -569,8 +655,15 @@ fn of_a_peer(e: &std::io::Error) -> bool {
 
 impl IoTable {
     pub(crate) fn new(setup: IoSetup) -> Self {
+        let notices = setup.ready.clone().map(|send| {
+            Arc::new(Notices {
+                send,
+                turn: Mutex::default(),
+            })
+        });
         Self {
             setup,
+            notices,
             rt: tokio::runtime::Handle::try_current().ok(),
             next: 0,
             socks: HashMap::new(),
@@ -598,6 +691,9 @@ impl IoTable {
         self.socks.clear();
         self.ports.clear();
         self.answers.clear();
+        if let Some(n) = &self.notices {
+            n.clear();
+        }
     }
 
     /// Room for one more handle beside `conns` connections.
@@ -1029,6 +1125,7 @@ impl IoTable {
             Port {
                 tty,
                 settings: *s,
+                known: true,
                 rx,
                 reader,
                 gone,
@@ -1045,27 +1142,30 @@ impl IoTable {
     ) -> Result<(), AppError> {
         let port = self.port(p)?;
         check_settings(s)?;
-        let (old, tty) = (port.settings, &mut port.tty);
+        let known = std::mem::replace(&mut port.known, false);
+        let old = Some(port.settings).filter(|_| known);
+        let tty = &mut port.tty;
         let set = |r: serialport::Result<()>| r.map_err(|e| serial_error("settings", &e));
-        if old.baud != s.baud {
+        if old.map(|o| o.baud) != Some(s.baud) {
             set(tty.set_baud_rate(s.baud))?;
         }
-        if old.data_bits != s.data_bits {
+        if old.map(|o| o.data_bits) != Some(s.data_bits) {
             set(tty.set_data_bits(data_bits(s.data_bits)))?;
         }
-        if old.parity != s.parity {
+        if old.map(|o| o.parity) != Some(s.parity) {
             set(tty.set_parity(parity(s.parity)))?;
         }
-        if old.stop_bits != s.stop_bits {
+        if old.map(|o| o.stop_bits) != Some(s.stop_bits) {
             set(tty.set_stop_bits(stop_bits(s.stop_bits)))?;
         }
-        if old.flow != s.flow {
+        if old.map(|o| o.flow) != Some(s.flow) {
             set(tty.set_flow_control(flow(s.flow)))?;
         }
         if let Some(level) = s.rs485.and_then(|r| r.rts_when_sending) {
             tty.set_rts(!level)?;
         }
         port.settings = *s;
+        port.known = true;
         Ok(())
     }
 
@@ -1109,9 +1209,9 @@ impl IoTable {
                     .unwrap_or_else(|p| p.into_inner())
                     .0;
             }
-            r.echo.clear();
+            r.no_echo();
             if port.settings.rs485.is_some_and(|x: Rs485| x.echo) {
-                r.echo.extend(data);
+                r.expect(data);
             }
         }
         let sent = send_on(&mut port.tty, &port.settings, data, end);
@@ -1188,7 +1288,9 @@ impl IoTable {
             .clear(what)
             .map_err(|e| serial_error("clear", &e))?;
         if input {
-            lock(&port.rx.0).buf.clear();
+            let mut r = lock(&port.rx.0);
+            r.no_echo();
+            r.buf.clear();
         }
         Ok(())
     }
@@ -1261,33 +1363,43 @@ impl IoTable {
         h: Handle,
         conn: Option<(&TcpStream, bool)>,
     ) -> Result<(), AppError> {
-        let (Some(ready), Some(rt)) = (self.setup.ready.clone(), self.rt.clone()) else {
+        let (Some(notices), Some(rt)) = (self.notices.clone(), self.rt.clone()) else {
             return Err(err(Status::NotSupported, "watch: this host has none"));
         };
-        // an earlier watch of the same handle ends here
-        self.unwatch(h);
+        let open = conn.is_some() || self.socks.contains_key(&h.0) || self.ports.contains_key(&h.0);
+        if !open {
+            return Err(err(Status::NotFound, format!("no handle {}", h.0)));
+        }
+        if notices.told(h) {
+            // its notice is on the way; the task that told it, if any, has ended
+            self.watches.entry(h.0).or_insert(None);
+            return Ok(());
+        }
         if let Some(port) = self.ports.get(&h.0) {
             let mut r = lock(&port.rx.0);
             let now = r.something();
-            if !now {
-                r.tell = Some(ready.clone());
-            }
+            r.tell = (!now).then(|| notices.clone());
             drop(r);
             self.watches.insert(h.0, None);
             if now {
-                ready(h);
+                notices.tell(h);
             }
             return Ok(());
         }
-        // registered anew each time, so what came before is seen
+        if let Some((_, true)) = conn {
+            self.unwatch(h);
+            self.watches.insert(h.0, None);
+            notices.tell(h);
+            return Ok(());
+        }
+        if self.watches.contains_key(&h.0) {
+            // its task waits, or has told it just now
+            return Ok(());
+        }
+        // registered anew, so what came before is seen
         let _in = rt.enter();
         let seen = match (conn, self.socks.get(&h.0)) {
-            (Some((_, true)), _) => {
-                self.watches.insert(h.0, None);
-                ready(h);
-                return Ok(());
-            }
-            (Some((c, false)), _) => Seen::tcp(c),
+            (Some((c, _)), _) => Seen::tcp(c),
             (None, Some(s)) => Seen::udp(&s.s),
             (None, None) => return Err(err(Status::NotFound, format!("no handle {}", h.0))),
         }
@@ -1300,12 +1412,21 @@ impl IoTable {
                 if let Err(e) = held.0.readable().await {
                     debug!("watch: {e}");
                 }
+                // before that word: who ended this watch gets no notice of it afterwards
+                notices.tell(h);
                 drop(held);
-                ready(h);
             })
             .abort_handle();
         self.watches.insert(h.0, Some(Waiter { task, gone }));
         Ok(())
+    }
+
+    /// Notices that wait for their turn.
+    #[cfg(test)]
+    fn waiting(&self) -> usize {
+        self.notices
+            .as_ref()
+            .map_or(0, |n| lock(&n.turn).next.len())
     }
 
     pub(crate) fn unwatch(&mut self, h: Handle) {
@@ -1313,10 +1434,18 @@ impl IoTable {
         if let Some(p) = self.ports.get(&h.0) {
             lock(&p.rx.0).tell = None;
         }
+        if let Some(n) = &self.notices {
+            n.drop_waiting(h);
+        }
     }
 
+    /// The notice of `h` is about to be given to the app: `false` when it does not watch `h` any more.
     pub(crate) fn take_ready(&mut self, h: Handle) -> bool {
-        self.watches.remove(&h.0).is_some()
+        let watched = self.watches.remove(&h.0).is_some();
+        if let Some(n) = &self.notices {
+            n.delivered(h);
+        }
+        watched
     }
 }
 

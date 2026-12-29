@@ -107,7 +107,8 @@ pub struct Rs485 {
     pub before_us: u32,
     /// From the last character to turning RTS back.
     pub after_us: u32,
-    /// The adapter echoes: the host drops our own bytes.
+    /// The adapter echoes, so our own bytes come back: the host drops them when all came. Not for an
+    /// adapter without echo, where an answer that repeats the request would be dropped.
     pub echo: bool,
 }
 

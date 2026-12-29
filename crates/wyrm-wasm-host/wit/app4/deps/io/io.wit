@@ -72,7 +72,7 @@ interface serial {
     rts-when-sending: option<bool>,        // none: the adapter turns the line by itself
     before-us: u32,                        // RTS set until the first character
     after-us: u32,                         // last character until RTS is turned back
-    echo: bool,                            // the adapter echoes: the host drops our own bytes
+    echo: bool,                            // the adapter echoes: the host drops our bytes once all came back
   }
   record settings {
     baud: u32,

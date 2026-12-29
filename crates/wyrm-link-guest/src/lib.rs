@@ -71,6 +71,9 @@ macro_rules! export {
             struct __WyrmGuest;
 
             impl $crate::bindings::Guest for __WyrmGuest {
+                fn max_values() -> u32 {
+                    $crate::__private::max_values::<$app>()
+                }
                 fn start(
                     config: ::std::vec::Vec<u8>,
                 ) -> ::core::result::Result<(), ::std::vec::Vec<u8>> {
@@ -579,6 +582,10 @@ pub mod __private {
     ) -> Result<(), Vec<u8>> {
         run_on_check(slot, &mut GuestHost::<A>::new(), path, action, args, who)
             .map_err(|e| e.to_cbor())
+    }
+
+    pub fn max_values<A: App>() -> u32 {
+        u32::try_from(A::VALUES).unwrap_or(u32::MAX)
     }
 
     pub fn on_values<A: App>(slot: &'static Slot<A>, values: Vec<(u64, String, Vec<u8>)>) {
