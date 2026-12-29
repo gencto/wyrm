@@ -106,15 +106,16 @@ async fn state(env: &Env, id: &str, want: &str) {
     .await;
 }
 
-/// `sys/links/<id>/isolation`: the level and the node.
-async fn isolation(env: &Env, id: &str) -> (Level, NodeMeta) {
+/// The node `sys/links/<id>/isolation` once it is `want`: it follows a start a moment later.
+async fn isolation(env: &Env, id: &str, want: Level) -> NodeMeta {
     let node = format!("wy/{SITE}/sys/links/{id}/isolation");
     eventually("the isolation node", 30, || async {
         let c = client_now(env).await?;
         let Value::UInt(n) = last_val(&c, &node).await? else {
             panic!("no enum")
         };
-        Some((Level::ALL[n as usize], c.meta(&node).await.ok()?))
+        let meta = c.meta(&node).await.ok()?;
+        (Level::ALL[n as usize] == want).then_some(meta)
     })
     .await
 }
@@ -192,10 +193,9 @@ async fn a_link_reaches_its_own_files_only() {
     let env = broker(&base, "").await;
     state(&env, "probe", "connected").await;
     state(&env, "other", "connected").await;
-    let (shown, meta) = isolation(&env, "probe").await;
-    assert_eq!(shown, level);
+    let meta = isolation(&env, "probe", level).await;
     assert_eq!(attr(&meta, "grants"), Some(Value::Array(Vec::new())));
-    let (_, meta) = isolation(&env, "other").await;
+    let meta = isolation(&env, "other", level).await;
     assert_eq!(
         attr(&meta, "grants"),
         Some(names(&["serial ports of this host", "binding a TCP port"]))
@@ -338,8 +338,7 @@ async fn with_the_switch_off_it_reads_the_key() {
     let base = temp_dir("isolation-off");
     let env = broker(&base, r#"link_isolation: { mode: "off" }"#).await;
     state(&env, "probe", "connected").await;
-    let (level, meta) = isolation(&env, "probe").await;
-    assert_eq!(level, Level::None);
+    let meta = isolation(&env, "probe", Level::None).await;
     let why = format!("{:?}", attr(&meta, "reason"));
     assert!(why.contains("mode is off"), "{why}");
     let asks = Asks::new(&base);
@@ -364,8 +363,7 @@ async fn a_required_level_holds_the_link_not_the_broker() {
     );
     let env = broker(&base, &extra).await;
     state(&env, "probe", "failed").await;
-    let (shown, meta) = isolation(&env, "probe").await;
-    assert_eq!(shown, Level::None);
+    let meta = isolation(&env, "probe", Level::None).await;
     let why = format!("{:?}", attr(&meta, "reason"));
     let not_running = eventually("sys/not_running", 20, || async {
         let c = client_now(&env).await?;
@@ -394,7 +392,7 @@ async fn a_required_level_holds_the_link_not_the_broker() {
     let extra = extra.replace(r#"mode: "required""#, r#"mode: "best_effort""#);
     let env = broker(&base, &extra).await;
     state(&env, "probe", "connected").await;
-    assert_eq!(isolation(&env, "probe").await.0, Level::None);
+    isolation(&env, "probe", Level::None).await;
     env.stop().await;
     let _ = std::fs::remove_dir_all(&base);
 }
