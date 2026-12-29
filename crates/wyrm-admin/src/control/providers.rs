@@ -792,8 +792,8 @@ impl Control {
         out
     }
 
-    /// What should run here and cannot for want of a package, by id, and what to do: the
-    /// broker's own apps and the links that nobody stopped.
+    /// What should run here and cannot, by id, and what to do: the broker's own apps and the
+    /// links that nobody stopped, for want of a package, or a process that is not started.
     pub(super) fn not_running(&self) -> BTreeMap<String, String> {
         let dir = self.cfg.data_dir.join(PACKAGE_FILES);
         let mut out = BTreeMap::new();
@@ -808,9 +808,12 @@ impl Control {
             if d.mode == Mode::External || reg.stopped.contains(&d.id) {
                 continue;
             }
-            if let Err(e) = self.require_package(&d.driver) {
-                out.insert(d.id.clone(), e.message);
-            }
+            let why = match self.require_package(&d.driver) {
+                Err(e) => Some(e.message),
+                Ok(()) if d.mode == Mode::Process => self.process_fault(&d.id),
+                Ok(()) => None,
+            };
+            out.extend(why.map(|w| (d.id.clone(), w)));
         }
         out
     }
@@ -1092,8 +1095,11 @@ impl Control {
         // as they are now: the new version may have brought grants
         let reg = self.registry();
         let now = links.iter().filter_map(|l| reg.links.get(&l.id));
-        for spec in now.filter_map(|l| self.proc_spec(l)) {
-            self.supervisor.start(spec);
+        for l in now {
+            match self.proc_spec(l) {
+                Ok(spec) => self.supervisor.start(spec),
+                Err(e) => warn!(link = %l.id, "not started: {}", e.message),
+            }
         }
     }
 

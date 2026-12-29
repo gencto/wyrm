@@ -31,6 +31,7 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
     let mut connected: HashSet<String> = HashSet::new();
     let mut shown: HashMap<String, usize> = HashMap::new();
     let mut told: Option<BTreeMap<String, String>> = None;
+    let mut isolation: HashMap<String, isolated::Shown> = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(250));
     // samples were dropped and the tokens are not read again yet: tried on
     // every tick until a read answers
@@ -99,6 +100,13 @@ pub(super) async fn watch_states(ctl: Arc<Control>, ctx: LinkCtx, embedded: Runn
                     Some(ProcState::Failed) => LinkState::Failed,
                 },
             };
+            if def.mode == Mode::Process {
+                let now = isolated::Shown::of(&ctl, def);
+                let before = isolation.get(&def.id);
+                if before != Some(&now) && now.show(&ctx, &def.id, before).await.is_ok() {
+                    isolation.insert(def.id.clone(), now);
+                }
+            }
             let idx = state.index();
             if shown.get(&def.id) != Some(&idx) {
                 let path = format!("links/{}/state", def.id);
@@ -265,6 +273,7 @@ impl Admin {
         if def.mode != Mode::External && !process_package {
             self.ctl.host.validate(&def.driver, &params)?;
         }
+        self.ctl.check_roots(&self.ctl.host_grants(&def), &params)?;
         let old_params = decode_params(&def.params);
         let drops_key =
             def.driver == AGENT_DRIVER && !agent_keys_to_drop(&old_params, &params).is_empty();
@@ -521,6 +530,7 @@ impl Admin {
         self.ctx.remove_node(&format!("links/{id}")).await?;
         updates::publish_count(&self.ctx, &self.ctl).await;
         self.ctl.supervisor.forget_log(id);
+        self.ctl.held.forget(id);
         if let Some(lc) = crate::logs::global() {
             let _ = lc.set_link_level(id, None);
         }
@@ -745,10 +755,10 @@ fn hello_keys(keys: &[wyrm_link_sdk::LimitedKey]) -> (Vec<Value>, Vec<Value>, Ve
 /// What starts and stops a link. It holds nothing of the responder, so its work runs in a task
 /// of its own ([`to_the_end`]).
 #[derive(Clone)]
-struct Lifecycle {
-    ctl: Arc<Control>,
-    embedded: Running,
-    ctx: LinkCtx,
+pub(super) struct Lifecycle {
+    pub(super) ctl: Arc<Control>,
+    pub(super) embedded: Running,
+    pub(super) ctx: LinkCtx,
 }
 
 impl Lifecycle {
@@ -769,11 +779,7 @@ impl Lifecycle {
         match def.mode {
             Mode::Embedded => self.embedded.start(&self.ctl, &self.ctx, &def).await?,
             Mode::Process => {
-                let spec = self
-                    .ctl
-                    .proc_spec_off(&def)
-                    .await
-                    .ok_or_else(|| LinkError::not_supported("no tls listener"))?;
+                let spec = self.ctl.proc_spec_off(&def).await?;
                 self.ctl.supervisor.start(spec);
             }
             Mode::External => return Err(LinkError::not_supported("external links run elsewhere")),
@@ -782,14 +788,14 @@ impl Lifecycle {
         Ok(())
     }
 
-    async fn resume(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
+    pub(super) async fn resume(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
         if self.ctl.registry().stopped.contains(id) {
             return Ok(());
         }
         self.start(id, sub).await
     }
 
-    async fn stop(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
+    pub(super) async fn stop(&self, id: &str, sub: &str) -> wyrm_link_sdk::Result<()> {
         let def = self.def(id)?;
         match def.mode {
             Mode::Embedded => self.embedded.stop(id).await,

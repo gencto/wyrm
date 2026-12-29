@@ -458,7 +458,10 @@ fn rights_asked(
             asks.insert(format!("{} on {}", g.perm.name(), g.path));
         }
         asks.extend(net.into_iter().map(|e| format!("network {e}")));
-        asks.extend(super::host_grants::beyond(def, l.host.as_ref()).in_words());
+        let host = super::host_grants::beyond(def, l.host.as_ref());
+        if !host.is_empty() {
+            asks.extend(super::host_grants::with_more(l, &host));
+        }
     }
     asks
 }

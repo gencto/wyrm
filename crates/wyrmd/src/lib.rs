@@ -12,6 +12,7 @@ pub mod announce;
 pub mod arbiter;
 pub mod cli;
 pub mod gateway_tls;
+mod isolation;
 mod link_exec;
 mod rejoin;
 pub mod selfcheck;

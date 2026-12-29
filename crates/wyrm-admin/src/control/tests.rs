@@ -286,6 +286,7 @@ fn control_on(
         link_exe: std::path::PathBuf::from("wyrmd"),
         max_restarts: 0,
         link_limits: Default::default(),
+        isolation: Default::default(),
         per_link_router_rules: false,
         anchor_dir: None,
         anchor_init: false,

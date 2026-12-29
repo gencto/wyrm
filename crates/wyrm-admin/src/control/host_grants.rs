@@ -60,6 +60,59 @@ pub(super) fn beyond(p: &PackageDef, have: Option<&HostGrants>) -> HostGrants {
     }
 }
 
+/// The words for link `def` that gets `more`, with the directories this opens.
+pub(super) fn with_more(def: &LinkDef, more: &HostGrants) -> Vec<String> {
+    let have = def.host.clone().unwrap_or_default();
+    new_reach(&have.with(more), &def.params, Some(def))
+}
+
+/// What a link with `host` and `params` reaches on the host that `old`, the link as it is here,
+/// does not, in words: each grant, and each directory by its path. Someone else wrote the
+/// params (a backup): the name of a parameter does not say where it leads.
+pub(super) fn new_reach(host: &HostGrants, params: &[u8], old: Option<&LinkDef>) -> Vec<String> {
+    let none = HostGrants::default();
+    let had = old.and_then(|o| o.host.as_ref()).unwrap_or(&none);
+    let mut out = host.beyond(had).in_words();
+    let roots = |host: &HostGrants, params: &[u8]| -> Vec<PathBuf> {
+        Control::roots_of(host, &decode_params(params))
+            .iter()
+            .map(|r| crate::isolation::resolved(r))
+            .collect()
+    };
+    let before = old.map(|o| roots(had, &o.params)).unwrap_or_default();
+    for r in roots(host, params) {
+        if !before.iter().any(|b| r.starts_with(b)) {
+            out.push(format!("reading and writing {}", r.display()));
+        }
+    }
+    out
+}
+
+/// What a link from before ADR 0085 gets, by the name of its package or driver alone.
+fn by_name(d: &LinkDef) -> HostGrants {
+    match d.driver.strip_prefix(packages::DRIVER_PREFIX) {
+        Some(name) if d.mode == Mode::Process => host_of_package(name),
+        Some(_) => HostGrants::default(),
+        None => of_build(&d.driver, d.mode),
+    }
+}
+
+/// What the links of `restored`, a registry that a backup puts in place of `here`, reach that
+/// the links here do not.
+pub(super) fn new_reach_of(restored: &Registry, here: &Registry) -> Vec<String> {
+    let of_link = |d: &LinkDef| {
+        let host = d.host.clone().unwrap_or_else(|| by_name(d));
+        let more = new_reach(&host, &d.params, here.links.get(&d.id));
+        (!more.is_empty()).then(|| format!("link {}: {}", d.id, more.join("; ")))
+    };
+    restored
+        .links
+        .values()
+        .filter(|d| d.mode == Mode::Process)
+        .filter_map(of_link)
+        .collect()
+}
+
 /// What a link on `driver` without a package gets as a process: a driver of the build is the
 /// project's.
 fn of_build(driver: &str, mode: Mode) -> HostGrants {
@@ -124,12 +177,7 @@ impl Control {
     /// alone. It ran without a limit until now, and a serial port must not stop at the update.
     pub(super) fn decide_host_grants(&self) {
         for d in self.registry().links.values().filter(|d| d.host.is_none()) {
-            let host = match d.driver.strip_prefix(packages::DRIVER_PREFIX) {
-                Some(name) if d.mode == Mode::Process => host_of_package(name),
-                Some(_) => HostGrants::default(),
-                None => of_build(&d.driver, d.mode),
-            };
-            if let Err(e) = self.set_host(&d.id, None, &host, "system") {
+            if let Err(e) = self.set_host(&d.id, None, &by_name(d), "system") {
                 error!(link = %d.id, "host grants: {}", e.message);
             }
         }
@@ -187,6 +235,15 @@ impl Control {
         );
     }
 
+    /// What the package of link `def` asks for and the link does not have, in words.
+    pub(super) fn waiting_words(&self, def: &LinkDef) -> Vec<String> {
+        let waiting = self.waiting_grants(def);
+        match waiting.is_empty() {
+            true => Vec::new(),
+            false => with_more(def, &waiting),
+        }
+    }
+
     /// What the package of link `def` asks for and the link does not have.
     pub(super) fn waiting_grants(&self, def: &LinkDef) -> HostGrants {
         def.driver
@@ -212,12 +269,13 @@ impl Admin {
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let def = self.def(id)?;
         let waiting = self.ctl.waiting_grants(&def);
+        let got = self.ctl.waiting_words(&def);
         if !waiting.is_empty() {
             let host = def.host.clone().unwrap_or_default().with(&waiting);
             self.ctl.set_host(id, def.host.as_ref(), &host, sub)?;
             self.restart_for_grants(id, sub).await?;
         }
-        let got = waiting.in_words().into_iter().map(Value::Str).collect();
+        let got = got.into_iter().map(Value::Str).collect();
         Ok(Some(Value::Array(got)))
     }
 }
@@ -450,5 +508,45 @@ mod tests {
         ctl.apply(Op::PutPackage(p)).unwrap();
         ctl.bootstrap(&[l]).unwrap();
         assert_eq!(host(&ctl, "c"), Some(serial_and_listen()));
+    }
+
+    /// A registry that a backup puts in place of this one: what its process links reach and
+    /// the ones here do not, each directory by its path.
+    #[test]
+    fn a_restored_registry_says_what_its_links_reach() {
+        let files = |id: &str, dir: &str| LinkDef {
+            params: encode_params(&Value::Map(
+                [("dirs".to_owned(), Value::Str(dir.into()))].into(),
+            ))
+            .unwrap(),
+            host: Some(HostGrants {
+                paths_param: Some("dirs".into()),
+                ..HostGrants::default()
+            }),
+            ..link(id, "pkg:files", Mode::Process)
+        };
+        let of = |links: Vec<LinkDef>| Registry {
+            links: links.into_iter().map(|d| (d.id.clone(), d)).collect(),
+            ..Registry::default()
+        };
+        let here = of(vec![
+            files("same", "/nowhere/a"),
+            files("moved", "/nowhere/a"),
+        ]);
+        let restored = of(vec![
+            files("same", "/nowhere/a"),
+            files("moved", "/nowhere/a\n/nowhere/b"),
+            // from before ADR 0085: the next start gives it the list
+            link("old", "pkg:modbus", Mode::Process),
+            link("inside", "modbus", Mode::Embedded),
+        ]);
+        assert_eq!(
+            new_reach_of(&restored, &here),
+            [
+                "link moved: reading and writing /nowhere/b",
+                "link old: serial ports of this host; binding a TCP port"
+            ]
+        );
+        assert!(new_reach_of(&here, &here).is_empty());
     }
 }

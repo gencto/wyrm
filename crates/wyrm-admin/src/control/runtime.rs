@@ -322,45 +322,63 @@ impl Control {
 
     /// [`Control::proc_spec`] from the runtime: on a blocking thread, as it may issue the
     /// link's certificate (key generation, fsync, the process-wide issue lock).
-    pub(super) async fn proc_spec_off(self: &Arc<Self>, def: &LinkDef) -> Option<ProcSpec> {
+    pub(super) async fn proc_spec_off(
+        self: &Arc<Self>,
+        def: &LinkDef,
+    ) -> Result<ProcSpec, LinkError> {
         let (ctl, def) = (Arc::clone(self), def.clone());
         tokio::task::spawn_blocking(move || ctl.proc_spec(&def))
             .await
             .unwrap_or_else(|e| {
-                warn!(error = %e, "the link's process spec task ended");
-                None
+                Err(LinkError::internal(format!(
+                    "the link's process spec task ended: {e}"
+                )))
             })
     }
 
-    pub(super) fn proc_spec(&self, def: &LinkDef) -> Option<ProcSpec> {
-        let endpoint = self.cfg.link_endpoint.clone()?;
-        let dir = self.link_dir(&def.id).ok()?;
-        let data = match self.link_data_dir(&def.id) {
-            Ok(d) => d,
-            Err(e) => {
-                warn!(link = %def.id, "data dir: {e}");
-                return None;
-            }
-        };
-        let cert = self.link_cert(&def.id).ok()?;
-        if let Err(e) = self.require_package(&def.driver) {
-            warn!(link = %def.id, "{}", e.message);
-            return None;
-        }
+    /// The process of link `def`, or why there is none: said in `sys/not_running` too, until
+    /// the next try ([`Control::not_running`]).
+    pub(super) fn proc_spec(&self, def: &LinkDef) -> Result<ProcSpec, LinkError> {
+        let spec = self.new_proc_spec(def);
+        self.held
+            .fault(&def.id, spec.as_ref().err().map(|e| e.message.clone()));
+        spec
+    }
+
+    fn new_proc_spec(&self, def: &LinkDef) -> Result<ProcSpec, LinkError> {
+        let endpoint = self.cfg.link_endpoint.clone().ok_or_else(|| {
+            LinkError::not_supported("process mode unavailable: no tls listener for links")
+        })?;
+        // The link has another working directory and rules on resolved paths: it is told
+        // absolute paths without a symbolic link (ADR 0085).
+        let resolved = |p: &Path| crate::isolation::resolved(p);
+        let data = resolved(&self.link_data_dir(&def.id)?);
+        let dir = resolved(&self.link_dir(&def.id)?);
+        let cert = self
+            .link_cert(&def.id)
+            .map_err(|e| LinkError::internal(format!("link certificate: {e}")))?;
+        self.require_package(&def.driver)?;
         // A package link runs the package's entry with its args (ADR 0011);
         // a built-in driver runs as `<wyrmd> link <driver>`.
-        let (exe, argv) = match def.driver.strip_prefix(packages::DRIVER_PREFIX) {
+        let (exe, argv, program) = match def.driver.strip_prefix(packages::DRIVER_PREFIX) {
             Some(name) => {
-                let p = self.registry().packages.get(name).cloned()?;
-                let dir = packages::dir(&self.packages_root(), &p);
-                (dir.join(&p.entry), p.args.clone())
+                let p = self
+                    .registry()
+                    .packages
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| LinkError::not_found(def.driver.clone()))?;
+                let dir = resolved(&packages::dir(&self.packages_root(), &p));
+                (dir.join(&p.entry), p.args.clone(), dir)
             }
-            None => (
-                self.cfg.link_exe.clone(),
-                vec!["link".into(), def.driver.clone()],
-            ),
+            None => {
+                let exe = &self.cfg.link_exe;
+                let exe = exe.canonicalize().unwrap_or_else(|_| exe.clone());
+                let argv = vec!["link".into(), def.driver.clone()];
+                (exe.clone(), argv, exe)
+            }
         };
-        Some(ProcSpec {
+        Ok(ProcSpec {
             id: def.id.clone(),
             exe,
             args: argv,
@@ -370,14 +388,24 @@ impl Control {
                 ("WYRM_PARENT_PID".into(), std::process::id().to_string()),
                 ("WYRM_LINK_ID".into(), def.id.clone()),
                 ("WYRM_ENDPOINT".into(), endpoint),
-                ("WYRM_CA".into(), self.pki.ca_path().display().to_string()),
-                ("WYRM_CERT".into(), cert.cert.display().to_string()),
-                ("WYRM_KEY".into(), cert.key.display().to_string()),
+                (
+                    "WYRM_CA".into(),
+                    dir.join(isolated::CA).display().to_string(),
+                ),
+                (
+                    "WYRM_CERT".into(),
+                    resolved(&cert.cert).display().to_string(),
+                ),
+                ("WYRM_KEY".into(), resolved(&cert.key).display().to_string()),
                 (
                     "WYRM_TOKEN_FILE".into(),
                     dir.join("token").display().to_string(),
                 ),
                 ("WYRM_DATA_DIR".into(), data.display().to_string()),
+                (
+                    "TMPDIR".into(),
+                    dir.join(isolated::TMP).display().to_string(),
+                ),
             ]
             .into_iter()
             .chain(
@@ -387,8 +415,8 @@ impl Control {
             .chain(self.cfg.link_limits.to_env())
             .collect(),
             max_restarts: self.cfg.max_restarts,
-            cwd: None,
-            hold: None,
+            cwd: Some(data),
+            hold: Some(self.hold(def, &resolved(&self.cfg.data_dir), program)),
         })
     }
 
@@ -535,10 +563,8 @@ impl Control {
             match def.mode {
                 Mode::Embedded => in_process.push(def.clone()),
                 Mode::Process => match self.proc_spec_off(def).await {
-                    Some(spec) => self.supervisor.start(spec),
-                    None => {
-                        warn!(link = %def.id, "process mode unavailable (no tls listener or link files)")
-                    }
+                    Ok(spec) => self.supervisor.start(spec),
+                    Err(e) => warn!(link = %def.id, "not started: {}", e.message),
                 },
                 Mode::External => {}
             }
@@ -562,6 +588,11 @@ impl Control {
         let tasks = vec![
             tokio::spawn(crate::history::watch(self.clone(), ctx.clone())),
             tokio::spawn(watch_states(self.clone(), ctx.clone(), embedded.clone())),
+            tokio::spawn(isolated::watch_host_files(Lifecycle {
+                ctl: self.clone(),
+                embedded: embedded.clone(),
+                ctx: ctx.clone(),
+            })),
             tokio::spawn(busy::follow(self.clone(), session.clone())),
             tokio::spawn(watch_quarantine(self.clone(), ctx.clone())),
             tokio::spawn(watch_metrics(self.clone(), ctx.clone())),

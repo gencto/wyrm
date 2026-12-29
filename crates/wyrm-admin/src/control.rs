@@ -73,6 +73,7 @@ mod enrollment;
 mod errors;
 mod host_grants;
 mod install;
+mod isolated;
 mod link_keys;
 mod links;
 mod peers;
@@ -88,6 +89,7 @@ use enrollment::*;
 pub use errors::*;
 use host_grants::{HostAsk, PackageSource, Trust};
 use install::*;
+pub use isolated::{check_isolation, Checked};
 use links::*;
 pub use peers::*;
 use profiles::*;
@@ -161,6 +163,8 @@ pub struct ControlConfig {
     pub max_restarts: u32,
     /// Resource limits of every process link.
     pub link_limits: wyrm_link_sdk::limits::Limits,
+    /// What holds every process link to its own files (ADR 0085).
+    pub isolation: crate::isolation::Isolation,
     /// The router config has per-link rules (`upstream_val_hz`): any link
     /// install or removal rebuilds the broker, not only remote ones.
     pub per_link_router_rules: bool,
@@ -275,6 +279,8 @@ pub struct Control {
     pki: Pki,
     secrets: crate::secrets::SecretStore,
     supervisor: Arc<Supervisor>,
+    /// How the process links are held, or why one did not start (ADR 0085).
+    held: Arc<isolated::Held>,
     host: Arc<dyn EmbeddedHost>,
     reload: mpsc::UnboundedSender<RebuildAsk>,
     peers: Mutex<PeerConfig>,
@@ -522,6 +528,7 @@ impl Control {
             pki,
             secrets,
             supervisor: Supervisor::new(),
+            held: Arc::default(),
             host,
             reload,
             peers: Mutex::new(PeerConfig::default()),

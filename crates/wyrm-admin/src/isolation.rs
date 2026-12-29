@@ -296,10 +296,11 @@ impl Isolation {
         if self.mode == Mode::Off {
             return "link_isolation.mode is off; process links run as the broker's user".into();
         }
-        if self.launcher.is_none() {
-            return "process links are started without the launcher".into();
-        }
         match &self.kernel {
+            Kernel::NotAsked(why) => {
+                format!("the kernel gave no answer ({why}); process links run as the broker's user")
+            }
+            _ if self.launcher.is_none() => "process links are started without the launcher".into(),
             Kernel::Landlock { enforced, has } => {
                 format!("Landlock ABI {enforced} enforced, the kernel has {has}")
             }
@@ -309,7 +310,6 @@ impl Isolation {
             Kernel::NotImplemented => "this kernel or container offers no Landlock; process \
                                        links run as the broker's user"
                 .into(),
-            Kernel::NotAsked(why) => format!("the kernel gave no answer: {why}"),
         }
     }
 

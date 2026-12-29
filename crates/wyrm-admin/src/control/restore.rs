@@ -233,6 +233,9 @@ pub enum RestoreError {
     /// The driver refuses the params of the backup.
     #[error("{}", .0.message)]
     DriverParams(LinkError),
+    /// A directory of its params is one that only the broker reads (ADR 0085).
+    #[error("{}", .0.message)]
+    Roots(LinkError),
     /// A grant of the backup's link that no link may hold
     /// (`registry::check_grant`, as it says it).
     #[error("grant: {0}")]
@@ -1231,13 +1234,15 @@ impl Admin {
             .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
         let mut asks = asks_of(&r.def, brings);
         let host = self.host_of_backup(&r, existing.as_ref());
-        let more = host.beyond(
-            &existing
-                .as_ref()
-                .and_then(|o| o.host.clone())
-                .unwrap_or_default(),
-        );
-        asks.extend(super::host_grants::words(&more));
+        // the params are the backup's: its directories are shown by their paths, and none is
+        // one that only the broker reads
+        ctl.check_roots(&host, &decode_params(&r.def.params))
+            .map_err(RestoreError::Roots)?;
+        asks.extend(super::host_grants::new_reach(
+            &host,
+            &r.def.params,
+            existing.as_ref(),
+        ));
         r.def.host = Some(host);
         if !asks.is_empty() && !accept {
             return Err(RestoreError::Asks {
@@ -2375,6 +2380,126 @@ mod tests {
         let (ok, m) = install("l1").await;
         assert!(ok, "{m}");
         assert!(ctl.registry().links.contains_key("l1"));
+        h.stop().await;
+    }
+
+    /// A backup says where a link's directories are, not the person who restores it: each new
+    /// one is shown by its path and needs `accept`, one that only the broker reads is refused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_directories_of_a_restored_link_are_shown() {
+        use wyrm_link_sdk::TestHarness;
+        let ctl = super::super::tests::control_hosted("restore-roots", Arc::new(OneDriver));
+        let d = ctl.cfg.data_dir.clone();
+        let params = |dir: &Path| {
+            let text = Value::Str(dir.display().to_string());
+            encode_params(&Value::Map(BTreeMap::from([("dirs".to_owned(), text)]))).unwrap()
+        };
+        let base = std::env::temp_dir().join(format!("wyrm-roots-{}", std::process::id()));
+        let (here, more) = (base.join("here"), base.join("more"));
+        let m = serde_json::json!({
+            "name": "files", "version": "1.0.0", "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
+            "kind": "process", "entries": { packages::platform(): "bin/run" },
+            "host": { "paths_param": "dirs" },
+        });
+        let zip = packages::testkit::zip_of(&[
+            (packages::MANIFEST, m.to_string().as_bytes(), 0o644),
+            ("bin/run", b"x", 0o755),
+        ])
+        .unwrap();
+        let root = ctl.packages_root();
+        let unpacked = packages::unpack(&zip, &root, "zip", 1).unwrap();
+        let p = unpacked.def.clone();
+        unpacked.commit(&root).unwrap();
+        ctl.apply(Op::PutPackage(p.clone())).unwrap();
+        ctl.apply(Op::Install(LinkDef {
+            id: "f".into(),
+            driver: "pkg:files".into(),
+            mode: Mode::Process,
+            params: params(&here),
+            token_hash: "h".into(),
+            rev: 1,
+            origin: Origin::Runtime,
+            created: 1,
+            display: None,
+            granted: None,
+            log_level: None,
+            grants: Vec::new(),
+            host: p.host.clone(),
+        }))
+        .unwrap();
+        let set = |dir: &Path| {
+            let op = Op::Update {
+                id: "f".into(),
+                mode: Mode::Process,
+                params: params(dir),
+            };
+            ctl.apply(op).unwrap();
+        };
+        let backup = |dir: &Path| {
+            set(dir);
+            let file = d.join("f.wyrm-link");
+            ctl.link_backup_to("f", &file).unwrap();
+            set(&here);
+            std::fs::read(&file).unwrap()
+        };
+        let h = TestHarness::<Admin>::start_with(
+            super::super::AdminStart {
+                ctl: ctl.clone(),
+                embedded: Default::default(),
+            },
+            |c| {
+                c.root = Some("wy/s/sys".into());
+                c.open_actions = vec!["hello".into(), "enroll".into()];
+                c.overlays = false;
+                c.audit = false;
+            },
+        )
+        .await;
+        let restore = |file: Vec<u8>, id: &'static str, accept: bool| {
+            let h = &h;
+            async move {
+                let args = Value::Map(BTreeMap::from([
+                    ("file".to_owned(), Value::Bytes(file)),
+                    ("id".to_owned(), Value::Str(id.to_owned())),
+                    ("accept".to_owned(), Value::Bool(accept)),
+                ]));
+                let r = h
+                    .invoke("links", "install_backup", args, Some(h.ptok(Perm::Config)))
+                    .await;
+                match r.first().and_then(|r| r.value()) {
+                    Some(Value::Map(m)) => match (m.get("success"), m.get("message")) {
+                        (Some(Value::Bool(ok)), Some(Value::Str(text))) => (*ok, text.clone()),
+                        other => panic!("{other:?}"),
+                    },
+                    other => panic!("no answer: {other:?}"),
+                }
+            }
+        };
+        let shown = crate::isolation::resolved(&more).display().to_string();
+        let file = backup(&more);
+        // over the link that is here, which reaches another directory, and as a new link
+        for id in ["f", "g"] {
+            let (ok, m) = restore(file.clone(), id, false).await;
+            assert!(!ok && m.contains(&shown), "{id}: {m}");
+        }
+        assert_eq!(ctl.registry().links["f"].params, params(&here));
+        assert!(!ctl.registry().links.contains_key("g"));
+        // accepted: not for the directory any more
+        let (_, m) = restore(file, "f", true).await;
+        assert_eq!(ctl.registry().links["f"].params, params(&more), "{m}");
+        set(&here);
+        // one inside what the link reaches already is nothing new
+        let (_, m) = restore(backup(&here.join("sub")), "f", false).await;
+        assert_eq!(
+            ctl.registry().links["f"].params,
+            params(&here.join("sub")),
+            "{m}"
+        );
+        // never one that only the broker reads
+        set(&here);
+        let (ok, m) = restore(backup(&d.join("pki")), "f", true).await;
+        assert!(!ok && m.contains("only the broker reads"), "{m}");
+        assert_eq!(ctl.registry().links["f"].params, params(&here));
         h.stop().await;
     }
 

@@ -1574,6 +1574,7 @@ impl Control {
             chosen,
             tmp,
             data: tmp.join("data"),
+            asks: Vec::new(),
             plan: Plan {
                 by: by.to_owned(),
                 backup: format!("{} {}", c.manifest.site, c.manifest.created),
@@ -1587,7 +1588,7 @@ impl Control {
         if keys {
             st.key_files()?;
         }
-        st.wals(d, keys)?;
+        st.wals(d, keys, &self.registry())?;
         if st.has(SectionName::Dataflows) {
             st.artifacts()?;
         }
@@ -1603,7 +1604,10 @@ impl Control {
             st.links(&self.registry(), keys)?;
         }
         if st.has(SectionName::Packages) {
-            st.packages(&self.registry(), d, accept)?;
+            st.packages(&self.registry(), d)?;
+        }
+        if !st.asks.is_empty() && !accept {
+            return Err(BrokerRestoreError::Asks { asks: st.asks });
         }
         let Staging { data, plan, .. } = st;
         // the secret store of the backup opens with the key that comes with it
@@ -1631,6 +1635,8 @@ struct Staging<'a> {
     chosen: &'a [SectionName],
     tmp: &'a Path,
     data: PathBuf,
+    /// What the backup brings that a person must have seen: refused without `accept`.
+    asks: Vec<String>,
     plan: Plan,
 }
 
@@ -1668,7 +1674,7 @@ impl Staging<'_> {
     /// replaced) with `control`; the flow store with `control` or
     /// `dataflows`. Each is read through with the key that will be in place
     /// and must hold every record the backup says it holds.
-    fn wals(&mut self, d: &Path, keys: bool) -> Result<(), BrokerRestoreError> {
+    fn wals(&mut self, d: &Path, keys: bool, here: &Registry) -> Result<(), BrokerRestoreError> {
         let c = self.c;
         let key = c.key.as_ref();
         let (data, tmp) = (&self.data, self.tmp);
@@ -1716,6 +1722,19 @@ impl Staging<'_> {
             })?;
             // every record the backup says it holds, or nothing is staged
             head_as_said(&c.manifest, name, head.lsn)?;
+            if store == ControlStore::Registry {
+                // the copy that was verified, never the staged files: `open` writes
+                let copy = tmp.join("verify").join(name);
+                let restored =
+                    wyrm_state::Store::<Registry>::open(&copy, &wal_key).map_err(|source| {
+                        BrokerRestoreError::WalKeys {
+                            store: name,
+                            source,
+                        }
+                    })?;
+                self.asks
+                    .extend(super::host_grants::new_reach_of(restored.state(), here));
+            }
             self.plan.dirs.push(dir.to_owned());
         }
         wyrm_core::files::discard_dir(&tmp.join("verify"));
@@ -1842,12 +1861,7 @@ impl Staging<'_> {
     /// every install; what one asks for counts (refused without `accept`)
     /// unless this broker (`reg`, `d`) has the same version with the same
     /// files.
-    fn packages(
-        &mut self,
-        reg: &Registry,
-        d: &Path,
-        accept: bool,
-    ) -> Result<(), BrokerRestoreError> {
+    fn packages(&mut self, reg: &Registry, d: &Path) -> Result<(), BrokerRestoreError> {
         let c = self.c;
         let (data, tmp) = (&self.data, self.tmp);
         let names: BTreeSet<&String> = c
@@ -1858,7 +1872,6 @@ impl Staging<'_> {
                 _ => None,
             })
             .collect();
-        let mut asks = Vec::new();
         for name in names {
             let scratch = tmp.join("package").join(name);
             for (p, place) in &c.places {
@@ -1897,7 +1910,7 @@ impl Staging<'_> {
                 p.version == def.version && packages::repack(&d.join(&rel)).is_ok_and(|z| z == zip)
             });
             if !here {
-                asks.extend(super::restore::package_asks(&checked));
+                self.asks.extend(super::restore::package_asks(&checked));
             }
             let to = data.join(&rel);
             if let Some(parent) = to.parent() {
@@ -1913,9 +1926,6 @@ impl Staging<'_> {
         }
         wyrm_core::files::discard_dir(&tmp.join("package"));
         wyrm_core::files::discard_dir(&tmp.join("unpacked"));
-        if !asks.is_empty() && !accept {
-            return Err(BrokerRestoreError::Asks { asks });
-        }
         Ok(())
     }
 }

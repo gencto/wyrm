@@ -332,6 +332,9 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
     cfg.config_file = Some(args.config.clone());
     match args.cmd {
         Some(Cmd::Check { state }) => {
+            for line in crate::isolation::check(&cfg, &own_exe()?, state.is_some())? {
+                println!("{line}");
+            }
             if let Some(dir) = state {
                 let started = std::time::Instant::now();
                 for line in crate::update::check_state(&dir)? {
