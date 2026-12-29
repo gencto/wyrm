@@ -63,9 +63,17 @@ impl Control {
     }
 
     /// Before the first file of the new link `id` is written: what an earlier link of that id
-    /// left (the broker ended while it was removed) is not the new one's.
+    /// left (the broker ended while it was removed) is not the new one's. The caller has the
+    /// id ([`Control::new_link`]). A link that is in the registry keeps its files.
     pub(super) fn clear_link_dir(self: &Arc<Self>, id: &str, sub: &str) -> Result<(), LinkError> {
-        let left = self.set_aside(&self.link_dir(id)?).map_err(|e| {
+        let dir = self.link_dir(id)?;
+        let store = self.store.lock().unwrap_or_else(|p| p.into_inner());
+        if store.state().links.contains_key(id) {
+            return Err(LinkError::invalid_parameter(format!("link {id} exists")));
+        }
+        let left = self.set_aside(&dir);
+        drop(store);
+        let left = left.map_err(|e| {
             LinkError::internal(format!(
                 "links/{id} has the files of an earlier link, and they are not removed: {e}"
             ))

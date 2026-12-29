@@ -367,6 +367,8 @@ pub struct Control {
     /// Links a restore replaces now ([`updates::LinkClaim`]): nothing else
     /// stops, starts, backs up or replaces such a link meanwhile.
     link_ops: Mutex<BTreeSet<String>>,
+    /// The ids that become links now ([`install::NewLink`]).
+    new_links: Mutex<BTreeSet<String>>,
     /// A restore with `mode: replace` is being staged (the broker stops
     /// after it): no package or link is taken meanwhile.
     replacing: std::sync::atomic::AtomicBool,
@@ -567,6 +569,7 @@ impl Control {
             embedded: Mutex::default(),
             busy_ended: Default::default(),
             link_ops: Mutex::default(),
+            new_links: Mutex::default(),
             replacing: Default::default(),
             update,
             paused_checks: Mutex::default(),

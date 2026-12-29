@@ -166,6 +166,7 @@ pub(super) async fn admit(
         display,
         granted,
     } = how;
+    let _new = ctl.new_link(cn)?;
     let reg = ctl.registry();
     if reg.links.contains_key(cn) {
         return Err(LinkError::invalid_parameter(format!("link {cn} exists")));

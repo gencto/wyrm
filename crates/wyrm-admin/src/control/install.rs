@@ -220,6 +220,40 @@ pub(super) fn iso_utc(secs: u64) -> String {
     )
 }
 
+/// An id that becomes a link: until it is dropped nobody else makes a link of it, so the
+/// files in `links/<id>` and the registry are of one install.
+pub(super) struct NewLink<'a> {
+    ctl: &'a Control,
+    id: String,
+}
+
+impl Drop for NewLink<'_> {
+    fn drop(&mut self) {
+        self.ctl.new_links().remove(&self.id);
+    }
+}
+
+impl Control {
+    fn new_links(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
+        self.new_links.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Take `id` before it is looked up and before a file of it is written; `busy` while
+    /// another install has it. A restore takes it too, inside its [`updates::LinkClaim`].
+    pub(super) fn new_link(&self, id: &str) -> Result<NewLink<'_>, LinkError> {
+        if !self.new_links().insert(id.to_owned()) {
+            return Err(LinkError::new(
+                Status::Busy,
+                format!("link {id} is being installed; try again when it ends"),
+            ));
+        }
+        Ok(NewLink {
+            ctl: self,
+            id: id.to_owned(),
+        })
+    }
+}
+
 impl Admin {
     /// `upstream ▸ add_output` (ADR 0056): `links ▸ install` of a built-in driver,
     /// or `install_repo` of a repository package, whose category's direction is
@@ -298,6 +332,7 @@ impl Admin {
         sub: &str,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let ctl = &self.ctl;
+        let _new = ctl.new_link(&id)?;
         let compiled = ctl.host.drivers().contains(&driver.as_str());
         // a driver this build does not have runs from its package (ADR 0083)
         let driver = match providers::package_of(&ctl.host.drivers(), &driver) {
