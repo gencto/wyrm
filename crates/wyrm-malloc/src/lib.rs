@@ -65,6 +65,9 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "test code")]
     use super::*;
 
+    /// The tests measure the whole process, so one runs at a time.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// Private memory of this process in KiB.
     fn anonymous() -> u64 {
         std::fs::read_to_string("/proc/self/smaps_rollup")
@@ -80,6 +83,7 @@ mod tests {
 
     #[test]
     fn free_pages_go_back() {
+        let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
         let small: Vec<Vec<u8>> = (0..64 << 10).map(|_| vec![1u8; 512]).collect();
         // the last one stays, so the top of the heap does not shrink by itself
         let last = vec![1u8; 512];
@@ -93,6 +97,7 @@ mod tests {
 
     #[test]
     fn a_freed_buffer_is_not_kept() {
+        let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
         assert!(return_large_buffers());
         let work = || {
             for _ in 0..3 {
