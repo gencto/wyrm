@@ -1,6 +1,7 @@
-//! ADR 0025, ADR 0030: the host runs components of `wyrm:app@0.1.0` (frozen, e.g. installed
-//! scheduler packages), of `wyrm:app@0.2.0` (with `list` / `on-list`, frozen) and of
-//! `wyrm:app@0.3.0` (with `tls-connect`, `tls-upgrade`, `random-bytes`) side by side.
+//! ADR 0025, ADR 0030, ADR 0086: the host runs components of `wyrm:app@0.1.0` (frozen, e.g. installed
+//! scheduler packages), of `wyrm:app@0.2.0` (with `list` / `on-list`, frozen), of `wyrm:app@0.3.0`
+//! (with `tls-connect`, `tls-upgrade`, `random-bytes`, frozen) and of `wyrm:app@0.4.0` (with
+//! `wyrm:io`, `watch`, `on-check`, `on-values`) side by side.
 
 #![allow(
     clippy::unwrap_used,
@@ -14,7 +15,10 @@
 use std::path::Path;
 
 use wit_parser::{LiftLowerAbi, ManglingAndAbi, Resolve};
-use wyrm_wasm_host::{app_version, component_world, AppWorld, ComponentWorld, DriverWorld, Host};
+use wyrm_wasm_host::{
+    app_version, component_imports, component_world, AppWorld, ComponentWorld, DriverWorld, Host,
+    Import,
+};
 
 /// A component of the world in `wit/<dir>` whose functions all trap: enough to load it.
 fn dummy(dir: &str) -> Vec<u8> {
@@ -23,6 +27,9 @@ fn dummy(dir: &str) -> Vec<u8> {
 
 fn dummy_at(dir: &Path) -> Vec<u8> {
     let mut resolve = Resolve::default();
+    // `wyrm:io`, which the world of 0.4.0 names; the older ones have no use for it
+    let io = Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/io");
+    resolve.push_path(io).expect("wit/io");
     let (pkg, _) = resolve.push_path(dir).expect("wit");
     let world = resolve.select_world(&[pkg], Some("app")).expect("world");
     let mangling = ManglingAndAbi::Legacy(LiftLowerAbi::Sync);
@@ -47,7 +54,12 @@ fn dummy_at(dir: &Path) -> Vec<u8> {
 #[test]
 fn every_app_world_version_loads() {
     let host = Host::new().unwrap();
-    for (dir, version) in [("app", "0.1.0"), ("app2", "0.2.0"), ("app3", "0.3.0")] {
+    for (dir, version) in [
+        ("app", "0.1.0"),
+        ("app2", "0.2.0"),
+        ("app3", "0.3.0"),
+        ("app4", "0.4.0"),
+    ] {
         let bytes = dummy(dir);
         assert_eq!(
             component_world(&bytes).unwrap(),
@@ -59,6 +71,37 @@ fn every_app_world_version_loads() {
             .unwrap_or_else(|e| panic!("{dir}: {e}"));
         assert_eq!(art.app_version(), version, "{dir}");
         assert_eq!(app_version(&bytes).unwrap(), version, "{dir}");
+    }
+}
+
+/// What a component imports of `wyrm:io` can be told without compiling it, and an app gets only the
+/// interfaces of its world.
+#[test]
+fn the_imports_say_what_an_app_uses() {
+    let all = component_imports(&dummy("app4")).unwrap();
+    for i in [
+        Import::AppHost4,
+        Import::IoClock,
+        Import::IoUdp,
+        Import::IoSerial,
+    ] {
+        assert!(all.contains(&i), "{i:?} in {all:?}");
+    }
+    assert_eq!(
+        component_imports(&dummy("app3")).unwrap(),
+        [Import::AppHost3]
+    );
+    let wit =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/app4/app.wit"))
+            .unwrap()
+            .replace("import wyrm:io/clock@0.1.0;", "import wyrm:io/poll@0.1.0;");
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wit-app-poll");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("app.wit"), wit).unwrap();
+    match Host::new().unwrap().load::<AppWorld>(&dummy_at(&dir)) {
+        Err(wyrm_wasm_host::Error::Denied(name)) => assert_eq!(name, "wyrm:io/poll@0.1.0"),
+        Err(e) => panic!("not denied: {e}"),
+        Ok(_) => panic!("loaded"),
     }
 }
 

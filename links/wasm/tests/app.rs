@@ -603,6 +603,147 @@ async fn tls_and_random_as_native() {
     assert_eq!(wasm, native, "the WASM engine differs from the native one");
 }
 
+// ---------- datagrams, serial ports, readiness, checks (wyrm:app@0.4.0, ADR 0086) ----------
+
+/// Answers each datagram in capitals.
+fn udp_server() -> u16 {
+    let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = s.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let mut b = [0u8; 64];
+        while let Ok((n, from)) = s.recv_from(&mut b) {
+            let _ = s.send_to(&b[..n].to_ascii_uppercase(), from);
+        }
+    });
+    port
+}
+
+/// A serial device that answers each read in capitals, and what opens its port.
+fn serial_device() -> wyrm_link_portable::io::SerialOpener {
+    use serialport::SerialPort;
+    use std::io::{Read, Write};
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap();
+    let (mut far, near) = serialport::TTYPort::pair().unwrap();
+    let name = near.name().unwrap();
+    far.set_timeout(Duration::from_secs(30)).unwrap();
+    std::thread::spawn(move || {
+        let mut b = [0u8; 64];
+        while let Ok(n) = far.read(&mut b) {
+            if n == 0 || far.write_all(&b[..n].to_ascii_uppercase()).is_err() {
+                break;
+            }
+        }
+    });
+    // held open: the device does not see an end when the link closes its side
+    let near = Mutex::new(near);
+    wyrm_link_portable::io::SerialOpener::new(move |_path, s| {
+        let _held = &near;
+        let b = wyrm_link_portable::io::builder(&name, s);
+        // a pseudo-terminal of macOS takes no speed
+        let b = if cfg!(target_os = "macos") {
+            b.baud_rate(0)
+        } else {
+            b
+        };
+        serialport::TTYPort::open(&b)
+            .map_err(|e| wyrm_link_api::AppError::new(Status::Disconnected, e.to_string()))
+    })
+}
+
+async fn datagrams_and_serial<L: Link<Config = PortableConfig>>(port: u16) -> Transcript {
+    let mut t = Vec::new();
+    let dir = data_dir("io");
+    let params = [
+        ("io", Value::Bool(true)),
+        ("net", Value::Str(format!("udp:127.0.0.1:{port}"))),
+        ("serial", Value::Str("bus=/dev/ttyUSB0".into())),
+    ];
+    let mut cfg = config("echo", &params);
+    cfg.serial_opener = serial_device();
+    let h = start::<L>(cfg, &dir, Vec::new()).await;
+    let to = |p: u16| map(&[("port", Value::UInt(p.into()))]);
+
+    t.push(format!("udp {:?}", invoke(&h, "udp", to(port)).await));
+    let (s, _) = invoke(&h, "udp", to(port.wrapping_add(1))).await;
+    t.push(format!("udp outside net {s:?}"));
+    t.push(format!("ask {:?}", invoke(&h, "ask", empty()).await));
+    let (s, _) = invoke(&h, "other", empty()).await;
+    t.push(format!("other port {s:?}"));
+    let (s, _) = invoke(&h, "watch", to(port)).await;
+    t.push(format!("watch {s:?}"));
+    let heard = eventually(
+        Duration::from_secs(3),
+        || matches!(last(&h, "log"), Some(Value::Str(l)) if l.contains("ready")),
+    )
+    .await;
+    t.push(format!("heard {heard}"));
+    t.push(format!("log {:?}", last(&h, "log")));
+
+    // a check gets no network and changes nothing
+    for (action, args) in [("udp", to(port)), ("watch", to(port))] {
+        let key = format!("{}?check", h.key("", &format!("~act/{action}")));
+        let att = Attachment {
+            ptok: Some(h.ptok(Perm::Write)),
+            ..Attachment::default()
+        };
+        let args = wyrm_core::codec::to_vec(&args).unwrap();
+        let r = h.query(&key, Some(args), att).await;
+        t.push(format!("check {action} {:?}", status(&r[0].att)));
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    t.push(format!("log {:?}", last(&h, "log")));
+    h.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+    t
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn datagrams_and_serial_as_native() {
+    if component("datagrams_and_serial_as_native").is_none() {
+        return;
+    }
+    let port = udp_server();
+    let (native, wasm) = tokio::join!(
+        datagrams_and_serial::<Native>(port),
+        datagrams_and_serial::<Wasm>(port)
+    );
+    let log = r#"log Some(Str("ports: bus\nwatching\nready: HELLO from 127.0.0.1"))"#;
+    let want = [
+        r#"udp (Ok, Some(Str("HELLO")))"#,
+        "udp outside net PermissionDenied",
+        r#"ask (Ok, Some(Str("ASK")))"#,
+        "other port PermissionDenied",
+        "watch Ok",
+        "heard true",
+        log,
+        "check udp NotSupported",
+        "check watch Ok",
+        log,
+    ];
+    assert_eq!(native, want, "native");
+    assert_eq!(wasm, native, "the WASM engine differs from the native one");
+}
+
+/// The install reads the imports of a component: an app that does not say it uses serial ports or
+/// UDP must not import them, also when its code could call them.
+#[test]
+fn a_component_imports_only_what_its_app_uses() {
+    use wyrm_wasm_host::{component_imports, Import};
+    let Some(b) = built("a_component_imports_only_what_its_app_uses") else {
+        return;
+    };
+    let io = |c: &[u8]| {
+        let all = component_imports(c).unwrap();
+        (
+            all.contains(&Import::IoUdp),
+            all.contains(&Import::IoSerial),
+        )
+    };
+    assert_eq!(io(&b.v1), (true, true));
+    assert_eq!(io(&b.v2), (false, false));
+}
+
 // ---------- faults ----------
 
 /// One fault: the action that causes it and a word the root `error` shows.
@@ -838,8 +979,8 @@ fn an_app_component_is_told_by_its_exports() {
         return;
     };
     assert_eq!(component_world(c).unwrap(), ComponentWorld::App);
-    // built by wyrm-link-guest: the newest world (ADR 0030)
-    assert_eq!(wyrm_wasm_host::app_version(c).unwrap(), "0.3.0");
+    // built by wyrm-link-guest: the newest world (ADR 0086)
+    assert_eq!(wyrm_wasm_host::app_version(c).unwrap(), "0.4.0");
     assert_eq!(
         wyrm_link_wasm::package_world("echo"),
         Some(ComponentWorld::App)

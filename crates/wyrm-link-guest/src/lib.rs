@@ -1,6 +1,6 @@
 //! Guest side of the portable link API (ADR 0023): runs an [`App`] inside a WebAssembly component
-//! of world `wyrm:app/app@0.3.0` (`crates/wyrm-wasm-host/wit/app3/app.wit`; ADR 0023, lists by
-//! ADR 0025, TLS and random bytes by ADR 0030).
+//! of world `wyrm:app/app@0.4.0` (`crates/wyrm-wasm-host/wit/app4/app.wit`; ADR 0023, lists by
+//! ADR 0025, TLS and random bytes by ADR 0030, datagrams and serial ports by ADR 0086).
 //!
 //! An app crate builds as a `cdylib` for `wasm32-unknown-unknown` and names its app once:
 //!
@@ -29,8 +29,9 @@ extern crate self as wyrm_link_guest;
 )]
 pub mod bindings {
     wit_bindgen::generate!({
-        path: "../wyrm-wasm-host/wit/app3",
+        path: ["../wyrm-wasm-host/wit/io", "../wyrm-wasm-host/wit/app4"],
         world: "wyrm:app/app",
+        generate_all,
         pub_export_macro: true,
         export_macro_name: "export",
         default_bindings_module: "wyrm_link_guest::bindings",
@@ -42,10 +43,17 @@ pub mod bindings {
 pub use wit_bindgen::rt as __rt;
 
 use bindings::wyrm::app::host as imports;
+use bindings::wyrm::io::{clock, serial, udp};
 use std::cell::RefCell;
+use std::marker::PhantomData;
+use std::net::IpAddr;
 use std::thread::LocalKey;
 use wyrm_core::{codec, ActionMeta, NodeMeta, Sample, Status, Value};
-use wyrm_link_api::{App, AppError, ConnId, Host, Level, ListChange, ReqId, SubId, TimerId, Who};
+use wyrm_link_api::io::{Flow, Parity};
+use wyrm_link_api::{
+    no_serial, no_udp, App, AppError, ConnId, Datagram, Handle, Host, Level, ListChange,
+    ModemLines, PortId, ReqId, SerialSettings, SockId, SubId, TimerId, UdpOptions, Who,
+};
 
 /// Exports `$app` (a type that implements [`App`]) as the component's world `wyrm:app/app`.
 ///
@@ -86,8 +94,21 @@ macro_rules! export {
                 fn on_timer(id: u64) {
                     $crate::__private::on_timer::<$app>(&__WYRM_APP, id)
                 }
-                fn on_value(sub: u64, key: ::std::string::String, sample: ::std::vec::Vec<u8>) {
-                    $crate::__private::on_value::<$app>(&__WYRM_APP, sub, &key, &sample)
+                fn on_check(
+                    path: ::std::string::String,
+                    action: ::std::string::String,
+                    args: ::std::vec::Vec<u8>,
+                    who: ::std::vec::Vec<u8>,
+                ) -> ::core::result::Result<(), ::std::vec::Vec<u8>> {
+                    $crate::__private::on_check::<$app>(&__WYRM_APP, &path, &action, &args, &who)
+                }
+                fn on_values(
+                    values: ::std::vec::Vec<(u64, ::std::string::String, ::std::vec::Vec<u8>)>,
+                ) {
+                    $crate::__private::on_values::<$app>(&__WYRM_APP, values)
+                }
+                fn on_ready(handle: u32) {
+                    $crate::__private::on_ready::<$app>(&__WYRM_APP, handle)
                 }
                 fn on_reply(
                     req: u64,
@@ -108,11 +129,31 @@ macro_rules! export {
     };
 }
 
-/// [`Host`] over the `wyrm:app/host` imports of the component.
-#[derive(Debug, Default)]
-pub struct GuestHost;
+/// [`Host`] over the imports of the component. What `A` does not say it uses ([`App::UDP`],
+/// [`App::SERIAL`]) is not called, so the component does not import it.
+pub struct GuestHost<A>(PhantomData<fn() -> A>);
 
-impl GuestHost {
+impl<A> GuestHost<A> {
+    pub const fn new() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<A> Default for GuestHost<A> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn from_cbor(e: Vec<u8>) -> AppError {
+    AppError::from_cbor(&e)
+}
+
+fn to_ip(s: &str) -> Result<IpAddr, AppError> {
+    s.parse().map_err(|e| invalid("address", e))
+}
+
+impl<A: App> GuestHost<A> {
     fn encode_or_log<T: minicbor::Encode<()>>(&mut self, what: &str, v: &T) -> Option<Vec<u8>> {
         match codec::to_vec(v) {
             Ok(b) => Some(b),
@@ -128,7 +169,7 @@ fn encode_value(v: &Value) -> Result<Vec<u8>, AppError> {
     codec::to_vec(v).map_err(|e| AppError::new(Status::InternalError, e.to_string()))
 }
 
-impl Host for GuestHost {
+impl<A: App> Host for GuestHost<A> {
     fn declare_node(&mut self, path: &str, meta: NodeMeta) {
         if let Some(b) = self.encode_or_log("declare_node", &meta) {
             imports::declare_node(path, &b);
@@ -254,6 +295,241 @@ impl Host for GuestHost {
     fn log(&mut self, level: Level, msg: &str) {
         imports::log(level.code(), msg);
     }
+
+    fn monotonic_us(&self) -> u64 {
+        clock::monotonic_us()
+    }
+
+    fn udp_bind(&mut self, o: &UdpOptions) -> Result<SockId, AppError> {
+        if !A::UDP {
+            return Err(no_udp());
+        }
+        udp::bind(&udp::Options {
+            port: o.port,
+            addr: o.addr.map(|a| a.to_string()),
+            ipv6: o.ipv6,
+            broadcast: o.broadcast,
+            reuse: o.reuse,
+        })
+        .map(SockId)
+        .map_err(from_cbor)
+    }
+
+    fn udp_local_addr(&mut self, s: SockId) -> Result<(IpAddr, u16), AppError> {
+        if !A::UDP {
+            return Err(no_udp());
+        }
+        let (a, p) = udp::local_addr(s.0).map_err(from_cbor)?;
+        Ok((to_ip(&a)?, p))
+    }
+
+    fn udp_route(&mut self, addr: IpAddr) -> Result<IpAddr, AppError> {
+        if !A::UDP {
+            return Err(no_udp());
+        }
+        to_ip(&udp::route(&addr.to_string()).map_err(from_cbor)?)
+    }
+
+    fn udp_resolve(&mut self, host: &str, timeout_ms: u32) -> Result<Vec<IpAddr>, AppError> {
+        if !A::UDP {
+            return Err(no_udp());
+        }
+        let all = udp::resolve(host, timeout_ms).map_err(from_cbor)?;
+        all.iter().map(|a| to_ip(a)).collect()
+    }
+
+    fn udp_send(
+        &mut self,
+        s: SockId,
+        addr: IpAddr,
+        port: u16,
+        data: &[u8],
+    ) -> Result<(), AppError> {
+        if !A::UDP {
+            return Err(no_udp());
+        }
+        udp::send(s.0, &addr.to_string(), port, data).map_err(from_cbor)
+    }
+
+    fn udp_recv(
+        &mut self,
+        s: SockId,
+        max: u32,
+        timeout_ms: u32,
+    ) -> Result<Option<Datagram>, AppError> {
+        if !A::UDP {
+            return Err(no_udp());
+        }
+        let Some(d) = udp::recv(s.0, max, timeout_ms).map_err(from_cbor)? else {
+            return Ok(None);
+        };
+        Ok(Some(Datagram {
+            addr: to_ip(&d.addr)?,
+            port: d.port,
+            data: d.data,
+            truncated: d.truncated,
+        }))
+    }
+
+    fn udp_join(
+        &mut self,
+        s: SockId,
+        group: IpAddr,
+        local: Option<IpAddr>,
+    ) -> Result<(), AppError> {
+        if !A::UDP {
+            return Err(no_udp());
+        }
+        let local = local.map(|a| a.to_string());
+        udp::join(s.0, &group.to_string(), local.as_deref()).map_err(from_cbor)
+    }
+
+    fn udp_leave(
+        &mut self,
+        s: SockId,
+        group: IpAddr,
+        local: Option<IpAddr>,
+    ) -> Result<(), AppError> {
+        if !A::UDP {
+            return Err(no_udp());
+        }
+        let local = local.map(|a| a.to_string());
+        udp::leave(s.0, &group.to_string(), local.as_deref()).map_err(from_cbor)
+    }
+
+    fn udp_multicast(&mut self, s: SockId, ttl: u8, loopback: bool) -> Result<(), AppError> {
+        if !A::UDP {
+            return Err(no_udp());
+        }
+        udp::multicast(s.0, ttl, loopback).map_err(from_cbor)
+    }
+
+    fn udp_close(&mut self, s: SockId) {
+        if A::UDP {
+            udp::close(s.0);
+        }
+    }
+
+    fn serial_names(&mut self) -> Vec<String> {
+        if !A::SERIAL {
+            return Vec::new();
+        }
+        serial::names()
+    }
+
+    fn serial_open(&mut self, name: &str, s: &SerialSettings) -> Result<PortId, AppError> {
+        if !A::SERIAL {
+            return Err(no_serial());
+        }
+        serial::open(name, settings(s))
+            .map(PortId)
+            .map_err(from_cbor)
+    }
+
+    fn serial_configure(&mut self, p: PortId, s: &SerialSettings) -> Result<(), AppError> {
+        if !A::SERIAL {
+            return Err(no_serial());
+        }
+        serial::configure(p.0, settings(s)).map_err(from_cbor)
+    }
+
+    fn serial_write(&mut self, p: PortId, data: &[u8], timeout_ms: u32) -> Result<(), AppError> {
+        if !A::SERIAL {
+            return Err(no_serial());
+        }
+        serial::write(p.0, data, timeout_ms).map_err(from_cbor)
+    }
+
+    fn serial_recv(
+        &mut self,
+        p: PortId,
+        max: u32,
+        timeout_ms: u32,
+        gap_us: u32,
+    ) -> Result<Vec<u8>, AppError> {
+        if !A::SERIAL {
+            return Err(no_serial());
+        }
+        serial::recv(p.0, max, timeout_ms, gap_us).map_err(from_cbor)
+    }
+
+    fn serial_clear(&mut self, p: PortId, input: bool, output: bool) -> Result<(), AppError> {
+        if !A::SERIAL {
+            return Err(no_serial());
+        }
+        serial::clear(p.0, input, output).map_err(from_cbor)
+    }
+
+    fn serial_set_lines(
+        &mut self,
+        p: PortId,
+        rts: Option<bool>,
+        dtr: Option<bool>,
+    ) -> Result<(), AppError> {
+        if !A::SERIAL {
+            return Err(no_serial());
+        }
+        serial::set_lines(p.0, rts, dtr).map_err(from_cbor)
+    }
+
+    fn serial_lines(&mut self, p: PortId) -> Result<ModemLines, AppError> {
+        if !A::SERIAL {
+            return Err(no_serial());
+        }
+        let l = serial::lines(p.0).map_err(from_cbor)?;
+        Ok(ModemLines {
+            cts: l.cts,
+            dsr: l.dsr,
+            ri: l.ri,
+            cd: l.cd,
+        })
+    }
+
+    fn serial_break(&mut self, p: PortId, ms: u32) -> Result<(), AppError> {
+        if !A::SERIAL {
+            return Err(no_serial());
+        }
+        serial::send_break(p.0, ms).map_err(from_cbor)
+    }
+
+    fn serial_close(&mut self, p: PortId) {
+        if A::SERIAL {
+            serial::close(p.0);
+        }
+    }
+
+    fn watch(&mut self, h: Handle) -> Result<(), AppError> {
+        imports::watch(h.0).map_err(from_cbor)
+    }
+
+    fn unwatch(&mut self, h: Handle) {
+        imports::unwatch(h.0);
+    }
+}
+
+fn settings(s: &SerialSettings) -> serial::Settings {
+    serial::Settings {
+        baud: s.baud,
+        data_bits: s.data_bits,
+        parity: match s.parity {
+            Parity::None => serial::Parity::None,
+            Parity::Even => serial::Parity::Even,
+            Parity::Odd => serial::Parity::Odd,
+        },
+        stop_bits: s.stop_bits,
+        flow: match s.flow {
+            Flow::None => serial::Flow::None,
+            Flow::Software => serial::Flow::Software,
+            Flow::Hardware => serial::Flow::Hardware,
+        },
+        quiet_us: s.quiet_us,
+        rs485: s.rs485.map(|r| serial::Rs485 {
+            rts_when_sending: r.rts_when_sending,
+            before_us: r.before_us,
+            after_us: r.after_us,
+            echo: r.echo,
+        }),
+    }
 }
 
 /// The cell that holds the app instance between calls.
@@ -265,7 +541,7 @@ pub mod __private {
     use super::*;
 
     pub fn start<A: App>(slot: &'static Slot<A>, config: &[u8]) -> Result<(), Vec<u8>> {
-        run_start(slot, &mut GuestHost, config).map_err(|e| e.to_cbor())
+        run_start(slot, &mut GuestHost::<A>::new(), config).map_err(|e| e.to_cbor())
     }
 
     pub fn on_set<A: App>(
@@ -274,7 +550,7 @@ pub mod __private {
         value: &[u8],
         who: &[u8],
     ) -> Result<(), Vec<u8>> {
-        run_on_set(slot, &mut GuestHost, path, value, who).map_err(|e| e.to_cbor())
+        run_on_set(slot, &mut GuestHost::<A>::new(), path, value, who).map_err(|e| e.to_cbor())
     }
 
     pub fn on_invoke<A: App>(
@@ -284,27 +560,47 @@ pub mod __private {
         args: &[u8],
         who: &[u8],
     ) -> Result<Vec<u8>, Vec<u8>> {
-        run_on_invoke(slot, &mut GuestHost, path, action, args, who).map_err(|e| e.to_cbor())
+        run_on_invoke(slot, &mut GuestHost::<A>::new(), path, action, args, who)
+            .map_err(|e| e.to_cbor())
     }
 
     pub fn on_timer<A: App>(slot: &'static Slot<A>, id: u64) {
-        with_app(slot, |app| app.on_timer(&mut GuestHost, TimerId(id)));
+        with_app(slot, |app| {
+            app.on_timer(&mut GuestHost::<A>::new(), TimerId(id))
+        });
     }
 
-    pub fn on_value<A: App>(slot: &'static Slot<A>, sub: u64, key: &str, sample: &[u8]) {
-        run_on_value(slot, &mut GuestHost, sub, key, sample);
+    pub fn on_check<A: App>(
+        slot: &'static Slot<A>,
+        path: &str,
+        action: &str,
+        args: &[u8],
+        who: &[u8],
+    ) -> Result<(), Vec<u8>> {
+        run_on_check(slot, &mut GuestHost::<A>::new(), path, action, args, who)
+            .map_err(|e| e.to_cbor())
+    }
+
+    pub fn on_values<A: App>(slot: &'static Slot<A>, values: Vec<(u64, String, Vec<u8>)>) {
+        run_on_values(slot, &mut GuestHost::<A>::new(), values);
+    }
+
+    pub fn on_ready<A: App>(slot: &'static Slot<A>, handle: u32) {
+        with_app(slot, |app| {
+            app.on_ready(&mut GuestHost::<A>::new(), Handle(handle));
+        });
     }
 
     pub fn on_reply<A: App>(slot: &'static Slot<A>, req: u64, result: Result<Vec<u8>, Vec<u8>>) {
-        run_on_reply(slot, &mut GuestHost, req, result);
+        run_on_reply(slot, &mut GuestHost::<A>::new(), req, result);
     }
 
     pub fn on_list<A: App>(slot: &'static Slot<A>, sub: u64, key: &str, change: &[u8]) {
-        run_on_list(slot, &mut GuestHost, sub, key, change);
+        run_on_list(slot, &mut GuestHost::<A>::new(), sub, key, change);
     }
 
     pub fn stop<A: App>(slot: &'static Slot<A>) {
-        run_stop(slot, &mut GuestHost);
+        run_stop(slot, &mut GuestHost::<A>::new());
     }
 }
 
@@ -367,18 +663,34 @@ fn run_on_invoke<A: App>(
     encode_value(&out)
 }
 
-fn run_on_value<A: App>(
+fn run_on_check<A: App>(
     slot: &'static Slot<A>,
     host: &mut dyn Host,
-    sub: u64,
-    key: &str,
-    sample: &[u8],
+    path: &str,
+    action: &str,
+    args: &[u8],
+    who: &[u8],
+) -> Result<(), AppError> {
+    let args: Value = codec::from_slice(args).map_err(|e| invalid("args", e))?;
+    let who = who_or_nobody(who);
+    with_app(slot, |app| app.on_check(host, path, action, &args, &who))
+        .unwrap_or_else(|| Err(not_started()))
+}
+
+fn run_on_values<A: App>(
+    slot: &'static Slot<A>,
+    host: &mut dyn Host,
+    values: Vec<(u64, String, Vec<u8>)>,
 ) {
-    match codec::from_slice::<Sample>(sample) {
-        Ok(sample) => {
-            with_app(slot, |app| app.on_value(host, SubId(sub), key, sample));
+    let mut out = Vec::with_capacity(values.len());
+    for (sub, key, sample) in values {
+        match codec::from_slice::<Sample>(&sample) {
+            Ok(sample) => out.push((SubId(sub), key, sample)),
+            Err(e) => host.log(Level::Warn, &format!("value of {key} dropped: {e}")),
         }
-        Err(e) => host.log(Level::Warn, &format!("value of {key} dropped: {e}")),
+    }
+    if !out.is_empty() {
+        with_app(slot, |app| app.on_values(host, out));
     }
 }
 
@@ -612,8 +924,12 @@ mod tests {
             q: Quality::Good,
             t: 42,
         };
-        run_on_value(&S, &mut h, 3, "wy/s/x", &codec::to_vec(&s).unwrap());
-        run_on_value(&S, &mut h, 3, "wy/s/x", &[0xff]);
+        let key = || "wy/s/x".to_owned();
+        let values = vec![
+            (3, key(), codec::to_vec(&s).unwrap()),
+            (3, key(), vec![0xff]),
+        ];
+        run_on_values(&S, &mut h, values);
         assert_eq!(
             probe(&S, |p| p.values.clone()),
             vec![(3, "wy/s/x".to_owned(), s)]

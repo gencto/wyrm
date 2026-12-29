@@ -7923,6 +7923,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "serde_json",
+ "serialport",
  "tokio",
  "tracing",
  "wat",
