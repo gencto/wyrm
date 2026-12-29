@@ -796,11 +796,21 @@ process, so its package needs `host.serial_ports` beside `capabilities.serial`: 
 the process, the second says how many named ports the app has. The broker opens the ports of a component,
 which needs no `host`.
 
-**One gate for a restore.** `Control::new_reach_of` shows what the links of a backup open and the links
-here do not: the host (ADR 0085), grants, network and serial ports. All of it counts as had only by the
-same link with the same driver, package version and files. The packages of a backup must be the
-versions of the registry that is in place after the restore, with the same files when that is the one
-here, or the restore is refused. A component is put in place for links only with its record.
+**What a restore shows.** `Control::new_reach_of` compares the registry that is in place after a broker
+restore with the one here and shows what is new: other code of a link, the host (ADR 0085), grants,
+network and serial ports. It reads the registry only: the definitions of the links with their params, and
+the records of the packages. A right counts as had only by the same link with the same driver, package
+version and files; a link that waits for the package of its driver is judged by that package. It does
+**not** read the connections that a driver keeps in the link's own directory (`framework.tree`, sealed),
+which come with `links` and with a link backup. A restore that brings such files says so and needs
+`accept`; listing their entries is open.
+
+**Packages of a restore.** They must be the versions of the registry that is in place after it, with the
+same files when that is the one here, or the restore is refused. The program, its arguments and what a
+package asks for are taken from the manifest of the checked files, never from the record in the backup:
+the files of the backup, or those here. A package without files refuses the restore; a kept previous
+version without them is dropped from the record. A component is put in place for links only with its
+record. At a start, a record whose entry is not a file below the package's directory does not run.
 
 **Known limits.** Values of a subscription that the app ends inside `on_values` are still in that call.
 Closing a watched handle waits until its copy is closed: microseconds, at most 1 s when the runtime

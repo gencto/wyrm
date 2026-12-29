@@ -45,7 +45,8 @@ fn link_reach(mut node: NodeMeta, def: &LinkDef) -> NodeMeta {
             .collect();
         node = node.attr("grants", Value::Array(rows));
     }
-    match ParamsReach::of(def) {
+    // the link as it is now, before any move onto a package
+    match ParamsReach::of(def, &[def.driver.as_str()]) {
         Ok(r) => {
             for (name, list) in [("net", r.net), ("serial", r.serial)] {
                 if !list.is_empty() {

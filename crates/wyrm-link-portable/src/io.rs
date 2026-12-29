@@ -274,6 +274,8 @@ struct Rx {
     /// held until all came: only a whole echo is dropped.
     echo: Vec<u8>,
     came: usize,
+    /// Changes with each echo that is expected.
+    round: u64,
     /// The reader ended.
     error: Option<AppError>,
     /// Tell when something is there.
@@ -317,6 +319,19 @@ impl Rx {
         self.echo.clear();
         self.echo.extend_from_slice(sent);
         self.came = 0;
+        self.round = self.round.wrapping_add(1);
+    }
+
+    /// The echo of which a part is here, while its rest is awaited.
+    fn part(&self) -> Option<u64> {
+        (self.came > 0).then_some(self.round)
+    }
+
+    /// The rest of the echo `part` did not come. A write since then has an echo of its own.
+    fn rest_missing(&mut self, part: Option<u64>) {
+        if part == Some(self.round) {
+            self.no_echo();
+        }
     }
 
     /// What came as the echo was none: the app gets it.
@@ -589,14 +604,14 @@ struct Side {
 async fn read_port(mut side: Side, rx: Shared, h: Handle) {
     let mut chunk = [0u8; 4096];
     loop {
-        let part = lock(&rx.0).came > 0;
+        let part = lock(&rx.0).part();
         // the rest of an echo comes at once; without it this was an answer that begins the same
-        let wait = if part { ECHO_WAIT } else { Duration::MAX };
+        let wait = part.map_or(Duration::MAX, |_| ECHO_WAIT);
         let got = tokio::time::timeout(wait, side.port.read(&mut chunk)).await;
         let now = Instant::now();
         let mut r = lock(&rx.0);
         match got {
-            Err(_elapsed) => r.no_echo(),
+            Err(_elapsed) => r.rest_missing(part),
             Ok(Ok(0)) => r.fail(err(Status::Disconnected, "the serial port is gone")),
             Ok(Ok(n)) => {
                 if !r.take_in(chunk.get(..n).unwrap_or_default(), now) {
@@ -1420,6 +1435,15 @@ impl IoTable {
             .abort_handle();
         self.watches.insert(h.0, Some(Waiter { task, gone }));
         Ok(())
+    }
+
+    pub(crate) fn watched(&self, h: Handle) -> bool {
+        self.watches.contains_key(&h.0)
+    }
+
+    #[cfg(test)]
+    fn watches(&self) -> usize {
+        self.watches.len()
     }
 
     /// Notices that wait for their turn.

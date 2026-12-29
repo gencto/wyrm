@@ -161,6 +161,7 @@ async fn a_key_restore_gives_the_gateway_a_certificate_of_the_new_ca() {
         ("passphrase", BACKUP_PASS.into()),
         ("sections", sections),
         ("mode", "replace".into()),
+        ("accept", Value::Bool(true)),
         ("replace_keys", Value::Bool(true)),
     ]);
     let done = eventually("the restore is staged", 40, || async {

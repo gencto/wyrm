@@ -293,6 +293,15 @@ pub fn repack(dir: &Path) -> Result<Vec<u8>, PackageError> {
     Ok(zip)
 }
 
+/// `entry` of a manifest or a record names a file below the package's directory: joined to it,
+/// it leads nowhere else.
+pub fn entry_inside(entry: &str) -> bool {
+    !entry.is_empty()
+        && Path::new(entry)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
 /// Directory of an installed package.
 pub fn dir(root: &Path, def: &PackageDef) -> PathBuf {
     root.join(&def.name).join(&def.version)
@@ -637,10 +646,7 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
     };
     // The entry must be one of the unpacked regular files.
     let entry_path = out.tmp.join(&entry);
-    let inside = Path::new(&entry)
-        .components()
-        .all(|c| matches!(c, std::path::Component::Normal(_)));
-    if !inside || !entry_path.is_file() {
+    if !entry_inside(&entry) || !entry_path.is_file() {
         return Err(PackageError::EntryNotFile(entry));
     }
     if kind == PackageKind::Wasm {

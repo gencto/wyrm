@@ -6,7 +6,7 @@ use wyrm_core::decode::{DecodeError, Record};
 
 use super::*;
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct ParamsReach {
     /// `net` of the link (a portable app) and of each connection of a WASM driver.
     pub net: Vec<String>,
@@ -21,8 +21,18 @@ pub(super) struct ParamsReach {
     pub code: BTreeSet<String>,
 }
 
+/// The driver that link `def` runs on from the next start: a link whose driver this broker
+/// (`drivers`) does not have moves onto the package of that driver (ADR 0083).
+fn runs_on(def: &LinkDef, drivers: &[&str]) -> String {
+    match providers::package_of(drivers, &def.driver) {
+        Some(p) if def.mode != Mode::External => format!("{}{p}", packages::DRIVER_PREFIX),
+        _ => def.driver.clone(),
+    }
+}
+
 impl ParamsReach {
-    pub fn of(def: &LinkDef) -> Result<Self, DecodeError> {
+    /// `drivers`: what this broker has built in.
+    pub fn of(def: &LinkDef, drivers: &[&str]) -> Result<Self, DecodeError> {
         let mut r = match decode_params(&def.params) {
             Value::Null => return Ok(Self::default()),
             v => Record::new(v)?,
@@ -36,7 +46,8 @@ impl ParamsReach {
         }
         out.own = r.opt::<String>("component")?;
         // the driver `wasm` (`links/wasm`), under its name or as a package
-        if def.driver == "wasm" || def.driver.starts_with(packages::DRIVER_PREFIX) {
+        let driver = runs_on(def, drivers);
+        if driver == "wasm" || driver.starts_with(packages::DRIVER_PREFIX) {
             let all = r.opt::<BTreeMap<String, Value>>("connections")?;
             for (_, c) in all.unwrap_or_default() {
                 // another driver has something else under these names
@@ -64,60 +75,140 @@ impl ParamsReach {
     }
 }
 
-/// Package `name` of `restored`, the registry of a backup, is the code that runs `here`: the
-/// same record, and not one of `changed`, whose files the backup replaces.
-fn same_package(
-    name: &str,
-    restored: &Registry,
-    here: &Registry,
-    changed: &BTreeSet<String>,
-) -> bool {
-    let of = |r: &Registry| {
-        r.packages
-            .get(name)
-            .map(|p| (p.version.clone(), p.kind, p.entry.clone(), p.args.clone()))
-    };
-    !changed.contains(name) && of(restored) == of(here)
+/// A registry that a backup puts in place of the one here.
+pub(super) struct Replaced<'a> {
+    pub restored: &'a Registry,
+    pub here: &'a Registry,
+    /// Packages whose files the backup replaces.
+    pub changed: &'a BTreeSet<String>,
+    /// What this broker has built in.
+    pub drivers: &'a [&'a str],
 }
 
-/// The link `here` whose rights link `def` of `restored` may count as accepted: the same id,
-/// driver and code. What another code was given, this one was not.
-pub(super) fn held<'a>(
-    def: &LinkDef,
-    restored: &Registry,
-    here: &'a Registry,
-    changed: &BTreeSet<String>,
-) -> Option<&'a LinkDef> {
-    let old = here.links.get(&def.id)?;
-    let same = def
-        .driver
-        .strip_prefix(packages::DRIVER_PREFIX)
-        .is_none_or(|p| same_package(p, restored, here, changed));
-    (old.driver == def.driver && same).then_some(old)
-}
+impl<'a> Replaced<'a> {
+    /// The links after the restore: those of the backup, and those of `wyrmd.json5`, which stay
+    /// when the backup does not have them and run its packages.
+    pub fn links(&self) -> impl Iterator<Item = &'a LinkDef> + use<'a> {
+        let (restored, here) = (self.restored, self.here);
+        let kept = here
+            .links
+            .values()
+            .filter(|d| d.origin == Origin::Config && !restored.links.contains_key(&d.id));
+        restored.links.values().chain(kept)
+    }
 
-/// What the links of `restored`, the registry of a broker backup, may do that the links here
-/// (`here`) with the same id and driver may not, in words: grants, network entries, serial ports.
-/// The backup says it itself, so a person must see it. What a link has here was given to the code
-/// it runs here: another package, or one of `changed`, whose files the backup replaces, has none of it.
-/// A network entry was given to one component, a grant and a serial port to all code of the link.
-pub(super) fn opened_by(
-    restored: &Registry,
-    here: &Registry,
-    changed: &BTreeSet<String>,
-) -> Vec<String> {
-    let same_package = |name: &str| same_package(name, restored, here, changed);
-    let mut asks = Vec::new();
-    for (id, def) in &restored.links {
-        let new = ParamsReach::of(def);
-        let old = held(def, restored, here, changed);
-        let old_reach = old.and_then(|l| ParamsReach::of(l).ok());
+    /// Package `name` of the backup is the code that runs here: the same record and files.
+    fn same_package(&self, name: &str) -> bool {
+        let of = |r: &Registry| {
+            r.packages
+                .get(name)
+                .map(|p| (p.version.clone(), p.kind, p.entry.clone(), p.args.clone()))
+        };
+        !self.changed.contains(name) && of(self.restored) == of(self.here)
+    }
+
+    /// The link here whose rights link `def` of the backup may count as accepted: the same id,
+    /// driver and code. What another code was given, this one was not.
+    pub fn held(&self, def: &LinkDef) -> Option<&'a LinkDef> {
+        let old = self.here.links.get(&def.id)?;
+        let driver = runs_on(def, self.drivers);
+        let same = driver
+            .strip_prefix(packages::DRIVER_PREFIX)
+            .is_none_or(|p| self.same_package(p));
+        (runs_on(old, self.drivers) == driver && same).then_some(old)
+    }
+
+    /// `package <name> <version>` as the backup has it.
+    fn package_words(&self, name: &str) -> String {
+        match self.restored.packages.get(name) {
+            Some(p) => format!("package {name} {}", p.version),
+            None => format!("package {name}, which the backup does not have"),
+        }
+    }
+
+    /// The code that link `def` with `reach` runs and the link here does not, in words. Its
+    /// packages go into `named`.
+    fn other_code(
+        &self,
+        def: &LinkDef,
+        reach: &ParamsReach,
+        named: &mut BTreeSet<String>,
+    ) -> Option<String> {
+        // its code runs elsewhere
+        if def.mode == Mode::External {
+            return None;
+        }
+        let driver = runs_on(def, self.drivers);
+        let package = driver.strip_prefix(packages::DRIVER_PREFIX);
+        let all: BTreeSet<&str> = package
+            .into_iter()
+            .chain(reach.own.as_deref())
+            .chain(reach.code.iter().map(String::as_str))
+            .collect();
+        let other: Vec<&str> = all.into_iter().filter(|p| !self.same_package(p)).collect();
+        if !other.is_empty() {
+            named.extend(other.iter().map(|p| (*p).to_owned()));
+            let words: Vec<String> = other.iter().map(|p| self.package_words(p)).collect();
+            return Some(words.join(", "));
+        }
+        let old = self.here.links.get(&def.id)?;
+        let same = old.mode != Mode::External
+            && runs_on(old, self.drivers) == driver
+            && ParamsReach::of(old, self.drivers)
+                .is_ok_and(|o| o.own == reach.own && o.code == reach.code);
+        (!same).then(|| {
+            let parts = reach
+                .own
+                .iter()
+                .chain(&reach.code)
+                .filter(|c| !c.is_empty());
+            let parts: Vec<&str> = parts.map(String::as_str).collect();
+            match parts.is_empty() {
+                true => format!("driver {driver}"),
+                false => format!("driver {driver} with {}", parts.join(", ")),
+            }
+        })
+    }
+
+    /// What the links of the backup may do that the links here with the same id may not, in
+    /// words: other code, grants, network entries, serial ports. The backup says it itself, so a
+    /// person must see it. What a link has here was given to the code it runs here: another
+    /// package, or one with other files, has none of it. A network entry was given to one
+    /// component, a grant and a serial port to all code of the link.
+    ///
+    /// It reads the params in the registry. The connections that a driver keeps in the link's
+    /// own directory are not seen ([`DATA_ASK`]).
+    pub fn opened(&self) -> Vec<String> {
+        let mut asks = Vec::new();
+        let mut named = BTreeSet::new();
+        for def in self.links() {
+            self.opened_by(def, &mut named, &mut asks);
+        }
+        // code that only a stored connection may run
+        for name in self.here.packages.keys() {
+            let comes = self.restored.packages.contains_key(name);
+            if comes && !named.contains(name) && !self.same_package(name) {
+                asks.push(format!("other code: {}", self.package_words(name)));
+            }
+        }
+        asks
+    }
+
+    fn opened_by(&self, def: &LinkDef, named: &mut BTreeSet<String>, asks: &mut Vec<String>) {
+        let id = &def.id;
+        let new = ParamsReach::of(def, self.drivers);
+        let old = self.held(def);
+        let old_reach = old.and_then(|l| ParamsReach::of(l, self.drivers).ok());
+        let known = new.as_ref().ok().cloned().unwrap_or_default();
+        if let Some(what) = self.other_code(def, &known, named) {
+            asks.push(format!("link {id}: runs other code: {what}"));
+        }
         // params that cannot be read do not say whose code it is
         let same_code = match (&new, &old_reach) {
             (Ok(n), Some(o)) => {
                 n.own == o.own
                     && n.code == o.code
-                    && n.own.iter().chain(&n.code).all(|c| same_package(c))
+                    && n.own.iter().chain(&n.code).all(|c| self.same_package(c))
             }
             _ => false,
         };
@@ -136,14 +227,15 @@ pub(super) fn opened_by(
             Ok(r) => r,
             Err(e) => {
                 asks.push(format!("link {id}: params: {e}"));
-                continue;
+                return;
             }
         };
         let had = old_reach.unwrap_or_default();
         for (code, e) in &new.nets {
+            let own = new.own.as_deref();
             let same = match code {
-                Some(c) => same_package(c),
-                None => new.own == had.own && new.own.as_deref().is_none_or(same_package),
+                Some(c) => self.same_package(c),
+                None => new.own == had.own && own.is_none_or(|c| self.same_package(c)),
             };
             if same && had.nets.contains(&(code.clone(), e.clone())) {
                 continue;
@@ -159,12 +251,26 @@ pub(super) fn opened_by(
             }
         }
     }
-    asks
 }
+
+/// The ask for the files of a link that a restore brings: a driver keeps its connections there,
+/// sealed, with their addresses, and loads them in place of those in the params.
+pub(super) const DATA_ASK: &str =
+    "its stored data comes back, with the connections kept in it, which are not listed here";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn opened_by(restored: &Registry, here: &Registry, changed: &BTreeSet<String>) -> Vec<String> {
+        Replaced {
+            restored,
+            here,
+            changed,
+            drivers: &["app", "wasm"],
+        }
+        .opened()
+    }
 
     fn def(driver: &str, params: Value) -> LinkDef {
         LinkDef {
@@ -210,7 +316,7 @@ mod tests {
             ),
         ]);
         for driver in ["wasm", "pkg:demo"] {
-            let r = ParamsReach::of(&def(driver, params.clone())).unwrap();
+            let r = ParamsReach::of(&def(driver, params.clone()), &[]).unwrap();
             // as the runtime splits it: spaces and commas
             assert_eq!(
                 r.net,
@@ -220,22 +326,20 @@ mod tests {
             // a connection that names none has none
             assert_eq!(r.code, BTreeSet::from([String::new(), "c".to_owned()]));
         }
-        let none = ParamsReach::of(&def("wasm", Value::Null)).unwrap();
+        let none = ParamsReach::of(&def("wasm", Value::Null), &[]).unwrap();
         assert_eq!(none, ParamsReach::default());
         for bad in [
             map(&[("net", Value::UInt(1))]),
             map(&[("serial", Value::UInt(1))]),
             Value::UInt(1),
         ] {
-            assert!(ParamsReach::of(&def("wasm", bad)).is_err());
+            assert!(ParamsReach::of(&def("wasm", bad), &[]).is_err());
         }
     }
 
-    /// Review of PR 301: what a link has here was given to the code it runs here.
-    #[test]
-    fn other_code_under_the_same_id_shows_all() {
-        let package = |version: &str| PackageDef {
-            name: "p".into(),
+    fn package(name: &str, version: &str) -> PackageDef {
+        PackageDef {
+            name: name.into(),
             version: version.into(),
             kind: PackageKind::Wasm,
             entry: "p.wasm".into(),
@@ -250,7 +354,97 @@ mod tests {
             last_update: None,
             host: Default::default(),
             official: false,
+        }
+    }
+
+    /// Review of PR 301: other code is shown also for a link without any right, for a link of
+    /// `wyrmd.json5` that the backup does not have, and for a package that no params name.
+    #[test]
+    fn other_code_is_shown_without_any_right() {
+        let none = BTreeSet::new();
+        let reg = |driver: &str, version: &str| {
+            let mut r = Registry::default();
+            r.links.insert("a".into(), def(driver, Value::Null));
+            r.packages.insert("p".into(), package("p", version));
+            r
         };
+        let here = reg("pkg:p", "1.0.0");
+        assert!(opened_by(&here, &here, &none).is_empty());
+        let mut there = reg("pkg:p", "2.0.0");
+        let said = ["link a: runs other code: package p 2.0.0"];
+        assert_eq!(opened_by(&there, &here, &none), said);
+        assert_eq!(
+            opened_by(&reg("app", "1.0.0"), &here, &none),
+            ["link a: runs other code: driver app"]
+        );
+        // the backup does not have the link: one of the configuration stays
+        there.links.clear();
+        let mut config = here.clone();
+        config.links.get_mut("a").unwrap().origin = Origin::Config;
+        assert_eq!(opened_by(&there, &config, &none), said);
+        // nothing in the registry says who runs it
+        assert_eq!(
+            opened_by(&there, &here, &none),
+            ["other code: package p 2.0.0"]
+        );
+    }
+
+    /// Review of PR 301: a link that waits for the package of its driver runs that package from
+    /// the next start, and is judged by it.
+    #[test]
+    fn a_link_that_moves_onto_its_package_is_judged_by_it() {
+        let reg = |version: &str| {
+            let conn = map(&[
+                ("component", "modbus".into()),
+                ("net", "10.0.0.1:502".into()),
+            ]);
+            let mut d = def(
+                "modbus",
+                map(&[
+                    ("serial", "bus=/dev/ttyUSB0".into()),
+                    ("connections", map(&[("x", conn)])),
+                ]),
+            );
+            d.grants = vec![crate::registry::LinkGrant::new(
+                "wy/{site}/downstream/plc",
+                Perm::Write,
+            )];
+            let mut r = Registry::default();
+            r.links.insert("a".into(), d);
+            r.packages
+                .insert("modbus".into(), package("modbus", version));
+            r
+        };
+        let (here, there) = (reg("1.0.0"), reg("2.0.0"));
+        let opened = |restored, drivers| {
+            Replaced {
+                restored,
+                here: &here,
+                changed: &BTreeSet::new(),
+                drivers,
+            }
+            .opened()
+        };
+        assert!(opened(&here, &[]).is_empty());
+        assert_eq!(
+            opened(&there, &[]),
+            [
+                "link a: runs other code: package modbus 2.0.0",
+                "link a: write on wy/{site}/downstream/plc",
+                "link a: network 10.0.0.1:502 for component modbus",
+                "link a: serial port bus=/dev/ttyUSB0",
+            ]
+        );
+        // built in here: no link runs that package
+        assert_eq!(
+            opened(&there, &["modbus"]),
+            ["other code: package modbus 2.0.0"]
+        );
+    }
+
+    /// Review of PR 301: what a link has here was given to the code it runs here.
+    #[test]
+    fn other_code_under_the_same_id_shows_all() {
         let reg = |driver: &str, component: &str, version: &str| {
             let mut d = def(
                 driver,
@@ -266,7 +460,7 @@ mod tests {
             )];
             let mut r = Registry::default();
             r.links.insert("a".into(), d);
-            r.packages.insert("p".into(), package(version));
+            r.packages.insert("p".into(), package("p", version));
             r
         };
         let all = [
@@ -280,13 +474,19 @@ mod tests {
             assert!(opened_by(&here, &here, &none).is_empty(), "{driver}");
             // the files of the package are others, though the registry of the backup says the same
             let files = BTreeSet::from(["p".to_owned()]);
-            assert_eq!(opened_by(&here, &here, &files), all, "{driver}");
+            let shown = |restored: &Registry, changed| {
+                let mut asks = opened_by(restored, &here, changed);
+                let first = asks.remove(0);
+                assert!(first.starts_with("link a: runs other code: "), "{first}");
+                asks
+            };
+            assert_eq!(shown(&here, &files), all, "{driver}");
             for other in [
                 reg(driver, "q", "1.0.0"),
                 reg(driver, "p", "2.0.0"),
                 reg("pkg:q", "p", "1.0.0"),
             ] {
-                assert_eq!(opened_by(&other, &here, &none), all, "{driver}");
+                assert_eq!(shown(&other, &none), all, "{driver}");
             }
         }
     }
@@ -315,7 +515,10 @@ mod tests {
         // other files of one component: its entry only
         assert_eq!(
             opened_by(&here, &here, &BTreeSet::from(["q".to_owned()])),
-            ["link a: network 10.0.0.2:2 for component q"]
+            [
+                "link a: runs other code: package q, which the backup does not have",
+                "link a: network 10.0.0.2:2 for component q",
+            ]
         );
     }
 }

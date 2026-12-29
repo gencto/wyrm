@@ -771,3 +771,45 @@ fn rts_turns_the_line_around_a_write_and_back_after_a_failure() {
     );
     assert_eq!(l.steps.last().unwrap(), "rts false");
 }
+
+/// A connection that ends in a failed upgrade leaves nothing behind: its watch held a copy of
+/// the socket and a task, which no bound counted.
+#[test]
+fn a_failed_upgrade_takes_its_watch_along() {
+    // it accepts and says nothing
+    let silent = std::net::TcpListener::bind((LO, 0)).unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let mut b = udp(&format!("127.0.0.1:{port}"));
+    for _ in 0..MAX_CONNS + 2 {
+        let c = b.s.tcp_connect("127.0.0.1", port, 1_000).unwrap();
+        let (mut far, _) = silent.accept().unwrap();
+        b.s.watch(c.into()).unwrap();
+        assert_eq!(b.s.io_mut().watches(), 1);
+        let e = b.s.tls_upgrade(c, "localhost", 1, None).unwrap_err();
+        assert_eq!(e.status, Status::Timeout, "{e}");
+        assert_eq!(b.s.io_mut().watches(), 0);
+        // no copy of the socket is left: the peer sees the end (after the first TLS record)
+        far.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut rest = Vec::new();
+        far.read_to_end(&mut rest).unwrap();
+    }
+}
+
+/// The wait for the rest of one echo does not end the next one.
+#[test]
+fn the_wait_for_an_echo_is_of_that_echo() {
+    let now = Instant::now();
+    let mut r = Rx::default();
+    r.expect(b"abc");
+    assert!(r.take_in(b"a", now));
+    let part = r.part();
+    r.no_echo();
+    r.expect(b"xyz");
+    r.rest_missing(part);
+    assert!(r.take_in(b"xyz", now));
+    assert_eq!(r.buf, b"a", "the echo of the second write is gone");
+    r.expect(b"abc");
+    assert!(r.take_in(b"ab", now));
+    r.rest_missing(r.part());
+    assert_eq!(r.buf, b"aab");
+}

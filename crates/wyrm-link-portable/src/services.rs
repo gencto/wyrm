@@ -230,9 +230,21 @@ impl RuntimeServices {
     /// Connections of a dropped instance are closed before the new one uses the network.
     fn sweep(&mut self) {
         if std::mem::take(&mut lock(&self.call).reset) {
-            self.conns.clear();
-            self.io.clear();
+            self.drop_all();
         }
+    }
+
+    /// Connection `c` leaves the table, and its watch with it: nothing else removes one, but
+    /// [`Self::drop_all`].
+    fn take_conn(&mut self, c: ConnId) -> Option<Conn> {
+        let conn = self.conns.remove(&c.0)?;
+        self.io.unwatch(c.into());
+        Some(conn)
+    }
+
+    fn drop_all(&mut self) {
+        self.conns.clear();
+        self.io.clear();
     }
 
     /// `ms` capped at the time left in the call; an error when none is left.
@@ -307,6 +319,14 @@ impl RuntimeServices {
         let h = self.io.next_id();
         self.conns.insert(h, c);
         ConnId(h)
+    }
+
+    /// A connection that was watched goes on so.
+    fn watch_again(&mut self, c: ConnId, watched: bool) -> Result<(), AppError> {
+        match watched {
+            true => self.watch(c.into()),
+            false => Ok(()),
+        }
     }
 
     fn conn(&mut self, c: ConnId) -> Result<&mut Conn, AppError> {
@@ -424,10 +444,12 @@ impl Services for RuntimeServices {
         })?;
         let cfg = tls_config(ca_pem)?;
         self.acting()?;
-        let sock = match self.conns.remove(&c.0) {
+        let watched = self.io.watched(c.into());
+        let sock = match self.take_conn(c) {
             Some(Conn::Plain(s)) => s,
             Some(tls) => {
                 self.conns.insert(c.0, tls);
+                self.watch_again(c, watched)?;
                 return Err(net_err(
                     Status::InvalidParameter,
                     "tls_upgrade: already TLS",
@@ -437,7 +459,7 @@ impl Services for RuntimeServices {
         };
         let conn = self.handshake(sock, cfg, name, host, timeout_ms)?;
         self.conns.insert(c.0, conn);
-        Ok(())
+        self.watch_again(c, watched)
     }
 
     fn tcp_send(&mut self, c: ConnId, data: &[u8]) -> Result<(), AppError> {
@@ -495,8 +517,7 @@ impl Services for RuntimeServices {
 
     fn tcp_close(&mut self, c: ConnId) {
         if self.acting().is_ok() {
-            self.io.unwatch(c.into());
-            self.conns.remove(&c.0);
+            drop(self.take_conn(c));
         }
     }
 
@@ -509,8 +530,7 @@ impl Services for RuntimeServices {
     }
 
     fn close_all(&mut self) {
-        self.conns.clear();
-        self.io.clear();
+        self.drop_all();
     }
 
     fn monotonic_us(&self) -> u64 {

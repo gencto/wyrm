@@ -226,7 +226,7 @@ impl Control {
 
     /// What the links of `restored`, a registry that a backup puts in place of this one, can
     /// reach and the links here do not, in words: of the host (ADR 0085), and what their grants
-    /// and params open ([`params_reach::opened_by`], ADR 0086). `changed`: packages whose files
+    /// and params open ([`params_reach::Replaced::opened`], ADR 0086). `changed`: packages whose files
     /// the backup replaces; what a link has here was not given to that code.
     pub(super) fn new_reach_of(
         &self,
@@ -234,9 +234,15 @@ impl Control {
         changed: &BTreeSet<String>,
     ) -> Vec<String> {
         let (here, drivers) = (self.snapshot(), self.host.drivers());
+        let replaced = params_reach::Replaced {
+            restored,
+            here: &here,
+            changed,
+            drivers: &drivers,
+        };
         let of_link = |d: &LinkDef| {
             let mut more: Vec<String> = Vec::new();
-            let old = params_reach::held(d, restored, &here, changed);
+            let old = replaced.held(d);
             for host in may_reach(d, restored, &drivers) {
                 for word in self.new_reach(&host, &d.params, old) {
                     if !more.contains(&word) {
@@ -246,8 +252,8 @@ impl Control {
             }
             (!more.is_empty()).then(|| format!("link {}: {}", d.id, more.join("; ")))
         };
-        let mut asks: Vec<String> = restored.links.values().filter_map(of_link).collect();
-        asks.extend(params_reach::opened_by(restored, &here, changed));
+        let mut asks: Vec<String> = replaced.links().filter_map(of_link).collect();
+        asks.extend(replaced.opened());
         asks
     }
 
@@ -696,14 +702,17 @@ mod tests {
         ctl.apply(Op::Install(l)).unwrap();
         let mut restored = ctl.registry();
         assert!(ctl.new_reach_of(&restored, &BTreeSet::new()).is_empty());
-        let all = [
-            "link a: reading and writing the directories in allowed_roots; reading and writing /nowhere/a",
-        ];
+        let all = |version: &str| {
+            [
+                "link a: reading and writing the directories in allowed_roots; reading and writing /nowhere/a".to_owned(),
+                format!("link a: runs other code: package files {version}"),
+            ]
+        };
         let changed = BTreeSet::from(["files".to_owned()]);
-        assert_eq!(ctl.new_reach_of(&restored, &changed), all);
+        assert_eq!(ctl.new_reach_of(&restored, &changed), all("1.0.0"));
         let p = package(&ctl, &zip("files", "1.0.1", Some(&directories())), false);
         restored.packages.insert("files".into(), p);
-        assert_eq!(ctl.new_reach_of(&restored, &BTreeSet::new()), all);
+        assert_eq!(ctl.new_reach_of(&restored, &BTreeSet::new()), all("1.0.1"));
     }
 
     /// What is shown is what is enforced, for each kind of link.
@@ -787,6 +796,9 @@ mod tests {
                 "link moved: serial ports of this host".to_owned(),
                 format!("link old: {dirs}; reading and writing /nowhere/o"),
                 "link plain: serial ports of this host; binding a TCP port".to_owned(),
+                "link moved: runs other code: package mbus 9.0.0".to_owned(),
+                "link old: runs other code: package localfs 0.0.1".to_owned(),
+                "link plain: runs other code: package acme 9.0.0".to_owned(),
             ]
         );
         // in place, without the claims

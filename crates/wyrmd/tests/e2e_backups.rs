@@ -504,6 +504,7 @@ async fn link_backup_restores_on_a_second_broker() {
             ("upload", upload.clone().into()),
             ("id", id.into()),
             ("passphrase", pass.into()),
+            ("accept", Value::Bool(true)),
         ])
     };
     // the file sealed for site A's keys: nothing of it opens on B
@@ -586,6 +587,7 @@ async fn link_backup_restores_on_a_second_broker() {
     let same = args_map(&[
         ("file", Value::Bytes(bytes.clone())),
         ("passphrase", BACKUP_PASS.into()),
+        ("accept", Value::Bool(true)),
     ]);
     let (ok, msg) = install_outcome(ca.invoke_one(&links, "install_backup", same).await.unwrap());
     assert!(
@@ -705,7 +707,11 @@ async fn link_backup_restores_on_a_second_broker() {
         assert!(!b.ctl.registry().packages.contains_key("mockpkg"));
         assert!(!b.ctl.registry().links.contains_key("m3"));
     }
-    let from_file = args_map(&[("file", Value::Bytes(pkg)), ("id", "m2".into())]);
+    let from_file = args_map(&[
+        ("file", Value::Bytes(pkg)),
+        ("id", "m2".into()),
+        ("accept", Value::Bool(true)),
+    ]);
     let (ok, msg) = install_outcome(
         cb.invoke_one(&links, "install_backup", from_file)
             .await
@@ -822,6 +828,8 @@ async fn backup_restores_into_a_fresh_data_dir() {
             with(&[
                 ("sections", names(&["storage", "links"])),
                 ("mode", "add".into()),
+                // the stored connections of its links come back unlisted
+                ("accept", Value::Bool(true)),
             ]),
         )
         .await
@@ -881,6 +889,7 @@ async fn backup_restores_into_a_fresh_data_dir() {
             with(&[
                 ("sections", sections),
                 ("mode", "replace".into()),
+                ("accept", Value::Bool(true)),
                 ("replace_keys", Value::Bool(true)),
             ]),
         )
@@ -1462,7 +1471,11 @@ async fn link_backup_of_a_process_link() {
     // a second link from it: same package, the data of the first
     let c = slow_client(&env).await;
     let bytes = download_backup(&c, &id, 16 << 20).await;
-    let args = args_map(&[("file", Value::Bytes(bytes)), ("id", "u2".into())]);
+    let args = args_map(&[
+        ("file", Value::Bytes(bytes)),
+        ("id", "u2".into()),
+        ("accept", Value::Bool(true)),
+    ]);
     let (ok, msg) = install_outcome(invoke_retry(&env, &links, "install_backup", args).await);
     assert!(ok && msg.contains("link u2 installed"), "{msg}");
     let reg = env.ctl.registry();

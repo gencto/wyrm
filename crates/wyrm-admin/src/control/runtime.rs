@@ -368,6 +368,12 @@ impl Control {
                     .get(name)
                     .cloned()
                     .ok_or_else(|| LinkError::not_found(def.driver.clone()))?;
+                // whatever wrote the record: only a file of the package runs
+                if !packages::entry_inside(&p.entry) {
+                    return Err(LinkError::invalid_parameter(format!(
+                        "package {name}: its entry is not a file of the package"
+                    )));
+                }
                 let dir = resolved(&packages::dir(&self.packages_root(), &p));
                 (dir.join(&p.entry), p.args.clone(), dir)
             }

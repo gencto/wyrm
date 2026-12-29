@@ -2417,6 +2417,24 @@ mod tests {
         ctl
     }
 
+    /// Whatever wrote the record of a package, only a file of the package runs.
+    #[test]
+    fn an_entry_outside_its_package_does_not_start() {
+        let ctl = with_old("provide-entry", &["old"]);
+        let mut l = ctl.registry().links["old"].clone();
+        l.mode = Mode::Process;
+        ctl.proc_spec(&l).unwrap();
+        for entry in ["/bin/sh", "../../../../bin/sh", "bin/../../x", ""] {
+            let mut p = ctl.registry().packages["modbus"].clone();
+            p.entry = entry.into();
+            ctl.apply(Op::PutPackage(p)).unwrap();
+            let Err(e) = ctl.proc_spec(&l) else {
+                panic!("{entry}: a process");
+            };
+            assert!(e.message.contains("not a file of the package"), "{e:?}");
+        }
+    }
+
     /// Is the published component that of version `v`?
     fn published(ctl: &Control, v: &str) -> bool {
         std::fs::read(ctl.component_store().join("modbus.wasm"))

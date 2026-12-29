@@ -465,6 +465,17 @@ pub enum BrokerRestoreError {
         version: String,
         has: Option<String>,
     },
+    /// A package of the backup's registry without files to check its record against: a record
+    /// says which program runs.
+    #[error(
+        "package {name} {version} of the backup's registry: {why}. Nothing is restored: restore \
+         `packages` with `control`, or install this version of the package here first"
+    )]
+    PackageNoFiles {
+        name: String,
+        version: String,
+        why: String,
+    },
     /// What the packages of the backup ask for was not accepted.
     #[error(
         "the packages of the backup ask for: {}. Nothing is restored: read them, then \
@@ -575,6 +586,7 @@ impl BrokerRestoreError {
             | BrokerRestoreError::PackageVersion(_)
             | BrokerRestoreError::PackageDiffers { .. }
             | BrokerRestoreError::PackageNotRecorded { .. }
+            | BrokerRestoreError::PackageNoFiles { .. }
             | BrokerRestoreError::Asks { .. }
             | BrokerRestoreError::SecretStore(_)
             | BrokerRestoreError::PlanEncode(_)
@@ -1599,6 +1611,8 @@ impl Control {
             data: tmp.join("data"),
             asks: Vec::new(),
             restored: None,
+            registry_key: None,
+            checked: BTreeMap::new(),
             changed: BTreeSet::new(),
             plan: Plan {
                 by: by.to_owned(),
@@ -1631,9 +1645,15 @@ impl Control {
         if st.has(SectionName::Packages) {
             st.packages(&self.registry(), d)?;
         }
-        if let Some(restored) = &st.restored {
-            st.asks.extend(self.new_reach_of(restored, &st.changed));
-        }
+        st.records(&self.registry(), d)?;
+        wyrm_core::files::discard_dir(&tmp.join("unpacked"));
+        // without `control` the registry here stays
+        let after = match &st.restored {
+            Some(restored) => restored.clone(),
+            None => self.registry(),
+        };
+        st.asks.extend(self.new_reach_of(&after, &st.changed));
+        st.write_registry()?;
         if !st.asks.is_empty() && !accept {
             return Err(BrokerRestoreError::Asks { asks: st.asks });
         }
@@ -1667,6 +1687,10 @@ struct Staging<'a> {
     asks: Vec<String>,
     /// The registry of the backup, when it replaces this one.
     restored: Option<Registry>,
+    /// The key of that registry's store.
+    registry_key: Option<Zeroizing<Vec<u8>>>,
+    /// The packages of the backup as the validator read their files.
+    checked: BTreeMap<String, PackageDef>,
     /// Packages installed here that the backup brings in another version or with other files.
     changed: BTreeSet<String>,
     plan: Plan,
@@ -1755,19 +1779,14 @@ impl Staging<'_> {
             // every record the backup says it holds, or nothing is staged
             head_as_said(&c.manifest, name, head.lsn)?;
             if store == ControlStore::Registry {
-                // after the check of the head: this writes
-                let failed = |source| BrokerRestoreError::WalKeys {
-                    store: name,
-                    source,
-                };
-                let mut restored = wyrm_state::Store::<Registry>::open(data.join(dir), &wal_key)
-                    .map_err(failed)?;
-                // as it came: asked when its packages are known ([`Control::new_reach_of`])
+                let restored = wyrm_state::Store::<Registry>::open(data.join(dir), &wal_key)
+                    .map_err(|source| BrokerRestoreError::WalKeys {
+                        store: name,
+                        source,
+                    })?;
+                // written again when its packages are known ([`Self::write_registry`])
                 self.restored = Some(restored.state().clone());
-                let ops = super::host_grants::without_claims(restored.state());
-                for done in restored.apply_batch(&ops) {
-                    done.map_err(failed)?;
-                }
+                self.registry_key = Some(wal_key);
             }
             self.plan.dirs.push(dir.to_owned());
         }
@@ -1842,6 +1861,12 @@ impl Staging<'_> {
         for id in ids {
             if !self.has(SectionName::Control) && !reg.links.contains_key(id) {
                 continue;
+            }
+            let brings =
+                |(_, place): &(String, Place)| matches!(place, Place::LinkFile(l, _) if l == id);
+            if c.places.iter().any(brings) {
+                let what = super::params_reach::DATA_ASK;
+                self.asks.push(format!("link {id}: {what}"));
             }
             let dir = self.data.join("links").join(id).join("data");
             std::fs::create_dir_all(&dir).map_err(|e| FileError::new(&dir, e))?;
@@ -1972,11 +1997,12 @@ impl Staging<'_> {
             // what it asks for was accepted here only if this broker
             // runs the same version with the same files
             if !(current && same) {
-                if here.is_some() {
+                if here.is_some() && self.restored.is_some() {
                     self.changed.insert(def.name.clone());
                 }
                 self.asks.extend(super::restore::package_asks(&checked));
             }
+            self.checked.insert(def.name.clone(), def.clone());
             let to = data.join(&rel);
             if let Some(parent) = to.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| FileError::new(parent, e))?;
@@ -1991,8 +2017,103 @@ impl Staging<'_> {
             self.plan.dirs.push(rel);
         }
         wyrm_core::files::discard_dir(&tmp.join("package"));
-        wyrm_core::files::discard_dir(&tmp.join("unpacked"));
         Ok(())
+    }
+
+    /// The package that `record` names, as the validator of every install reads its files here
+    /// (`d`).
+    fn read_here(&self, record: &PackageDef, d: &Path) -> Result<PackageDef, String> {
+        let plain = wyrm_core::keyspace::validate_segment;
+        plain(&record.name).map_err(|e| e.to_string())?;
+        plain(&record.version).map_err(|e| e.to_string())?;
+        let dir = packages::dir(&d.join("packages"), record);
+        if !dir.is_dir() {
+            return Err("its files are neither in what is restored nor here".to_owned());
+        }
+        let zip = packages::repack(&dir).map_err(|e| e.to_string())?;
+        let read = packages::unpack(&zip, &self.tmp.join("unpacked"), &record.source, now_s())
+            .map_err(|e| e.to_string())?;
+        let def = &read.def;
+        if (&def.name, &def.version, def.kind) != (&record.name, &record.version, record.kind) {
+            return Err("the files here are of another package".to_owned());
+        }
+        Ok(def.clone())
+    }
+
+    /// What a record of the restored registry says of its package (the program, its arguments,
+    /// what it asks for) is what the manifest of the checked files says: those of the backup, or
+    /// those here (`d`; `reg` is the registry here). A package without files is refused; a kept
+    /// version without them is dropped, it could not be gone back to.
+    fn records(&mut self, reg: &Registry, d: &Path) -> Result<(), BrokerRestoreError> {
+        let Some(mut restored) = self.restored.take() else {
+            return Ok(());
+        };
+        for (name, p) in &mut restored.packages {
+            let read = match self.checked.get(name) {
+                Some(def) => Ok(def.clone()),
+                None if *name != p.name => Err("the record names another package".to_owned()),
+                None => self.read_here(p, d),
+            };
+            let of = read.map_err(|why| BrokerRestoreError::PackageNoFiles {
+                name: name.clone(),
+                version: p.version.clone(),
+                why,
+            })?;
+            // the files are here, and links run the component of another version
+            let other = reg
+                .packages
+                .get(name)
+                .is_none_or(|h| h.version != p.version);
+            if of.kind == PackageKind::Wasm && other && !self.checked.contains_key(name) {
+                let entry = format!("packages/{name}/{}/{}", of.version, of.entry);
+                self.plan.components.push((name.clone(), entry));
+            }
+            let previous = p.previous.take().and_then(|mut b| {
+                if b.def.name != *name {
+                    return None;
+                }
+                b.def = as_its_files_say(&b.def, &self.read_here(&b.def, d).ok()?);
+                Some(b)
+            });
+            *p = as_its_files_say(p, &of);
+            p.previous = previous;
+        }
+        self.restored = Some(restored);
+        Ok(())
+    }
+
+    /// The staged registry gets the records of [`Self::records`] and loses its claims.
+    fn write_registry(&self) -> Result<(), BrokerRestoreError> {
+        let (Some(restored), Some(key)) = (&self.restored, &self.registry_key) else {
+            return Ok(());
+        };
+        let failed = |source| BrokerRestoreError::WalKeys {
+            store: ControlStore::Registry.wire(),
+            source,
+        };
+        let at = self.data.join(ControlStore::Registry.dir());
+        let mut store = wyrm_state::Store::<Registry>::open(at, key).map_err(failed)?;
+        let records = restored.packages.values().cloned().map(Op::PutPackage);
+        let claims = super::host_grants::without_claims(restored);
+        let ops: Vec<Op> = records.chain(claims).collect();
+        for done in store.apply_batch(&ops) {
+            done.map_err(failed)?;
+        }
+        Ok(())
+    }
+}
+
+/// `record` with all that the manifest of its files says, `of` them.
+fn as_its_files_say(record: &PackageDef, of: &PackageDef) -> PackageDef {
+    PackageDef {
+        // of the broker that made the record, not of the package
+        sha256: record.sha256.clone(),
+        source: record.source.clone(),
+        installed: record.installed,
+        official: record.official,
+        last_update: record.last_update.clone(),
+        previous: None,
+        ..of.clone()
     }
 }
 
@@ -3369,7 +3490,16 @@ mod tests {
         );
         let mut r = format::Reader::open(&path, MAX_UPLOAD).unwrap();
         let c = ctl.check_broker_backup(&mut r, Some(PASS)).unwrap();
-        ctl.stage_replace(&mut r, &c, &[SectionName::Links], false, "user:a")
+        // `links` alone: what comes with the data is not listed, and that is said
+        let e = ctl
+            .stage_replace(&mut r, &c, &[SectionName::Links], false, "user:a")
+            .unwrap_err();
+        let BrokerRestoreError::Asks { asks } = &e else {
+            panic!("{e:?}")
+        };
+        let what = super::super::params_reach::DATA_ASK;
+        assert_eq!(asks, &[format!("link a: {what}")]);
+        ctl.stage_replace(&mut r, &c, &[SectionName::Links], true, "user:a")
             .unwrap();
         let staged = std::fs::read(d.join(PENDING).join(LINK_SECRETS)).unwrap();
         let Value::Map(links) = wyrm_core::codec::from_slice::<Value>(&staged).unwrap() else {
@@ -3586,7 +3716,13 @@ mod tests {
         let BrokerRestoreError::Asks { asks } = &e else {
             panic!("{e:?}")
         };
-        assert_eq!(asks, &["link a: serial port bus=/dev/ttyUSB0"]);
+        assert_eq!(
+            asks,
+            &[
+                "link a: runs other code: package demo 1.0.0",
+                "link a: serial port bus=/dev/ttyUSB0",
+            ]
+        );
         // the packages alone never replace the code of a link that is here
         let e = stage(&[SectionName::Packages]).unwrap_err();
         assert!(
@@ -3661,6 +3797,86 @@ mod tests {
             "{e:?}"
         );
         assert!(!d.join(PENDING).exists());
+    }
+
+    /// Review of PR 301: a record of the registry says which program runs and with what. It is
+    /// what the checked files say, with `packages` or without, for the kept version too.
+    #[test]
+    fn a_restored_record_says_what_its_files_say() {
+        let ctl = exporting("restore-record");
+        let d = ctl.cfg.data_dir.clone();
+        let install = |version: &str| {
+            let dir = d.join("packages/demo").join(version);
+            let m = serde_json::json!({
+                "name": "demo", "version": version, "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
+                "kind": "process", "entries": { packages::platform(): "bin/run" }, "args": ["a"],
+            });
+            put(&dir, "wyrm-link.json", m.to_string().as_bytes());
+            put(&dir, "bin/run", b"#!/bin/sh\n");
+            let zip = packages::repack(&dir).unwrap();
+            let u = packages::unpack(&zip, &d.join("scratch"), "zip", 1).unwrap();
+            u.def.clone()
+        };
+        let kept = |def| {
+            Some(Box::new(crate::registry::PreviousDef {
+                def,
+                keep_until: 9,
+                replaced: 1,
+                changes_state: false,
+                points: Vec::new(),
+            }))
+        };
+        let other = |def: &PackageDef| PackageDef {
+            entry: "/bin/sh".into(),
+            args: vec!["-c".into(), "true".into()],
+            requester: vec![crate::registry::LinkGrant::new(
+                "wy/{site}/downstream/plc",
+                Perm::Write,
+            )],
+            ..def.clone()
+        };
+        let (old, now) = (install("1.0.0"), install("2.0.0"));
+        let mut good = now.clone();
+        good.previous = kept(old.clone());
+        let mut bad = other(&now);
+        bad.previous = kept(other(&old));
+        ctl.apply(Op::PutPackage(bad)).unwrap();
+        let both = [SectionName::Control, SectionName::Packages];
+        let path = made(&ctl, "record.wyrm-backup", &both);
+        ctl.apply(Op::PutPackage(good.clone())).unwrap();
+        let stage = |sections: &[SectionName]| {
+            let mut r = format::Reader::open(&path, MAX_UPLOAD).unwrap();
+            let c = ctl.check_broker_backup(&mut r, None).unwrap();
+            ctl.stage_replace(&mut r, &c, sections, true, "user:a")
+        };
+        let staged = || {
+            let at = d
+                .join(PENDING)
+                .join("data")
+                .join(ControlStore::Registry.dir());
+            let key = secret::load_or_create_key(&d.join(ControlStore::Registry.key_file()));
+            let s = wyrm_state::Store::<Registry>::open(at, &key.unwrap()).unwrap();
+            let p = s.state().packages["demo"].clone();
+            drop(s);
+            crate::nofollow::remove_any(&d.join(PENDING)).unwrap();
+            p
+        };
+        for sections in [&both[..], &[SectionName::Control]] {
+            stage(sections).unwrap();
+            assert_eq!(staged(), good, "{sections:?}");
+        }
+        // a kept version without files goes
+        crate::nofollow::remove_any(&d.join("packages/demo/1.0.0")).unwrap();
+        stage(&both).unwrap();
+        assert_eq!(staged().previous, None);
+        // no files at all: nothing to check the record against
+        crate::nofollow::remove_any(&d.join("packages/demo/2.0.0")).unwrap();
+        let e = stage(&[SectionName::Control]).unwrap_err();
+        assert!(
+            matches!(&e, BrokerRestoreError::PackageNoFiles { version, .. } if version == "2.0.0"),
+            "{e:?}"
+        );
+        assert!(!d.join(PENDING).exists() && !d.join(PENDING_TMP).exists());
     }
 
     /// Review of PR 301: links run `packages/.wasm/<name>.wasm`, so a backup puts a component
@@ -3983,6 +4199,14 @@ mod tests {
                     name: "demo".into(),
                     version: "2.0.0".into(),
                     has: None,
+                },
+                Invalid,
+            ),
+            (
+                B::PackageNoFiles {
+                    name: "demo".into(),
+                    version: "2.0.0".into(),
+                    why: "no".into(),
                 },
                 Invalid,
             ),
