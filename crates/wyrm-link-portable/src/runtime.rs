@@ -1756,9 +1756,10 @@ mod tests {
         };
         let batch = |v: Value, queued: usize, size: usize| {
             let mut queue: VecDeque<Pending> = (0..queued).map(|_| waiting(v.clone())).collect();
-            let Event::Values(mut first) = waiting(v).ev else {
-                unreachable!()
-            };
+            let mut first = Vec::new();
+            if let Event::Values(v) = waiting(v).ev {
+                first = v;
+            }
             take_along(&mut first, &mut queue, size);
             assert_eq!(first.len() + queue.len(), queued + 1, "none is lost");
             first.len()
