@@ -503,6 +503,31 @@ struct Core {
     poll_unsubscribed: bool,
     /// The sealed copy of the tree in `data_dir` (see `persist`).
     persist: Option<Persist>,
-    /// Every task that was stopped has ended (see `stop_run`).
-    joined: bool,
+    /// No task of the framework is out of its hands.
+    joined: Joined,
+}
+
+/// Whether every task that had the driver is in the tree or has ended. The
+/// caller of an action may leave at any await, so it says no while tasks are
+/// on their way in or out of the tree, and yes only after.
+struct Joined(bool);
+
+impl Joined {
+    /// Tasks leave the tree, or come into it: no, until [`Joined::end`].
+    fn begin(&mut self) -> bool {
+        std::mem::replace(&mut self.0, false)
+    }
+
+    /// They have ended or are in the tree, all of them (`all`); `was` is what
+    /// [`Joined::begin`] gave.
+    fn end(&mut self, was: bool, all: bool) {
+        self.0 = was && all;
+    }
+
+    /// Stop `run`, which is not in the tree any more.
+    async fn stop(&mut self, run: ConnRun) {
+        let was = self.begin();
+        let all = stop_run(run).await;
+        self.end(was, all);
+    }
 }

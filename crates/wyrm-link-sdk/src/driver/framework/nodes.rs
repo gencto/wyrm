@@ -528,6 +528,7 @@ impl Core {
                 let note = NoteSlot::default();
                 let (stop, stop_rx) = watch::channel(false);
                 let book = diag::new_book(c.devices.keys());
+                let was = self.joined.begin();
                 let flusher = self.drv.diagnostics().then(|| {
                     let (nudge, nudges) = mpsc::channel(16);
                     let task = tokio::spawn(
@@ -581,8 +582,14 @@ impl Core {
                 // `name` was found above, and `&mut self` keeps anyone from removing it;
                 // were it gone, its run must not outlive it
                 match self.conns.get_mut(name) {
-                    Some(c) => c.run = Some(run),
-                    None => self.joined &= stop_run(run).await,
+                    Some(c) => {
+                        c.run = Some(run);
+                        self.joined.end(was, true);
+                    }
+                    None => {
+                        let all = stop_run(run).await;
+                        self.joined.end(was, all);
+                    }
                 }
             }
         }
@@ -593,7 +600,7 @@ impl Core {
         let Some(run) = self.conns.get_mut(name).and_then(|c| c.run.take()) else {
             return;
         };
-        self.joined &= stop_run(run).await;
+        self.joined.stop(run).await;
     }
 
     /// A device's diagnostics from zero, published at once.
@@ -779,10 +786,12 @@ impl Core {
         let Some(run) = self.conns.get_mut(conn).and_then(|c| c.run.take()) else {
             return;
         };
+        let was = self.joined.begin();
+        let mut all = true;
         let names = self.dev_names(conn);
         let _ = run.tick_stop.send(true);
         for t in run.tickers {
-            self.joined &= ended(t, Duration::from_secs(1)).await;
+            all &= ended(t, Duration::from_secs(1)).await;
         }
         let gen = {
             let mut v = run.view.write().await;
@@ -811,8 +820,9 @@ impl Core {
         // as in `bring_up`: the entry is there, and a run never outlives it
         match self.conns.get_mut(conn) {
             Some(c) => c.run = Some(run),
-            None => self.joined &= stop_run(run).await,
+            None => all &= stop_run(run).await,
         }
+        self.joined.end(was, all);
     }
 
     pub(super) fn export(&self) -> Value {
@@ -964,5 +974,107 @@ mod tests {
         assert!(stop_run(run(waits(), vec![waits()])).await);
         assert!(!stop_run(run(stuck(), Vec::new())).await);
         assert!(!stop_run(run(done(), vec![stuck()])).await);
+    }
+
+    #[derive(Debug, Clone, PartialEq, crate::Params)]
+    struct Nil {}
+
+    /// A driver whose poll takes its thread for 5 s.
+    struct Stuck;
+
+    impl Driver for Stuck {
+        const NAME: &'static str = "stuck";
+        const VERSION: &'static str = "0.1.0";
+        type Conn = Nil;
+        type Dev = Nil;
+        type Point = Nil;
+        type Transport = ();
+        type Plan = Vec<PointId>;
+
+        async fn open(_: &Nil) -> std::result::Result<(), DriverError> {
+            Ok(())
+        }
+        async fn ping(_: &mut (), _: &Nil) -> std::result::Result<(), DriverError> {
+            Ok(())
+        }
+        fn plan(_: &Nil, points: &[(PointId, Nil)]) -> Vec<PointId> {
+            points.iter().map(|(id, _)| id.clone()).collect()
+        }
+        async fn poll(
+            _: &mut (),
+            _: &Nil,
+            _: &Vec<PointId>,
+        ) -> Vec<(PointId, std::result::Result<Value, DriverError>)> {
+            std::thread::sleep(Duration::from_secs(5));
+            Vec::new()
+        }
+        async fn write(
+            _: &mut (),
+            _: &Nil,
+            _: &str,
+            _: &Nil,
+            _: &Value,
+        ) -> std::result::Result<(), DriverError> {
+            Ok(())
+        }
+        fn point_meta(_: &Nil) -> NodeMeta {
+            NodeMeta::number()
+        }
+        fn poll_period(_: &Nil) -> Duration {
+            Duration::from_millis(50)
+        }
+    }
+
+    /// Security: a caller that leaves in the middle of a stop, a change of the
+    /// plan or a start leaves no task that nobody knows of.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_caller_that_leaves_is_told_too() {
+        let map = |k: &str, v: Value| Value::Map([(k.to_owned(), v)].into());
+        let none = || Value::Map(Map::new());
+        let dev = map("points", map("p", none()));
+        let tree = map("connections", map("c", map("devices", map("d", dev))));
+        let h = crate::TestHarness::<Framework<Stuck>>::start(Tree(Value::Null)).await;
+        let core = || Core::start(erased::<Stuck>(), Tree(tree.clone()), h.ctx().clone());
+        let soon = Duration::from_millis(200);
+
+        // the owner is in its poll
+        let mut c = core().await.unwrap();
+        tokio::time::sleep(soon).await;
+        assert!(c.joined.0);
+        let left = tokio::time::timeout(soon, c.tear_down("c")).await;
+        assert!(left.is_err() && !c.joined.0);
+        c.stop().await;
+        assert!(!c.joined.0, "a later stop does not know of it");
+
+        // at whatever await of a new plan the caller leaves: told, until one is
+        // whole
+        let mut c = core().await.unwrap();
+        let mut left = 0;
+        loop {
+            let done = {
+                let mut f = Box::pin(c.replan("c"));
+                let mut done = false;
+                for _ in 0..=left {
+                    done = futures_util::poll!(&mut f).is_ready();
+                    if done {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                done
+            };
+            assert_eq!(c.conns["c"].run.is_some(), done);
+            assert_eq!(c.joined.0, done);
+            if done {
+                break;
+            }
+            left += 1;
+            c.joined = Joined(true);
+            c.bring_up("c").await;
+            assert!(c.joined.0);
+        }
+        assert!(left > 0, "a new plan was left");
+        c.stop().await;
+        h.stop().await;
     }
 }

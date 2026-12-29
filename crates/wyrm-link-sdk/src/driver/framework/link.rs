@@ -94,7 +94,7 @@ impl DynFramework {
     #[must_use]
     pub async fn stop(&mut self) -> bool {
         self.core.stop().await;
-        self.core.joined
+        self.core.joined.0
     }
 
     /// [`Framework::check_tree`] of `drv`.
@@ -104,7 +104,7 @@ impl DynFramework {
 }
 
 impl Core {
-    async fn start(drv: Drv, tree: Tree, ctx: LinkCtx) -> Result<Self> {
+    pub(super) async fn start(drv: Drv, tree: Tree, ctx: LinkCtx) -> Result<Self> {
         // Runtime edits kept in `data_dir` win over the bootstrap params
         // they were made on; new bootstrap params win over them.
         let persist = Persist::open(&ctx, &tree.0);
@@ -116,7 +116,7 @@ impl Core {
             conns: BTreeMap::new(),
             poll_unsubscribed,
             persist,
-            joined: true,
+            joined: Joined(true),
         };
         for (cn, cv) in conns_raw {
             let entry = load_conn(drv, &cn, &cv)?;
@@ -282,7 +282,7 @@ impl Core {
         self.settle_arrivals(&mut came).await;
     }
 
-    async fn stop(&mut self) {
+    pub(super) async fn stop(&mut self) {
         let names: Vec<String> = self.conns.keys().cloned().collect();
         for n in names {
             self.tear_down(&n).await;

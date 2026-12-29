@@ -24,10 +24,10 @@ use wyrm_wasm_host::{DriverHost, DriverRunner, Error, FrameworkArtifact, Limits,
 const MAX_NAMES: usize = 256 << 10;
 /// The defaults of the params of one kind, bytes: each node has them.
 const MAX_DEFAULTS: usize = 4 << 10;
-/// The time that config calls of one link may lose, in `call_ms`: by calls that failed, and by
-/// calls that took more than half of it. Beyond it there is no answer until a part of it is given
-/// back, one second for each [`GIVEN_BACK`]: a load of thousands of points must not wait `call_ms`
-/// for each.
+/// The time that config calls of one link may lose, in `call_ms`: by calls that failed, and by the
+/// others what they took over their share, `call_ms` for [`wire::MAX_CHECK`] configs. Beyond it
+/// there is no answer until a part of it is given back, one second for each [`GIVEN_BACK`]. So a
+/// load of thousands of points does not wait `call_ms` for each, however the component spreads it.
 const LOST: u32 = 30;
 const GIVEN_BACK: u32 = 10;
 /// A config whose check ran out of time alone is asked for again after the others, and after each
@@ -544,11 +544,12 @@ impl ConfigSide {
 
     /// A call for `n` configs took `took` of `most`.
     fn took(&mut self, n: usize, took: Duration, most: Duration, failed: bool) {
-        let slow = took > most / 2;
-        if failed || slow {
-            self.lost += took;
-        }
-        if slow {
+        let share = match failed {
+            true => Duration::ZERO,
+            false => most.mul_f64(n as f64 / wire::MAX_CHECK as f64),
+        };
+        self.lost += took.saturating_sub(share);
+        if took > most / 2 {
             self.batch = (n / 2).max(1);
         } else if !failed && took < most / 8 {
             self.batch = (self.batch * 2).min(wire::MAX_CHECK);
@@ -1137,6 +1138,41 @@ mod tests {
                 assert_eq!(load("names-defaults", d).is_ok(), fits, "{n}");
             }
         }
+    }
+
+    /// Security: the time of all calls together is bounded by the number of configs, also when each
+    /// call stays within every bound of its own.
+    #[test]
+    fn slow_calls_are_charged_what_they_take_over_their_share() {
+        let call = Duration::from_secs(2);
+        let side = || ConfigSide {
+            runner: None,
+            lost: Duration::ZERO,
+            since: Instant::now(),
+            batch: wire::MAX_CHECK,
+        };
+        let calls = |n: usize, took: Duration| {
+            let mut s = side();
+            (0..10_000)
+                .take_while(|_| {
+                    let may = s.may_call(call);
+                    s.took(n, took, call, false);
+                    may
+                })
+                .count()
+        };
+        // one config in a little less than half, or an eighth, of the time
+        for part in [2, 8] {
+            let took = call / part - Duration::from_millis(1);
+            let n = calls(1, took);
+            assert!(
+                took * n as u32 <= call * (LOST + 1) * 2,
+                "{n} calls of {took:?}"
+            );
+        }
+        // full batches within the time of a call, or one config that is fast
+        assert_eq!(calls(wire::MAX_CHECK, call), 10_000);
+        assert_eq!(calls(1, Duration::from_millis(5)), 10_000);
     }
 
     #[test]

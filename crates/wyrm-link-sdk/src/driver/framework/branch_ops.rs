@@ -704,7 +704,7 @@ impl Core {
                 })?;
                 if let Some(mut old) = old {
                     if let Some(run) = old.run.take() {
-                        self.joined &= stop_run(run).await;
+                        self.joined.stop(run).await;
                     }
                     self.ctx.remove_node(&name).await?;
                 }

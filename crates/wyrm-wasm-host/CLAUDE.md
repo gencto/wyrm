@@ -8,7 +8,7 @@ Wasmtime component host: WIT wyrm:flow/node + wyrm:link/point, no imports, fuel/
 
 ## The world for drivers
 
-`wit/driver` (`wyrm:driver@0.1.0`, ADR 0086) and `src/driver.rs`: `DriverRunner` runs one instance of a framework driver. The clock of the operation (`Op.end`) and the clock of the guest (`call_ms`, armed again after each host call) are apart. `Signal` tells a running call to end: `cut(seq)` in any call, `ask(seq)` only in `idle`; a call sees only its own number. `FrameworkWorld::IMPORTS` is what the host serves; a new interface goes there with its grants, never alone. `wit/driver/deps/io/io.wit` is the text of `wit/app4/deps/io/io.wit` (a test compares them).
+`wit/driver` (`wyrm:driver@0.1.0`, ADR 0086) and `src/driver.rs`: `DriverRunner` runs one instance of a framework driver. The clock of the operation (`Op.end`) and the clock of the guest (`call_ms`, armed again after each host call) are apart. After a cut, and in the pure calls (`describe`, `check`, `convert`), the guest has `call_ms` in all. `Signal` tells a running call to end: `cut(seq)` in any call, `ask(seq)` only in `idle`; a call sees only its own number. `FrameworkWorld::IMPORTS` is what the host serves; a new interface goes there with its grants, never alone. `wit/driver/deps/io/io.wit` is the text of `wit/app4/deps/io/io.wit` (a test compares them).
 
 ## Iteration 8
 
