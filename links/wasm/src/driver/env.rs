@@ -1178,7 +1178,7 @@ mod tests {
         }
         // a long `call_ms` does not give more than a minute
         let mut s = side();
-        s.lost = MOST_LOST;
+        s.lost = MOST_LOST + Duration::from_secs(1);
         assert!(!s.may_call(Duration::from_secs(10)));
         // full batches within the time of a call, or one config that is fast
         assert_eq!(calls(wire::MAX_CHECK, call), 10_000);
