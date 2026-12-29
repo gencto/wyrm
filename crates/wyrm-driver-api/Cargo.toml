@@ -1,0 +1,21 @@
+[package]
+name = "wyrm-driver-api"
+description = "WYRM driver API: trait Driver, its parameters and errors, for native links and for WebAssembly components (ADR 0004, ADR 0086)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+wyrm-core.workspace = true
+wyrm-link-io.workspace = true
+wyrm-link-sdk-derive = { path = "../wyrm-link-sdk-derive" }
+thiserror.workspace = true
+minicbor.workspace = true
+# Branch export/import text (ruling 11).
+serde_json.workspace = true
+
+[lints]
+workspace = true

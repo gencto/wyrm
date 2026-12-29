@@ -929,20 +929,23 @@ CLOCK_HEX = (
 )
 # a method (`&self`, `&mut self`, `self`): the host's clock behind a trait, an accessor
 SELF_FIRST = re.compile(r"\s*(?:<[^>]*>)?\s*\(\s*(?:&\s*(?:'\w+\s+)?)?(?:mut\s+)?self\b")
+# the constructor of a type of instants (`Instant::now`), which holds no Unix time
+OWN_INSTANT = re.compile(r"\s*\(\s*\)\s*->\s*Self\b")
 
 
 def c9(s: Source) -> list[int]:
     """A clock or hex/digest helper defined outside `wyrm-core`: a free `fn` or a closure
     (`let now = || …`) named `now`, `now_us`/`_ms`/`_s`/…, `unix_…`, `timestamp…`, or
     holding `hex`, `sha256` or `digest`. A method is not one (an implementation of
-    `Host::now_us`, an artifact's `sha256()`): C13 counts a helper's body wherever it is.
+    `Host::now_us`, an artifact's `sha256()`), and neither is `fn now() -> Self`: C13 counts a
+    helper's body wherever it is.
     A name with `now` in another sense (`first_tick_now`, `now_every`) is not one."""
     if s.path.startswith("crates/wyrm-core/"):
         return []
     hits = [
         m.start()
         for m in re.finditer(rf"\bfn\s+{CLOCK_HEX}\b", s.masked)
-        if not SELF_FIRST.match(s.masked, m.end())
+        if not SELF_FIRST.match(s.masked, m.end()) and not OWN_INSTANT.match(s.masked, m.end())
     ]
     hits += [m.start() for m in re.finditer(rf"\blet\s+{CLOCK_HEX}\s*=\s*(?:move\s*)?\|", s.masked)]
     return s.hits("C9", hits)
@@ -1867,6 +1870,7 @@ PROBES = [
     ("C9", "x.rs", "fn now_us() -> u64 { 0 }\nfn hex_of(b: &[u8]) -> String { String::new() }", 2),
     ("C9", "x.rs", "pub(crate) fn token_sha256(t: &str) -> String { String::new() }\nfn unix_secs() -> i64 { 0 }", 2),
     ("C9", "x.rs", "fn f() { let now = || 0u64; let hex = move |b: u8| b; }", 2),
+    ("C9", "x.rs", "impl Instant { fn now() -> Self { Self(0) } }\nfn now() -> u64 { 0 }", 1),
     ("C9", "x.rs", "pub fn digest_hex(d: &[u8; 32]) -> String { String::new() }\nfn timestamp() -> u64 { 0 }", 2),
     ("C9", "x.rs", "impl Host for H { fn now_us(&self) -> u64 { 0 } }\ntrait T { fn now_us(&mut self) -> u64; }", 0),
     ("C9", "x.rs", "impl A { pub fn sha256(&self) -> &str { &self.sha } fn now(self) -> u64 { 0 } }", 0),

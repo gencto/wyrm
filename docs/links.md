@@ -163,7 +163,7 @@ messenger and history sync apps check the same.
   framework), `modbus`, `mqtt`, `agent`, `wasm`, `app` (a portable link on a
   WASM component, section 9) and `portable-echo` (the example portable link,
   native). Install them with *from Driver*. A released `wyrmd` has none of them
-  but `agent`, `wasm` and `app` (ADR 0083): `mockdev`, `modbus` and `mqtt` run
+  but `agent`, `wasm`, `app` and `driver` (ADR 0083, 0086): `mockdev`, `modbus` and `mqtt` run
   from their packages, and `mock` and `portable-echo` are only in a build from
   the sources. A link of `wyrmd.json5` whose driver is in neither does not start:
   its state is `failed` and `sys/not_running` says why. The broker and its other
@@ -284,9 +284,9 @@ operator certificate.
    - `wyrm_link` equal to the broker's link protocol version;
    - the entry for this host present (`process`), or the `.wasm` entry
      present (`wasm`);
-   - `wasm`: the component's world, read from its exports (`app`, `driver`
-     or `point`), matches `world` if the manifest has one; `capabilities`
-     only for an `app`, within their bounds (section 9).
+   - `wasm`: the component's world, read from its exports (`app`, `driver`,
+     `point` or `wyrm:driver`), matches `world` if the manifest has one; `capabilities`
+     only for an `app` and a `wyrm:driver`, within their bounds (section 9).
 3. **Rights the package asks for.** A new link of the package gets its
    network allowlist (`capabilities.net`) and its `requester` grants. Without
    **Accept Requested Rights** (`accept: true`) such an install answers
@@ -525,7 +525,7 @@ A package is a zip with `wyrm-link.json` at its root.
 | `args` | no | Arguments for the executable. |
 | `requester` | no | Grants the package asks for: `[{"path": "wy/{site}/downstream/mock", "level": "read"}]` (section 10). Name a link or flow: a whole `wy/{site}/downstream` or `wy/{site}/dataflows` is refused. |
 | `entry` | `wasm` | The component file. |
-| `world` | no | `wasm`: `app`, `driver` or `point`, or an app world with its version: `wyrm:app@0.1.0` to `wyrm:app@0.4.0` (`wyr link pack` writes the version). Informational: the broker reads the world (and an app's version) from the component and refuses a package whose `world` says otherwise; plain `app` takes any version. |
+| `world` | no | `wasm`: `app`, `driver` or `point`, an app world with its version: `wyrm:app@0.1.0` to `wyrm:app@0.4.0` (`wyr link pack` writes the version), or `wyrm:driver@0.1.0`, a driver of the framework (ADR 0086). Informational: the broker reads the world (and an app's version) from the component and refuses a package whose `world` says otherwise; plain `app` takes any version. |
 | `capabilities` | no | A portable app (`wasm` app component or `process`): `{"net": ["10.0.5.0/24:502"], "store_mb": 4, "memory_mb": 64, "call_ms": 2000, "serial": 1}` (section 9). |
 | `host` | no | `process` only: what the link needs of the host (ADR 0085): `{"serial_ports": true, "listen": true, "paths_param": "allowed_roots"}`. `serial_ports`: the ports in `/dev`; `listen`: binding a TCP port; `paths_param`: the link parameter that lists directories to read and write, one absolute path a line. The installer sees it and accepts it. See "What the process reaches" in section 7. |
 | `state` | no | The format of the link's private data (its store, its saved tree) that this version writes: an integer from 1, default 1. Raise it when an older version could not read what this one writes. |
@@ -850,7 +850,7 @@ For `kind = "wasm"`, `wyr link pack`:
    --features wasm` (`strip = true` is fine: it keeps the component type,
    a custom section of the module);
 2. makes the module a component in-process (`wit-component`) and checks
-   that its world is `app`;
+   that its world is `app` or `wyrm:driver`;
 3. writes one zip for every host, `<name>-<version>.zip`, with
    `world: "wyrm:app@0.4.0"` (the version the component was built for) and
    the `capabilities` in `wyrm-link.json`.
@@ -920,7 +920,12 @@ caller a longer timeout, or it sees `timeout` for a call that still runs.
 
 The broker tells the world from the component's exports: an `app`
 component runs on the driver `app`; a `driver` or `point` component on the
-framework `wasm` driver (section 8). An app's version comes from its import
+framework `wasm` driver (section 8). A component of world `wyrm:driver@0.1.0`
+is a driver of the framework itself (ADR 0086, `wyrm_link_guest::export_driver!`):
+it runs on the driver `driver`, its connections, devices and points come from its
+own Add actions, and it takes `net`, `serial`, `memory_mb` and `call_ms` but no
+`store_mb`. Until step 3 of that ADR it has no sockets and no ports: one that
+imports them is refused. An app's version comes from its import
 `wyrm:app/host@<version>`. A manifest whose `world` is not the component's
 (with a version: not its version), an app world version the broker does not
 run, and capabilities on a driver or point component, are refused.

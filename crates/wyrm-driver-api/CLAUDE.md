@@ -1,0 +1,7 @@
+# crates/wyrm-driver-api
+
+Detail for this directory; the root `CLAUDE.md` holds the rules of the whole repository.
+
+- What a protocol driver is written against (ADR 0004, 0086): `Driver`, `Params`, `LinkError`, branches. Moved out of `wyrm-link-sdk`, which re-exports it. It builds for wasm32: no tokio, no Zenoh.
+- `wire`: what crosses the boundary of a driver component, and every bound of it. A side that reads what a component wrote uses `wire::decode` with a bound. A new field takes the next CBOR key.
+- Time and tasks of a driver come from `wyrm-link-io`, never from tokio, or the driver has no component form.

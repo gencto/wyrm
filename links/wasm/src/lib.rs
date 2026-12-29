@@ -16,10 +16,15 @@
 //! `app` ([`app`]): a portable link (ADR 0023) whose component has world
 //! `wyrm:app/app`, from the same store. [`package_world`] tells which driver a
 //! package's component needs.
+//!
+//! `driver` ([`driver`]): a driver of the framework (ADR 0004) whose component has world
+//! `wyrm:driver/framework-driver` (ADR 0086), from the same store.
 
 pub mod app;
+pub mod driver;
 
 pub use app::{App, WasmEngine};
+pub use driver::DriverLink;
 pub use wyrm_wasm_host::ComponentWorld;
 
 use std::path::PathBuf;

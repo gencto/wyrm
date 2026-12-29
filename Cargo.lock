@@ -6929,6 +6929,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-driver-api"
+version = "0.4.3"
+dependencies = [
+ "minicbor",
+ "serde_json",
+ "thiserror 2.0.21",
+ "wyrm-core",
+ "wyrm-link-io",
+ "wyrm-link-sdk-derive",
+]
+
+[[package]]
 name = "wyrm-example-average"
 version = "1.0.0"
 dependencies = [
@@ -7389,7 +7401,9 @@ dependencies = [
  "wasmparser 0.263.0",
  "wit-bindgen 0.63.0",
  "wyrm-core",
+ "wyrm-driver-api",
  "wyrm-link-api",
+ "wyrm-link-io",
 ]
 
 [[package]]
@@ -7445,6 +7459,14 @@ dependencies = [
  "wyrm-link-net",
  "wyrm-link-portable",
  "wyrm-link-sdk",
+]
+
+[[package]]
+name = "wyrm-link-io"
+version = "0.4.3"
+dependencies = [
+ "tokio",
+ "wyrm-core",
 ]
 
 [[package]]
@@ -7537,8 +7559,16 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "wit-component 0.263.0",
+ "wyrm-bench",
  "wyrm-core",
+ "wyrm-driver-api",
+ "wyrm-link-guest",
+ "wyrm-link-io",
  "wyrm-link-sdk",
+ "wyrm-link-wasm",
+ "wyrm-malloc",
+ "wyrm-wasm-host",
  "zenoh",
 ]
 
@@ -7787,6 +7817,8 @@ dependencies = [
  "wyrm-bench",
  "wyrm-client",
  "wyrm-core",
+ "wyrm-driver-api",
+ "wyrm-link-io",
  "wyrm-link-sdk",
  "wyrm-link-sdk-derive",
  "wyrm-net",
@@ -7960,8 +7992,11 @@ dependencies = [
  "tracing",
  "wat",
  "wit-component 0.263.0",
+ "wyrm-bench",
  "wyrm-core",
+ "wyrm-driver-api",
  "wyrm-link-api",
+ "wyrm-link-io",
  "wyrm-link-portable",
  "wyrm-link-sdk",
  "wyrm-wasm-host",
@@ -8242,6 +8277,7 @@ dependencies = [
  "wit-parser 0.263.0",
  "wyrm-core",
  "wyrm-link-api",
+ "wyrm-malloc",
 ]
 
 [[package]]

@@ -2407,3 +2407,96 @@ async fn package_update_with_new_grants_needs_accept() {
     drop(reg);
     env.stop().await;
 }
+
+/// ADR 0086: a package whose component is a driver of the framework. The install makes a link
+/// `pkg:<name>` with the host's params and an empty tree; its connections come from its own
+/// actions, stay over an update (which restarts the link: the schema may be another), and the
+/// host's params are checked at an `update` of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_framework_driver_installs_runs_and_updates() {
+    use wyrm_link_sdk::package::Capabilities;
+    let Some(component) = component_with("wyrm-link-mock", &["--no-default-features"]) else {
+        eprintln!("SKIP a_framework_driver_installs: no wasm32-unknown-unknown target");
+        return;
+    };
+    let map = |kv: &[(&str, Value)]| {
+        Value::Map(
+            kv.iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        )
+    };
+    let env = Env::start("fwdriver", "").await;
+    let c = env.client().await.with_timeout(Duration::from_secs(60));
+    let zip = |version: &str| {
+        let caps = Capabilities {
+            memory_mb: Some(16),
+            ..Capabilities::default()
+        };
+        echo_app_zip_of_world("fwmock", version, &component, caps, "wyrm:driver@0.1.0")
+    };
+    let (ok, msg) = install_zip(&c, "f1", zip("1.0.0")).await;
+    assert!(ok, "{msg}");
+    let root = format!("wy/{SITE}/downstream/f1");
+    let add = |path: String, action: &'static str, args: Value| {
+        let c = &c;
+        async move {
+            eventually(action, 20, || {
+                let args = args.clone();
+                let path = path.clone();
+                async move { c.invoke_one(&path, action, args).await.ok() }
+            })
+            .await
+        }
+    };
+    add(
+        root.clone(),
+        "add_connection",
+        map(&[("name", "c1".into())]),
+    )
+    .await;
+    let conn = format!("{root}/c1");
+    add(conn.clone(), "add_device", map(&[("name", "d1".into())])).await;
+    let point = map(&[
+        ("name", "n".into()),
+        ("kind", "counter".into()),
+        ("poll_s", Value::Float(0.05)),
+    ]);
+    add(format!("{conn}/d1"), "add_point", point).await;
+    let n = format!("{conn}/d1/n");
+    let polled = |what: &'static str| {
+        let (c, n) = (&c, n.clone());
+        async move {
+            // a stored value may be of the instance before: the counter has to go on
+            eventually(what, 30, || async {
+                let (a, b) = (last_val(c, &n).await?, {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    last_val(c, &n).await?
+                });
+                matches!((a, b), (Value::Float(a), Value::Float(b)) if b > a).then_some(())
+            })
+            .await
+        }
+    };
+    polled("the component polls").await;
+
+    // params that its driver refuses
+    let node = format!("wy/{SITE}/sys/links/f1");
+    let bad = map(&[("params", map(&[("memory_mb", Value::UInt(0))]))]);
+    let e = c.invoke_one(&node, "update", bad).await.unwrap_err();
+    assert_eq!(
+        status_of(&e),
+        Some(wyrm_core::Status::InvalidParameter),
+        "{e}"
+    );
+
+    let (ok, msg) = install_zip(&c, "f1", zip("1.0.1")).await;
+    assert!(ok && msg.contains("1.0.0 → 1.0.1"), "{msg}");
+    let audit = env.ctl.audit_tail(50);
+    assert!(
+        !audit.iter().any(|r| r.op.name() == "hot_start"),
+        "{audit:?}"
+    );
+    polled("the tree is there and polls after the update").await;
+    env.stop().await;
+}

@@ -144,7 +144,7 @@ pub enum PackageError {
         actual: PackageWorld,
     },
     #[error(
-        "invalid_parameter: capabilities: only an app component has them, this one is \"{0}\""
+        "invalid_parameter: capabilities: only an app or a framework driver has them, this one is \"{0}\""
     )]
     CapabilitiesNotApp(PackageWorld),
     /// `capabilities.net` does not parse as the link will parse it.
@@ -358,10 +358,12 @@ pub fn clean_orphans(
 pub struct Unpacked {
     pub def: PackageDef,
     /// The capabilities that become the link's params: a `wasm` package of
-    /// world `app` always has them (defaults when the manifest has none); a
+    /// world `app` or `wyrm:driver` always has them (defaults when the manifest has none); a
     /// `process` package when its manifest names them (a portable app).
     /// `None`: a driver/point component or a process package without them.
     pub app: Option<Capabilities>,
+    /// The component is a driver of the framework (ADR 0086).
+    pub framework: bool,
     /// What the person who installs it reads beside the asks; nothing refused.
     pub note: Option<String>,
     /// The store formats this version reads (`wyrm-link.json` `reads_state`,
@@ -378,6 +380,11 @@ pub struct Unpacked {
 /// `wasm` one; for a driver or point component one connection `main` on it
 /// (ADR 0012); `Null` for a process package without capabilities.
 pub fn link_params(name: &str, kind: PackageKind, app: Option<&Capabilities>) -> Value {
+    params_with(name, kind, app, true)
+}
+
+/// [`link_params`]; `store`: the code has a store of its own.
+fn params_with(name: &str, kind: PackageKind, app: Option<&Capabilities>, store: bool) -> Value {
     let map = |pairs: Vec<(&str, Value)>| {
         Value::Map(
             pairs
@@ -390,10 +397,12 @@ pub fn link_params(name: &str, kind: PackageKind, app: Option<&Capabilities>) ->
         (_, Some(c)) => {
             let mut v = vec![
                 ("net", Value::Str(c.net.join(","))),
-                ("store_mb", Value::UInt(c.store_mb().into())),
                 ("memory_mb", Value::UInt(c.memory_mb().into())),
                 ("call_ms", Value::UInt(c.call_ms().into())),
             ];
+            if store {
+                v.push(("store_mb", Value::UInt(c.store_mb().into())));
+            }
             if c.serial() > 0 {
                 v.push(("serial", Value::from("")));
             }
@@ -411,6 +420,13 @@ pub fn link_params(name: &str, kind: PackageKind, app: Option<&Capabilities>) ->
 }
 
 impl Unpacked {
+    /// The params of a new link on this package ([`link_params`]). A driver of the framework has
+    /// no store, and its `connections` start empty.
+    pub fn link_params(&self) -> Value {
+        let (def, app) = (&self.def, self.app.as_ref());
+        params_with(&def.name, def.kind, app, !self.framework)
+    }
+
     /// Move into `<root>/<name>/<version>`; an installed version is refused.
     pub fn commit(self, root: &Path) -> Result<PathBuf, PackageError> {
         let to = dir(root, &self.def);
@@ -441,15 +457,16 @@ impl Drop for Unpacked {
 }
 
 /// The world of a `wasm` package's component, against the manifest: `Some`
-/// capabilities for an app, `None` for a driver or point component. A world
+/// capabilities for an app and for a driver of the framework (ADR 0086), `None` for a `driver` or
+/// `point` component of `wyrm:link`. A world
 /// in the manifest must be the component's (`wyrm:app@<v>`: also its version,
-/// ADR 0030; plain `app`: any version); capabilities belong to an app and
+/// ADR 0030; plain `app`: any version); capabilities belong to those two and
 /// their `net` must parse as the link will parse it.
 fn wasm_world(
     m: &Manifest,
     path: &Path,
     entry: &str,
-) -> Result<Option<Capabilities>, PackageError> {
+) -> Result<(Option<Capabilities>, bool), PackageError> {
     let component = |source| PackageError::Component {
         entry: entry.to_owned(),
         source,
@@ -470,6 +487,10 @@ fn wasm_world(
         }
         ComponentWorld::Driver => PackageWorld::Driver,
         ComponentWorld::Point => PackageWorld::Point,
+        ComponentWorld::FrameworkDriver => {
+            wyrm_wasm_host::check_framework_imports(&bytes).map_err(component)?;
+            PackageWorld::FrameworkDriver010
+        }
     };
     if let Some(w) = m.world.filter(|w| !w.admits(actual)) {
         // said as the manifest says it: with the version when it names one
@@ -483,19 +504,24 @@ fn wasm_world(
             actual: shown,
         });
     }
-    if world != ComponentWorld::App {
+    if !matches!(world, ComponentWorld::App | ComponentWorld::FrameworkDriver) {
         if m.capabilities.is_some() {
             return Err(PackageError::CapabilitiesNotApp(actual));
         }
-        return Ok(None);
+        return Ok((None, false));
     }
     let caps = m.capabilities.clone().unwrap_or_default();
+    if world == ComponentWorld::FrameworkDriver && caps.store_mb.is_some() {
+        return Err(PackageError::Manifest(
+            "capabilities.store_mb: a driver has no store".into(),
+        ));
+    }
     check_net(&caps)?;
     let imports = wyrm_wasm_host::component_imports(&bytes).map_err(component)?;
     if caps.serial() == 0 && imports.contains(&Import::IoSerial) {
         return Err(PackageError::SerialNotAsked(Import::IoSerial.name()));
     }
-    Ok(Some(caps))
+    Ok((Some(caps), world == ComponentWorld::FrameworkDriver))
 }
 
 /// Said at the install, not refused: a person may add the entry to the link's `net` (ADR 0086).
@@ -588,6 +614,7 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
             official: false,
         },
         app: None,
+        framework: false,
         note: None,
         reads_state: vec![wyrm_link_sdk::package::DEFAULT_STATE],
         tmp,
@@ -650,7 +677,7 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
         return Err(PackageError::EntryNotFile(entry));
     }
     if kind == PackageKind::Wasm {
-        out.app = wasm_world(&m, &entry_path, &entry)?;
+        (out.app, out.framework) = wasm_world(&m, &entry_path, &entry)?;
         out.note = out.app.as_ref().and_then(|c| udp_note(&entry_path, c));
     } else if let Some(caps) = &m.capabilities {
         check_net(caps)?;
@@ -935,6 +962,64 @@ mod tests {
         assert_eq!(u.note, None);
     }
 
+    /// ADR 0086: a driver of the framework is told from the exports, takes capabilities but no
+    /// store, and its link starts with no connection. One that needs what the host does not
+    /// serve to it is refused at the install.
+    #[test]
+    fn a_framework_driver_has_capabilities_and_no_store() {
+        let root = root("framework");
+        let exports = [
+            "describe",
+            "check",
+            "convert",
+            "open",
+            "set-plan",
+            "drop-plan",
+            "ping",
+            "poll",
+            "write",
+            "invoke",
+            "idle",
+            "close",
+        ];
+        let driver = |imports: &[&str]| component_with(&exports, imports);
+        let open = |c: &[u8], extra: &str| unpack(&wasm_zip(c, extra), &root, "zip", 0);
+        for world in ["", r#", "world": "wyrm:driver@0.1.0""#] {
+            let extra = format!(
+                r#"{world}, "capabilities": {{ "net": ["10.0.0.0/8:502"], "memory_mb": 16 }}"#
+            );
+            let u = open(&driver(&["wyrm:io/poll@0.1.0"]), &extra).unwrap();
+            assert!(u.framework);
+            let Value::Map(p) = u.link_params() else {
+                panic!("a map")
+            };
+            assert_eq!(
+                p.keys().map(String::as_str).collect::<Vec<_>>(),
+                ["call_ms", "component", "memory_mb", "net"]
+            );
+            assert_eq!(p["component"], Value::from("demo"));
+            assert_eq!(p["memory_mb"], Value::UInt(16));
+        }
+        let refused = |c: &[u8], extra: &str| open(c, extra).err().expect("refused");
+        let e = refused(&driver(&[]), r#", "world": "wyrm:app@0.4.0""#);
+        assert!(matches!(e, PackageError::World { .. }), "{e:?}");
+        let e = refused(&driver(&[]), r#", "world": "driver""#);
+        assert!(matches!(e, PackageError::World { .. }), "{e:?}");
+        let e = refused(&driver(&[]), r#", "capabilities": { "store_mb": 4 }"#);
+        assert!(e.to_string().contains("no store"), "{e}");
+        for i in [
+            "wyrm:io/tcp@0.1.0",
+            "wyrm:io/serial@0.1.0",
+            "wasi:cli/run@0.2.0",
+        ] {
+            let e = refused(&driver(&[i]), "");
+            assert!(e.to_string().contains(i), "{e}");
+        }
+        // an app is no driver
+        let e = refused(&app_component(), r#", "world": "wyrm:driver@0.1.0""#);
+        assert!(matches!(e, PackageError::World { .. }), "{e:?}");
+    }
+
     fn driver_component() -> Vec<u8> {
         component(&["init", "read", "write"], true)
     }
@@ -1170,7 +1255,7 @@ mod tests {
         );
         said(
             &E::CapabilitiesNotApp(PackageWorld::Point),
-            r#"invalid_parameter: capabilities: only an app component has them, this one is "point""#,
+            r#"invalid_parameter: capabilities: only an app or a framework driver has them, this one is "point""#,
         );
         said(
             &E::Net("no".into()),

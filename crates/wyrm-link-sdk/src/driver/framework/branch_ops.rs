@@ -108,7 +108,11 @@ pub(super) fn import_params(
             check.insert(s.name.to_owned(), stand_in(s));
         }
     }
-    lvl.parse(&resolved, &Value::Map(check)).map_err(bad)?;
+    lvl.parse(&resolved, &Value::Map(check))
+        .map_err(|e| match e {
+            Refused::Config(e) => bad(e),
+            Refused::NoAnswer(e) => e,
+        })?;
     if multi_kind(lvl) {
         m.insert("kind".into(), Value::Str(resolved));
     }
@@ -169,9 +173,14 @@ fn folder_tree(drv: Drv, n: &Node, at: &str, reenter: &mut Vec<String>) -> Resul
 /// Ruling P17: an overwritten connection keeps its sealed secrets for the
 /// imported one while the destination stays the same (the `keep_secrets`
 /// rule of `edit`); the kept ones leave `reenter`.
-fn keep_conn_secrets(old: &Slot, new: &mut Slot, at: &str, reenter: &mut Vec<String>) {
+fn keep_conn_secrets(
+    old: &Slot,
+    new: &mut Slot,
+    at: &str,
+    reenter: &mut Vec<String>,
+) -> Result<()> {
     if old.kind != new.kind {
-        return;
+        return Ok(());
     }
     let schema = new.schema();
     let merged = map_of(&keep_secrets(&schema, &old.raw, &new.raw));
@@ -181,7 +190,7 @@ fn keep_conn_secrets(old: &Slot, new: &mut Slot, at: &str, reenter: &mut Vec<Str
         .map(|s| format!("{at}.{}", s.name))
         .collect();
     if kept.is_empty() {
-        return;
+        return Ok(());
     }
     reenter.retain(|r| !kept.contains(r));
     let mut m = merged;
@@ -189,7 +198,8 @@ fn keep_conn_secrets(old: &Slot, new: &mut Slot, at: &str, reenter: &mut Vec<Str
         m.insert("kind".into(), Value::Str(new.kind.clone()));
     }
     let display = new.display.take();
-    *new = Slot::parse(new.lvl, Value::Map(m)).named(display);
+    *new = Slot::parse(new.lvl, Value::Map(m))?.named(display);
+    Ok(())
 }
 
 /// An imported connection `node` named `name` as it will load, checked like
@@ -615,7 +625,7 @@ impl Core {
             // Checked like an imported point (secrets never taken).
             let here = format!("{conn}/{dev}/{}", c.name);
             let tree = import_params(drv.point(), &here, &c.params, &mut Vec::new())?;
-            let slot = Slot::parse(drv.point(), tree);
+            let slot = Slot::parse(drv.point(), tree)?;
             if slot.cfg.is_none() {
                 return Err(LinkError::invalid_parameter(format!(
                     "{here}: {}",
@@ -677,7 +687,7 @@ impl Core {
                     if !overwrite {
                         return Err(exists_err(&name));
                     }
-                    keep_conn_secrets(&old.slot, &mut entry.slot, &name, &mut reenter);
+                    keep_conn_secrets(&old.slot, &mut entry.slot, &name, &mut reenter)?;
                 }
                 entry.enabled = start;
                 entry.slot.note_reenter(&name, &reenter);
@@ -697,7 +707,7 @@ impl Core {
                 })?;
                 if let Some(mut old) = old {
                     if let Some(run) = old.run.take() {
-                        stop_run(run).await;
+                        self.joined.stop(run).await;
                     }
                     self.ctx.remove_node(&name).await?;
                 }
@@ -898,4 +908,35 @@ fn drop_known(node: &mut Node, known: &dyn Fn(&str) -> bool, skipped: &mut Vec<S
         drop_known(c, known, skipped);
         true
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A level of a component that does not answer.
+    struct Silent;
+
+    impl Lvl for Silent {
+        fn kinds(&self) -> Vec<Kind> {
+            Vec::new()
+        }
+        fn kind_schema(&self, _: &str) -> Result<Vec<ParamSpec>> {
+            Ok(Vec::new())
+        }
+        fn parse(&self, _: &str, _: &Value) -> std::result::Result<CfgRef, Refused> {
+            Err(Refused::NoAnswer(LinkError::new(Status::Busy, "silent")))
+        }
+        fn all_secret_names(&self) -> Vec<&'static str> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn no_answer_is_not_a_wrong_config() {
+        let e = import_params(&Silent, "c", &Map::new(), &mut Vec::new()).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (Status::Busy, "silent"));
+        let raw = Value::Map(Map::new());
+        assert!(Slot::parse(&Silent, raw).is_err_and(|e| e.status == Status::Busy));
+    }
 }

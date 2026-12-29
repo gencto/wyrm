@@ -16,8 +16,8 @@ use std::path::Path;
 
 use wit_parser::{LiftLowerAbi, ManglingAndAbi, Resolve};
 use wyrm_wasm_host::{
-    app_version, component_imports, component_world, AppWorld, ComponentWorld, DriverWorld, Host,
-    Import,
+    app_version, component_imports, component_world, AppWorld, ComponentWorld, DriverWorld,
+    FrameworkWorld, Host, Import,
 };
 
 /// A component of the world in `wit/<dir>` whose functions all trap: enough to load it.
@@ -164,6 +164,11 @@ fn built_packages_load() {
                 }
                 ComponentWorld::Driver | ComponentWorld::Point => {
                     host.load::<DriverWorld>(&bytes)
+                        .unwrap_or_else(|e| panic!("{name}: {e}"));
+                    println!("{name}: {world:?}");
+                }
+                ComponentWorld::FrameworkDriver => {
+                    host.load::<FrameworkWorld>(&bytes)
                         .unwrap_or_else(|e| panic!("{name}: {e}"));
                     println!("{name}: {world:?}");
                 }

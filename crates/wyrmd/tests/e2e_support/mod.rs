@@ -471,6 +471,11 @@ pub fn status_of(e: &wyrm_client::ClientError) -> Option<wyrm_core::Status> {
 /// `wyrm-link-scheduler`) for wasm32 with feature `wasm`, made a component, as `wyr link pack`
 /// builds it; `None` without the wasm32 target.
 pub fn portable_component(package: &str) -> Option<Vec<u8>> {
+    component_with(package, &[])
+}
+
+/// [`portable_component`] with more arguments of `cargo build`.
+pub fn component_with(package: &str, args: &[&str]) -> Option<Vec<u8>> {
     use std::process::Command;
     let libdir = Command::new("rustc")
         .args([
@@ -492,6 +497,7 @@ pub fn portable_component(package: &str) -> Option<Vec<u8>> {
     let out = Command::new(env!("CARGO"))
         .args(["build", "--release", "--lib", "-p", package])
         .args(["--target", "wasm32-unknown-unknown", "--features", "wasm"])
+        .args(args)
         .arg("--manifest-path")
         .arg(repo.join("Cargo.toml"))
         .arg("--target-dir")

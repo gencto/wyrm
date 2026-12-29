@@ -2,14 +2,28 @@
 //!
 //! Every "now" as Unix time comes from here: one read of `SystemTime`, one
 //! conversion without `as`. A clock set before 1970 reads as 0 and a time past
-//! the range of the integer as its maximum; neither wraps. A portable link
-//! takes its time from its host (`Host::now_us`), never from here: on
-//! `wasm32-unknown-unknown` there is no system clock.
+//! the range of the integer as its maximum; neither wraps. On
+//! `wasm32-unknown-unknown` there is no system clock: a component of a driver
+//! gives the clock of its host once (`set_source`, ADR 0086), and a portable
+//! app takes its time from its host (`Host::now_us`), never from here.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+static SOURCE: std::sync::OnceLock<fn() -> u64> = std::sync::OnceLock::new();
+
+/// The clock of the host, microseconds since the Unix epoch. The first one stays.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+pub fn set_source(now_us: fn() -> u64) {
+    SOURCE.get_or_init(|| now_us);
+}
+
 /// The time since the Unix epoch; zero for a clock set before it.
 pub fn since_epoch() -> Duration {
+    #[cfg(all(target_family = "wasm", target_os = "unknown"))]
+    if let Some(source) = SOURCE.get() {
+        return Duration::from_micros(source());
+    }
     unix(SystemTime::now()).unwrap_or(Duration::ZERO)
 }
 

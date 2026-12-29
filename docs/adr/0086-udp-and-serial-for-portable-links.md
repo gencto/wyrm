@@ -1,6 +1,7 @@
 # ADR 0086: UDP and serial ports for portable links, and drivers as components
 
-- Status: accepted 2026-12-28; step 1 is built ("Step 1 as built"), steps 2 to 8 are not
+- Status: accepted 2026-12-28; steps 1 and 2 are built ("Step 1 as built", "Step 2 as built"),
+  steps 3 to 8 are not
 - Asked by: the owner, after ADR 0083 made every link a package
 - Touches: ADR 0004 (driver framework), 0010 and 0012 (WASM host, `net`; 0012 and 0023 left UDP and
   serial out as "another explicit import"), 0023 and 0030 (portable
@@ -8,7 +9,7 @@
 
 **How to read the evidence.** Line numbers are of main `1d947bf8`, from before ADR 0084 moved the
 package code to `crates/wyrm-packages`. "Measured" means counted or read in the code or in a document
-of the repository. "Estimate" and "assumption" are marked. Outside step 1 nothing was compiled:
+of the repository. "Estimate" and "assumption" are marked. Outside steps 1 and 2 nothing was compiled:
 every statement that other code will build for wasm32 is an assumption until its step proves it.
 Code lines are lines without comments, blank lines, unit tests and simulators.
 
@@ -818,3 +819,249 @@ hangs.
 
 **Not measured:** the size of the serial library in the broker, real adapters (a pseudo-terminal has no
 timing), the turn of RTS on a line, and Windows.
+
+## Step 2 as built
+
+A driver of the framework runs as a component. `mockdev` (`links/mock/src/df.rs`) is one source for
+both forms: `Framework<MockDev>` compiled in, and `export_driver!(MockDev)` for wasm32. The tree, the
+polls and the publishing are the framework's own in both. `mockdev` has no I/O, so this step has no
+sockets and no ports.
+
+- `crates/wyrm-driver-api`: the trait `Driver`, its types, and what crosses the boundary (`wire`).
+- `crates/wyrm-link-io`: time, timers and tasks. Native: tokio's. wasm32: an executor over `poll.wait`.
+- `crates/wyrm-wasm-host/wit/driver` and `src/driver.rs`: the world and its runner (`DriverRunner`).
+- `links/wasm/src/driver`: the link `driver` (`DriverLink`). `shim` is the component as an `Erased`
+  driver, `env` its constants and the config instance, `conn` the thread of a connection.
+- `wyrm-link-sdk`: `driver::erased` is public for the shim, `DynFramework` starts the framework on a
+  driver that is an object, `Lvl` has `prepare` and `settle`.
+- A package with a component of this world installs as `pkg:<name>` and runs on the driver `driver`.
+
+**Where it differs from the design above, and why:**
+
+| Design | Built | Why |
+|---|---|---|
+| The host serves all seven interfaces | `clock`, `random`, `log` and `poll`. A component that imports `tcp`, `udp` or `serial` is refused, at the install and at the load | `mockdev` needs none, and an import without its grants would be a hole. The files of step 3 gain: the host side of `udp` for drivers, the socket types of `wyrm-link-io`, the check of `net` and `serial` against it |
+| `describe` says whether the driver has background work | Every reply says whether tasks are alive (`tasks`), and `idle` is called while they are, or while the connection listens | A driver starts and ends its tasks at run time |
+| `changed` in the replies | Left out | Only server kinds have it, and they stay in the process form: `check` refuses them |
+| `convert` returns nodes | It returns the text of branches (`wyrm-driver-branch/1`) | One reader of branches, with its bounds, for files and components |
+| `prepare(&[(kind, value)])` | `prepare` over the raw nodes and `settle` after the load. Equal configs are asked once | The answers may hold secrets, so they are dropped when the branch is loaded |
+| An update makes new instances, connection by connection | The links of the package restart, as those of any driver | The configs of a running tree were read with the schema of the old component. A new schema needs a new load |
+| One shim object for each component file, for good | One for each link that runs at the same time, used again after a `stop` | An update of a component would have kept one more each time |
+| Names: 256 KiB for one component | 256 KiB for one **package**, over all its loads and versions | See below |
+| `choices` for a serial field | Empty | Comes with serial ports (step 4) |
+| `wyr link pack` | Packs a component of this world (`--component`, and `kind = "wasm"`). It does not turn off the default features of a crate | A driver crate whose default features are its native form (as `links/mock`) needs `--no-default-features`: step 3 sets how such a crate says it |
+
+**Names stay for the life of the process.** The framework takes the names of kinds, params, actions
+and counters as `&'static str` (ADR 0004), so the shim leaks them. Each different text is kept once. A
+package may add at most 256 KiB, counted by its name for as long as the broker runs: a link that
+starts again adds nothing, and a component that names itself anew at each load runs into its own bound
+and not into that of the others. `describe` is checked as a whole before a name is kept, and kept as a
+whole, so a refused component leaves nothing. There is no bound over all packages, because one package
+could use it up: the total grows with the number of package names that were installed.
+
+**What a component says is bounded** before it is copied, shown or stored: a reply 4 MiB
+and 524 288 items, `describe` 256 KiB, a text 512 bytes, a name 255, 64 kinds in a level, 64 params in a
+kind, 1 024 choices, 64 actions, 100 000 readings of a poll, 4 096 outcomes and 64 devices that came in one
+reply. The count of a list is checked before the list is read, and a longer one refuses the answer; `check`
+answers for as many configs as it was asked. A default is a plain value that fits its own param, all
+defaults of a kind have at most 4 KiB, and a table of actions at most 16 KiB, because each node has a copy.
+The instances of a link write at most 100 log lines in 10 s. A period is at least 10 ms. A
+reading counts only for a point of the plan that was polled, and once in a poll. Of a point's meta only the type, unit,
+writable, choices, attributes, profile and display name are taken. A trap, an answer that cannot be
+read and a call over its bound are transport errors: the connection opens again on a new instance, and
+the other connections do not notice.
+
+**Where the calls run.** No call of a component runs on an async worker of the broker. A connection has its
+thread. The config instance is called where the framework loads or changes the tree, in `block_in_place`,
+and for a device that came on the thread of its connection. So the framework's `Lvl` and `convert` stay
+plain functions, and native drivers do not change. `check`, `convert` and `describe` have `call_ms` in all:
+a call of the host gives them no new time. A device that the connection has already is not checked again
+(`Erased::arrivals` is told the known names). An `idle` that returns at once with nothing is followed by a
+pause of 50 ms, and so is every one after 32 quick ones in a row, whatever they brought.
+
+**A `check` that has no time.** It says nothing of its configs. They are asked for again in halves, and the
+link asks for fewer at a time until the calls are fast again. A config that is too slow alone is asked for
+twice more after the others, with a pause, and only then refused, with the reason. A link may lose 30 times
+`call_ms` like this: calls that failed, and what the others take over their share, which is `call_ms` for
+256 configs. It is never more than 60 s. So the whole time of a load is bounded by its number of configs. A tenth of the time that passes
+is given back. When it is spent there is no answer, and that is never kept as the error of a node
+(`Refused::NoAnswer`): an action answers `busy`, and a load fails as a whole, is made once more after 5 s,
+and then the link does not start. The broker does not start it again by itself: a person does, or the next
+start of the broker. Until the start has ended it holds one of the turns in which the broker starts links,
+and a stop of the link waits for it. The worst case with the default `call_ms` is about two minutes, and 8 ms
+more for each config and load.
+
+**A stop that is not one.** `DynFramework::stop` says whether every task of the framework has ended. If one
+has not, the driver object of that link is not given to another link. It says no as well when the caller of an
+action left while tasks were on their way in or out of the tree.
+
+**Open, small:** `ParamsReach` reads `net` and `component` from the connections of a framework driver too,
+so a driver with params of these names shows entries that open nothing. How `~meta.cfg`
+treats a param whose flags differ between two versions of a component is to be settled.
+
+**What breaks.** Nothing that is installed. `?` still makes a `LinkError` from a
+`zenoh::Error`, which is a boxed error, so now from any boxed error. A driver crate that names `wyrm_link_sdk::driver::params` in
+its own macros sees the traits come from `wyrm-driver-api`.
+
+### What was measured in step 2
+
+`links/mock/examples/driver_boundary.rs`: the framework with `mockdev` compiled in ("native")
+against the same framework with `mockdev` as a component, each case in a process of its own.
+The Mac figures are medians of three runs; the memory table and the emulated ARMv7 run are one run each. "Native" is a link **in the broker**, not the process form of the gates: a process also
+pays for its own runtime (3.9 MB) and a TLS session for each value. So a ratio here should be
+stricter than the gate's, but the process form was not measured. The Raspberry Pi 4B was measured afterwards with the binaries of
+the commands below: its figures come last. The BPI-M2U was not measured. These figures are from before the
+changes of the review (where the calls run, counts, one reading of a point), and were not taken again.
+
+Mac (M4 Max, a machine in use), CPU of the whole process in ms per second, and times:
+
+| Figure | Native | Component | Ratio |
+|---|---|---|---|
+| 500 values/s in groups of 100 | 1.17 | 2.29 | 1.95 |
+| 1 000 values/s in groups of 100 | 2.64 | 3.14 | 1.19 |
+| 10 000 values/s in groups of 100 | 31.1 | 30.9 | 0.99 |
+| 1 000 values/s in groups of one (1 000 polls/s) | 18.0 | 43.7 | 2.43 |
+| `~set` with its read-back beside polls, p50 / p99, µs | 120 / 403 | 204 / 449 | 1.70 / 1.11 |
+| Start to the first value, ms | 6 | 172 | |
+| Peak resident memory of that start, MiB | 11.9 | 30.8 | |
+| Start with a tree of 10 000 points, ms | 220 | 413 | 1.88 |
+
+An earlier single run on the same Mac gave 1.91, 1.23, 1.32 and 2.66 for the four rows of CPU, and Linux
+aarch64 in a container 2.58, 1.24, 1.24 and 4.42. So the small rows are uncertain by a third; what
+holds in all of them is 25 to 66 µs for each poll and less than 1 µs for each value. No poll was
+missed. The last line of the bench fits that cost and is only as good as the machine is quiet.
+
+Memory, exact figures of `smaps_rollup`, Linux aarch64 (static glibc, in a container on the same
+Mac), whole process with its Zenoh session, MiB. "Anonymous" is what the system cannot drop; the rest
+of the private memory is pages of the program itself, mostly the compiler's.
+
+| Links × connections | Native, anonymous | Component, anonymous | Native, private | Component, private |
+|---|---|---|---|---|
+| 1 × 0 | 1.2 | 3.4 | 8.3 | 16.4 |
+| 1 × 1 | 2.0 | 4.3 | 9.2 | 17.3 |
+| 1 × 4 | 4.0 | 6.7 | 11.2 | 19.7 |
+| 1 × 10 | 7.8 | 11.3 | 14.9 | 24.4 |
+| 2 × 1, two different components | 2.7 | 6.4 | 9.9 | 19.4 |
+| 4 × 1, four different components | 4.1 | 10.0 | 11.2 | 23.0 |
+| 4 × 1, one component | 4.0 | 7.2 | 11.2 | 20.2 |
+
+- A further link costs 1.0 MiB when its component is compiled already, and **1.9 MiB** when it brings a
+  component of its own. The same link native costs 0.7. A further connection costs 0.8 against 0.6.
+- The first component of a broker costs 8.1 MiB once, 2.2 of them anonymous. A broker that runs any
+  WASM link has paid it.
+- Before this step the first component cost 13.0 MiB: glibc kept the small buffers that the compiler
+  had freed. `wyrm-wasm-host` now calls `malloc_trim` after each compile, which helps every WASM link.
+
+| Gate | Reading |
+|---|---|
+| CPU at most 1.5 times | Against the native form: holds for groups of 100 points from 1 000 values a second, and does **not** hold for groups of one point or at 500 values a second. On 64-bit hosts the component adds a cost of each poll and little for each value. Against the process form, which the gate names, it is not measured |
+| 1.5 MB for a link with one connection | **Not met as it is written** for a link that brings a component of its own (1.9), and one link for a protocol is a usual case. Met by each further link of the package (1.0). The first component of a broker costs 8.1 more once. The process form takes about 3.9 for each link |
+| First value at most 5 s later | Holds here (about 0.2 s, nearly all of it the compile). A board decides |
+| No poll missed | Holds |
+
+**Raspberry Pi 4B, 64-bit** (Cortex-A72, kernel 7.3, broker stopped, medians of three):
+
+| Figure | Native | Component | Ratio |
+|---|---|---|---|
+| CPU, 500 values/s in groups of 100 | | | 1.32 |
+| CPU, 1 000 values/s in groups of 100 | | | 1.31 |
+| CPU, 10 000 values/s in groups of 100 | | | 1.30 |
+| CPU, 1 000 polls/s of one value | | | 2.29 |
+| `~set` with its read-back beside polls, p50 / p99, µs | 1 479 / 4 547 | 2 012 / 8 974 | 1.36 / 1.97 |
+| Start, ms | 17 | 1 592 | |
+| Start to the first value, ms | 19 | 1 596 | |
+| Start with a tree of 10 000 points, ms | 2 765 | 4 665 | 1.69 |
+| Peak resident memory of that start, MiB | 118 | 139 | |
+| Private memory, no connection, MiB | 5.7 | 12.9 | |
+| Private memory, 1 / 4 / 10 connections, MiB | 6.5 / 8.4 / 12.1 | 13.8 / 16.1 / 20.6 | |
+| Private memory, 4 links, each its own component, MiB | 8.5 | 19.5 | |
+| Private memory, 4 links of one package, MiB | 8.5 | 16.6 | |
+
+The component adds 76.8 µs a poll and 3.61 µs a value. No poll was missed. A further link costs 1.9 MiB with
+a component of its own and 0.93 MiB when it is one more of the same package.
+
+**Raspberry Pi 4B, the ARMv7 binary** (the same Cortex-A72 in 32-bit mode, where the component runs in the
+interpreter; broker stopped, medians of three; the memory with the broker running, one run):
+
+| Figure | Native | Component | Ratio |
+|---|---|---|---|
+| CPU, 500 values/s in groups of 100, ms/s | 13.1 | 46.2 | 3.53 |
+| CPU, 1 000 values/s in groups of 100 | | | 3.94 |
+| CPU, 10 000 values/s in groups of 100, ms/s | 200 | 841 | 4.21 |
+| CPU, 1 000 polls/s of one value | | | 4.89 |
+| Start, ms | 20 | 2 276 | |
+| Peak resident memory of that start, MiB | 9.1 | 22.0 | |
+| Private memory, no connection, MiB | 6.1 | 13.4 | |
+| Private memory, 1 / 4 connections, MiB | 6.4 / 7.4 | 13.9 / 15.2 | |
+
+The component adds 231.5 µs a poll and 61.7 µs a value. No poll was missed. **The gate of 3 times for ARMv7
+is not met on this hardware**, at any rate that was measured. The gate names the BPI-M2U, whose Cortex-A7
+was not measured.
+
+| Gate | Reading on the Pi 4B |
+|---|---|
+| 64-bit: CPU at most 1.5 times | Holds against the native form for groups of 100 (1.30 to 1.32). Does not hold for polls of one value (2.29) |
+| ARMv7: CPU at most 3 times | **Not met** (3.53 to 4.89) |
+| ARMv7: under 25 % of a core at 500 points per second | Holds on this core: 4.6 % |
+| 1.5 MB for a link with one connection | Met by a further link of a package (0.93 MiB), not met by a link with a component of its own (1.9 MiB) |
+| First value at most 5 s later | Holds: 1.6 s |
+| No poll missed | Holds |
+
+On ARMv7 the bench ran under emulation too: the component works in the interpreter, no poll was missed.
+Its times say nothing about a board, but the ratios (CPU 2.4 to 4.6 times the native form) warn that the
+CPU gate of the BPI-M2U is at risk. In the interpreter the cost of a value counts too (about 54 µs
+beside 119 µs for a poll, emulated), so the values make most of the cost of a group of 100. A tree of
+10 000 points had its first value after 15.0 s, native after 3.3 s.
+
+**Reading.** The boundary works and misses no poll, but it is not free: the memory gate is not met by the
+first link of a protocol, and the CPU gate does not hold for polls of one value. On the 64-bit Pi neither is
+a reason to stop: 1.9 MiB is half of what the process form takes, and 77 µs a poll is 0.8 % of a core at
+100 polls a second. On ARMv7 the CPU gate is not met on the hardware that was measured, so by the rule of
+"Gates" the process package would stay there. Whether step 3 starts is the owner's decision.
+
+**A cache of compiled code (a proposal, not built).** Nearly all of the 1.6 s of a start on the Pi is the
+compile, and the compiler's memory is most of what the first component costs. wasmtime can store compiled
+code (`Component::serialize`) and read it back in milliseconds. It is cheap to build: one file for each
+component, named by the hash of the component, the wasmtime version, the engine settings and the features
+of the CPU. It is safe only when the broker alone can write that file, because `Component::deserialize`
+runs what it reads as native code (`unsafe`). So: a directory of the broker with mode 0700, never a file from
+a package, a backup or a restore, and an authentication tag with a key of the broker over the whole file,
+checked before it is read. Without the tag, or with a wrong one, the component is compiled.
+
+**What the board run decides.** The bench has no process form. A ratio to the native form at or below the
+gate is evidence for a pass, if the process form costs no less than the native one. A ratio above it is
+open until step 3 measures the process form. A failure on the BPI-M2U only keeps the process package on
+ARMv7 (see "Gates"); the Pi 4B decides whether to go on.
+
+**Gates, proposed again (the owner sets them):**
+
+| Gate | Pi 4B | BPI-M2U |
+|---|---|---|
+| CPU against the process form, groups of 10 points and more | at most 1.5 times | at most 3 times, and under 25 % of a core at 500 points per second |
+| CPU the component adds to a poll, groups under 10 points | at most 0.5 ms | none: the process package stays |
+| Private memory, a further link of a package | at most 1.5 MB | at most 1.5 MB |
+| Private memory, the first link of a package | at most 2.5 MB | at most 2.5 MB |
+| Private memory, the first component of a broker, once | at most 12 MB | at most 12 MB |
+| First value, polls missed | as before | as before |
+
+**The bench on a board.** Build the component on any host and the program with the toolchain stage of
+`deploy/docker/Dockerfile` (`linux/arm64` and `aarch64-unknown-linux-gnu`, or `linux/arm/v7` and
+`armv7-unknown-linux-gnueabihf`; the stage knows the target of its platform):
+
+```sh
+cargo build --release -p wyrm-link-mock --lib --no-default-features --features wasm \
+    --target wasm32-unknown-unknown
+
+P=linux/arm64    # or linux/arm/v7
+docker buildx build --load --platform $P --target toolchain -t wyrm-toolchain -f deploy/docker/Dockerfile .
+mkdir -p target/bench
+docker run --rm -v "$PWD":/src:ro -v wyrm-bench-target:/target -v "$PWD/target/bench":/out \
+    -w /src wyrm-toolchain sh -c '. /etc/wyrm-build
+      CARGO_TARGET_DIR=/target cargo $CARGO_BUILD --locked --release --target $TRIPLE \
+        -p wyrm-link-mock --example driver_boundary &&
+      cp /target/$TRIPLE/release/examples/driver_boundary /out/'
+```
+
+Copy `driver_boundary` and `wyrm_link_mock.wasm` to the board and run
+`./driver_boundary --component wyrm_link_mock.wasm`. The program is static and needs nothing else. All
+cases take about ten minutes; `--only memory` and `--runs 1` make it shorter.

@@ -6,6 +6,10 @@ Detail for this directory; the root `CLAUDE.md` holds the rules of the whole rep
 
 Wasmtime component host: WIT wyrm:flow/node + wyrm:link/point, no imports, fuel/memory/time limits (ADR 0010); world `wyrm:app` (`wit/app/app.wit` 0.1.0 frozen, `wit/app2/app.wit` 0.2.0 with `list`/`on-list` frozen, `wit/app3/app.wit` 0.3.0 with `tls-connect`/`tls-upgrade`/`random-bytes` (≤ 1024) on the same services as native; 0.3.0 told by its `wyrm:app/host@0.3.0` import; `wit/app4` 0.4.0 (ADR 0086): `wyrm:io` clock, udp and serial (`wit/app4/deps/io/io.wit`, host side `src/io.rs`), `watch`/`on-ready`, `on-check`, `on-values` (`max-values`, asked before `start`), told by its host import or `on-ready`; all four run; no other import), `component_imports` (what the install compares with the manifest), `component_world`, `app_version` (ADR 0023, 0025, 0030)
 
+## The world for drivers
+
+`wit/driver` (`wyrm:driver@0.1.0`, ADR 0086) and `src/driver.rs`: `DriverRunner` runs one instance of a framework driver. The clock of the operation (`Op.end`) and the clock of the guest (`call_ms`, armed again after each host call) are apart. After a cut, and in the pure calls (`describe`, `check`, `convert`), the guest has `call_ms` in all. `Signal` tells a running call to end: `cut(seq)` in any call, `ask(seq)` only in `idle`; a call sees only its own number. `FrameworkWorld::IMPORTS` is what the host serves; a new interface goes there with its grants, never alone. `wit/driver/deps/io/io.wit` is the text of `wit/app4/deps/io/io.wit` (a test compares them).
+
 ## Iteration 8
 
 Iteration 8 (first version): `wyrm-wasm-host` and the flow node `wasm` (`put_artifact`, content-addressed artifacts, hot load by deploy). Profiles (`pub/**`, spec 0.1.2) served by the admin, inherited in the SDK (`expand=true`, `has_override`).

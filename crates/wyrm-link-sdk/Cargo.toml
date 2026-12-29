@@ -25,6 +25,9 @@ tls62351 = ["dep:rustls", "dep:rustls-pki-types", "wyrm-core/tls"]
 
 [dependencies]
 wyrm-core = { workspace = true, features = ["ring"] }
+# `Driver`, `Params`, `LinkError`: what a driver implements, also as a component (ADR 0086)
+wyrm-driver-api.workspace = true
+wyrm-link-io.workspace = true
 # The addresses a link may reach (`outbound`); TLS and HTTP clients take its features.
 wyrm-net.workspace = true
 # `KeyIds`, the count of a session's declarations, which subscriptions share

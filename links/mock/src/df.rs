@@ -1,14 +1,15 @@
 //! `mockdev`: the mock as a framework driver (ADR 0004), with injectable
 //! failures for tests — a connection that refuses to open, a device that
-//! does not answer, points that raise protocol exceptions, slow polls.
+//! does not answer, points that raise protocol exceptions, slow polls. One source is the native
+//! driver and the component of ADR 0086 (feature `wasm`).
 
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 use std::time::Duration;
 use wyrm_core::meta::Writable;
 use wyrm_core::{NodeMeta, Value};
-use wyrm_link_sdk::driver::{Driver, DriverError, PointId};
-use wyrm_link_sdk::{now_us, ParamEnum, Params};
+use wyrm_driver_api::{Driver, DriverError, ParamEnum, Params, PointId};
+use wyrm_link_io::now_us;
 
 #[derive(Debug, Clone, PartialEq, Params)]
 pub struct Conn {
@@ -117,7 +118,7 @@ impl Driver for MockDev {
         plan: &Self::Plan,
     ) -> Vec<(PointId, Result<Value, DriverError>)> {
         if !t.latency.is_zero() {
-            tokio::time::sleep(t.latency).await;
+            wyrm_link_io::sleep(t.latency).await;
         }
         if dev.silent {
             return plan

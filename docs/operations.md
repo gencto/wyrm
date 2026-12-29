@@ -1008,7 +1008,7 @@ The recovery time (RTO) of a restart is the sum of:
    the ACL generated, the listeners opened — one to three seconds;
 3. embedded links: the ones built into the broker start with the router,
    several at a time, and the gateway answers when they are up. A WASM link
-   (a `wasm` package, the drivers `wasm` and `app`) compiles its component
+   (a `wasm` package, the drivers `wasm`, `app` and `driver`) compiles its component
    first, some seconds of one core on a small board, and the broker waits
    for all of them together 2 s at most: the rest start behind the running
    gateway, show `state` `starting` in `sys/links` and connect one after

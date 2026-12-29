@@ -528,6 +528,7 @@ impl Core {
                 let note = NoteSlot::default();
                 let (stop, stop_rx) = watch::channel(false);
                 let book = diag::new_book(c.devices.keys());
+                let was = self.joined.begin();
                 let flusher = self.drv.diagnostics().then(|| {
                     let (nudge, nudges) = mpsc::channel(16);
                     let task = tokio::spawn(
@@ -581,8 +582,14 @@ impl Core {
                 // `name` was found above, and `&mut self` keeps anyone from removing it;
                 // were it gone, its run must not outlive it
                 match self.conns.get_mut(name) {
-                    Some(c) => c.run = Some(run),
-                    None => stop_run(run).await,
+                    Some(c) => {
+                        c.run = Some(run);
+                        self.joined.end(was, true);
+                    }
+                    None => {
+                        let all = stop_run(run).await;
+                        self.joined.end(was, all);
+                    }
                 }
             }
         }
@@ -593,7 +600,7 @@ impl Core {
         let Some(run) = self.conns.get_mut(name).and_then(|c| c.run.take()) else {
             return;
         };
-        stop_run(run).await;
+        self.joined.stop(run).await;
     }
 
     /// A device's diagnostics from zero, published at once.
@@ -779,10 +786,12 @@ impl Core {
         let Some(run) = self.conns.get_mut(conn).and_then(|c| c.run.take()) else {
             return;
         };
+        let was = self.joined.begin();
+        let mut all = true;
         let names = self.dev_names(conn);
         let _ = run.tick_stop.send(true);
         for t in run.tickers {
-            let _ = tokio::time::timeout(Duration::from_secs(1), t).await;
+            all &= ended(t, Duration::from_secs(1)).await;
         }
         let gen = {
             let mut v = run.view.write().await;
@@ -811,8 +820,9 @@ impl Core {
         // as in `bring_up`: the entry is there, and a run never outlives it
         match self.conns.get_mut(conn) {
             Some(c) => c.run = Some(run),
-            None => stop_run(run).await,
+            None => all &= stop_run(run).await,
         }
+        self.joined.end(was, all);
     }
 
     pub(super) fn export(&self) -> Value {
@@ -871,28 +881,34 @@ impl Core {
     }
 }
 
-/// Stop a connection's owner and tickers; returns after they ended.
-pub(super) async fn stop_run(run: ConnRun) {
+/// Stop a connection's owner and tickers. `false`: one of them did not end
+/// and may still have the driver.
+#[must_use]
+pub(super) async fn stop_run(run: ConnRun) -> bool {
     let _ = run.tick_stop.send(true);
     let _ = run.stop.send(true);
+    let second = Duration::from_secs(1);
+    let mut joined = true;
     for t in run.tickers {
-        let _ = tokio::time::timeout(Duration::from_secs(1), t).await;
+        joined &= ended(t, second).await;
     }
-    let mut owner = run.owner;
-    if tokio::time::timeout(Duration::from_secs(3), &mut owner)
+    joined &= ended(run.owner, 3 * second).await;
+    if let Some((task, _)) = run.flusher {
+        joined &= ended(task, second).await;
+    }
+    joined
+}
+
+/// Wait `most` for `task`, then abort it. `false`: it runs all the same, it
+/// is in a call that does not return.
+async fn ended(mut task: tokio::task::JoinHandle<()>, most: Duration) -> bool {
+    if tokio::time::timeout(most, &mut task).await.is_ok() {
+        return true;
+    }
+    task.abort();
+    tokio::time::timeout(Duration::from_secs(1), task)
         .await
-        .is_err()
-    {
-        owner.abort();
-    }
-    if let Some((mut task, _)) = run.flusher {
-        if tokio::time::timeout(Duration::from_secs(1), &mut task)
-            .await
-            .is_err()
-        {
-            task.abort();
-        }
-    }
+        .is_ok()
 }
 
 /// The answer to a caller whose folder was read but not handed to the link
@@ -912,5 +928,192 @@ fn post_refused(kind: crate::ctx::PostErrorKind) -> LinkError {
             Status::Disconnected,
             "the link stopped: read, but nothing imported",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(
+        owner: tokio::task::JoinHandle<()>,
+        tickers: Vec<tokio::task::JoinHandle<()>>,
+    ) -> ConnRun {
+        ConnRun {
+            tx: mpsc::channel(1).0,
+            acting: Arc::new(AtomicU8::new(SLOT_FREE)),
+            note: NoteSlot::default(),
+            view: Arc::new(tokio::sync::RwLock::new(View {
+                gen: 1,
+                devs: Arc::default(),
+                names: Arc::default(),
+                since: tokio::time::Instant::now(),
+            })),
+            gen: 1,
+            stop: watch::channel(false).0,
+            owner,
+            tickers,
+            tick_stop: watch::channel(false).0,
+            book: diag::new_book(std::iter::empty::<&String>()),
+            flusher: None,
+        }
+    }
+
+    /// Security: a task in a call that does not return still has the driver,
+    /// so its stop is no end. One that only waits ends with the abort.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_task_that_does_not_end_is_told() {
+        let stuck = || {
+            tokio::spawn(async {
+                std::thread::sleep(Duration::from_secs(8));
+            })
+        };
+        let waits = || tokio::spawn(std::future::pending());
+        let done = || tokio::spawn(async {});
+        assert!(stop_run(run(done(), vec![done()])).await);
+        assert!(stop_run(run(waits(), vec![waits()])).await);
+        assert!(!stop_run(run(stuck(), Vec::new())).await);
+        assert!(!stop_run(run(done(), vec![stuck()])).await);
+    }
+
+    #[derive(Debug, Clone, PartialEq, crate::Params)]
+    struct Nil {}
+
+    /// A driver whose poll takes its thread for 5 s.
+    struct Stuck;
+
+    /// Owners that ran: each opens at once.
+    static OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    impl Driver for Stuck {
+        const NAME: &'static str = "stuck";
+        const VERSION: &'static str = "0.1.0";
+        type Conn = Nil;
+        type Dev = Nil;
+        type Point = Nil;
+        type Transport = ();
+        type Plan = Vec<PointId>;
+
+        async fn open(_: &Nil) -> std::result::Result<(), DriverError> {
+            OPENED.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        async fn ping(_: &mut (), _: &Nil) -> std::result::Result<(), DriverError> {
+            Ok(())
+        }
+        fn plan(_: &Nil, points: &[(PointId, Nil)]) -> Vec<PointId> {
+            points.iter().map(|(id, _)| id.clone()).collect()
+        }
+        async fn poll(
+            _: &mut (),
+            _: &Nil,
+            _: &Vec<PointId>,
+        ) -> Vec<(PointId, std::result::Result<Value, DriverError>)> {
+            std::thread::sleep(Duration::from_secs(5));
+            Vec::new()
+        }
+        async fn write(
+            _: &mut (),
+            _: &Nil,
+            _: &str,
+            _: &Nil,
+            _: &Value,
+        ) -> std::result::Result<(), DriverError> {
+            Ok(())
+        }
+        fn point_meta(_: &Nil) -> NodeMeta {
+            NodeMeta::number()
+        }
+        fn poll_period(_: &Nil) -> Duration {
+            Duration::from_millis(50)
+        }
+    }
+
+    /// Security: a caller that leaves in the middle of a stop, a change of the
+    /// plan or a start leaves no task that nobody knows of.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_caller_that_leaves_is_told_too() {
+        let map = |k: &str, v: Value| Value::Map([(k.to_owned(), v)].into());
+        let none = || Value::Map(Map::new());
+        let dev = map("points", map("p", none()));
+        let tree = map("connections", map("c", map("devices", map("d", dev))));
+        let h = crate::TestHarness::<Framework<Stuck>>::start(Tree(Value::Null)).await;
+        let core = || Core::start(erased::<Stuck>(), Tree(tree.clone()), h.ctx().clone());
+        let soon = Duration::from_millis(200);
+
+        // the owner is in its poll
+        let mut c = core().await.unwrap();
+        tokio::time::sleep(soon).await;
+        assert!(c.joined.0);
+        let left = tokio::time::timeout(soon, c.tear_down("c")).await;
+        assert!(left.is_err() && !c.joined.0);
+        c.stop().await;
+        assert!(!c.joined.0, "a later stop does not know of it");
+
+        // at whatever await of a new plan the caller leaves: told, until one is
+        // whole
+        let mut c = core().await.unwrap();
+        let mut left = 0;
+        loop {
+            let done = {
+                let mut f = Box::pin(c.replan("c"));
+                let mut done = false;
+                for _ in 0..=left {
+                    done = futures_util::poll!(&mut f).is_ready();
+                    if done {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                done
+            };
+            assert_eq!(c.conns["c"].run.is_some(), done);
+            assert_eq!(c.joined.0, done);
+            if done {
+                break;
+            }
+            left += 1;
+            c.joined = Joined(true);
+            c.bring_up("c").await;
+            assert!(c.joined.0);
+        }
+        assert!(left > 0, "a new plan was left");
+        c.stop().await;
+
+        // and of a start: no owner ran, or it is told. Nobody subscribes, so
+        // nothing is polled and a stop is quick
+        let mut quiet = map_of(&tree);
+        quiet.insert("poll_unsubscribed".into(), Value::Bool(false));
+        let mut c = Core::start(erased::<Stuck>(), Tree(Value::Map(quiet)), h.ctx().clone())
+            .await
+            .unwrap();
+        for polls in 1.. {
+            c.tear_down("c").await;
+            c.joined = Joined(true);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let before = OPENED.load(Ordering::SeqCst);
+            let done = {
+                let mut f = Box::pin(c.bring_up("c"));
+                let mut done = false;
+                for _ in 0..polls {
+                    done = futures_util::poll!(&mut f).is_ready();
+                    if done {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                done
+            };
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let ran = OPENED.load(Ordering::SeqCst) > before;
+            let in_tree = c.conns["c"].run.is_some();
+            assert!(in_tree || !ran || !c.joined.0, "after {polls} polls");
+            if done {
+                assert!(in_tree && c.joined.0);
+                break;
+            }
+        }
+        c.stop().await;
+        h.stop().await;
     }
 }

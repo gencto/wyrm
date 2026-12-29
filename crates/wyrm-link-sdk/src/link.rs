@@ -109,7 +109,7 @@ pub trait Link: Send + Sized + 'static {
 }
 
 /// A boxed future: whoever awaits it does not know its type.
-pub(crate) type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// A link's config with its type erased ([`Link::Config`]).
 pub(crate) type Conf = Box<dyn Any + Send>;
