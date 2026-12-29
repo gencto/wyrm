@@ -74,6 +74,11 @@ name = "wyrmd_next"
 path = "src/bin/wyrmd_next.rs"
 required-features = ["test-next"]
 
+[[bin]]
+name = "isolation_probe"
+path = "src/bin/isolation_probe.rs"
+required-features = ["test-next"]
+
 # These suites run the links of a full build; `tests/released.rs` is for a build without them.
 [[test]]
 name = "e2e_backups"

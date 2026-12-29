@@ -156,6 +156,8 @@ async fn broker_restart_rto() {
                     listen: ["tcp/127.0.0.1:{port}", "tls/127.0.0.1:{tls}"],
                     admin_keys: ["{admin}"],
                     metrics_interval_ms: 200,
+                    // its package is a script (see `e2e_support`)
+                    link_isolation: {{ mode: "off" }},
                     links: {{ {links} }},
                 }}"#,
                 root.join(name).display()
