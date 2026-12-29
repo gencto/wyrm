@@ -1,0 +1,28 @@
+# The test drivers of `tests/driver.rs` built for wasm32-unknown-unknown. Not a workspace member.
+[package]
+name = "wyrm-link-wasm-driver-fixture"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+# imports `wyrm:io/tcp`, which the host does not serve to a driver
+tcp = []
+# answers what no honest driver answers
+wild = []
+
+[dependencies]
+wyrm-core = { path = "../../../../crates/wyrm-core" }
+wyrm-driver-api = { path = "../../../../crates/wyrm-driver-api" }
+wyrm-link-io = { path = "../../../../crates/wyrm-link-io" }
+wyrm-link-guest = { path = "../../../../crates/wyrm-link-guest" }
+
+[profile.release]
+# the component-type custom section must stay
+strip = false
+panic = "abort"

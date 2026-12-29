@@ -1,0 +1,431 @@
+//! The link `driver` (ADR 0086): a driver of the framework in a component does what the same
+//! driver compiled in does, and one that is broken or hostile costs its own connection only.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::print_stderr,
+    reason = "test code: a failed step fails the test"
+)]
+
+mod driver_support;
+
+use driver_support::{
+    built, config, conn, map, point, start, state, tree, value, wait, Component, Form, Native, H,
+};
+use std::time::{Duration, Instant};
+use wyrm_core::status::StatusCode;
+use wyrm_core::{Attachment, Perm, Quality, Status, Value};
+use wyrm_link_sdk::params::FromParams;
+use wyrm_link_sdk::{Link, TestHarness};
+use wyrm_link_wasm::driver::DriverConfig;
+use wyrm_link_wasm::DriverLink;
+
+fn status(a: &Attachment) -> Option<Status> {
+    match a.status? {
+        StatusCode::Known(s) => Some(s),
+        _ => None,
+    }
+}
+
+async fn act<L: Link>(h: &TestHarness<L>, path: &str, action: &str, args: Value) -> Attachment {
+    h.invoke(path, action, args, Some(h.ptok(Perm::Config)))
+        .await
+        .remove(0)
+        .att
+}
+
+macro_rules! both_forms {
+    ($($(#[$doc:meta])* $test:ident;)*) => {
+        mod native {
+            $(#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+            async fn $test() {
+                super::$test::<super::Native>().await;
+            })*
+        }
+        mod wasm {
+            $(#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+            async fn $test() {
+                if super::built(stringify!($test)) {
+                    super::$test::<super::Component>().await;
+                }
+            })*
+        }
+    };
+}
+
+both_forms! {
+    a_slow_connection_beside_a_fast_one;
+    a_request_waits_for_a_long_poll_and_is_answered;
+    an_edit_ends_the_poll_that_waits;
+    a_stop_ends_a_long_action;
+    the_bound_of_a_poll_is_the_drivers;
+    a_task_runs_between_the_polls;
+    a_device_that_comes_is_added;
+    what_a_poll_counts_is_shown;
+    a_driver_error_of_an_action_keeps_its_status;
+    ten_thousand_points_load;
+}
+
+const COUNT: &str = "count";
+
+/// A counter of connection `c` gets to `n`. A read of the node publishes what was counted.
+async fn counted<L: Link>(h: &TestHarness<L>, name: &str, n: f64) {
+    let end = Instant::now() + Duration::from_secs(10);
+    let path = format!("c/{name}");
+    while value(h, &path).is_nan() || value(h, &path) < n {
+        assert!(Instant::now() < end, "timeout: {name}");
+        h.meta(&path).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn a_slow_connection_beside_a_fast_one<F: Form>() {
+    let h: H<F> = start::<F>(tree(&[
+        (
+            "slow",
+            conn(
+                &[("slow_ms", Value::UInt(1000))],
+                &[("n", point(COUNT, 0.02))],
+            ),
+        ),
+        ("fast", conn(&[], &[("n", point(COUNT, 0.02))])),
+    ]))
+    .await;
+    wait("the slow one polled twice", 10, || {
+        value(&h, "slow/d1/n") >= 2.0
+    })
+    .await;
+    let fast = value(&h, "fast/d1/n");
+    assert!(fast > 25.0, "{fast} polls beside a slow connection");
+    h.stop().await;
+}
+
+async fn a_request_waits_for_a_long_poll_and_is_answered<F: Form>() {
+    let h: H<F> = start::<F>(tree(&[(
+        "c",
+        conn(
+            &[("slow_ms", Value::UInt(400))],
+            &[("n", point(COUNT, 0.05))],
+        ),
+    )]))
+    .await;
+    wait("polled", 10, || value(&h, "c/d1/n") >= 1.0).await;
+    for _ in 0..3 {
+        let begun = Instant::now();
+        let a = h.set("c/d1/n", 1000.0, Some(h.ptok(Perm::Write))).await;
+        assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+        // the poll that runs, and the read back
+        assert!(begun.elapsed() < Duration::from_secs(3));
+        assert!(value(&h, "c/d1/n") > 1000.0, "read back");
+    }
+    h.stop().await;
+}
+
+async fn an_edit_ends_the_poll_that_waits<F: Form>() {
+    let h: H<F> = start::<F>(tree(&[(
+        "c",
+        conn(
+            &[("slow_ms", Value::UInt(50_000))],
+            &[("n", point(COUNT, 0.05))],
+        ),
+    )]))
+    .await;
+    wait("connected", 10, || {
+        state(&h, "c").as_deref() == Some("connected")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let begun = Instant::now();
+    let a = act(&h, "c", "edit", map(&[("slow_ms", Value::UInt(0))])).await;
+    assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+    wait("polls again", 5, || value(&h, "c/d1/n") >= 3.0).await;
+    assert!(begun.elapsed() < Duration::from_secs(5));
+    h.stop().await;
+}
+
+async fn a_stop_ends_a_long_action<F: Form>() {
+    let h: H<F> = start::<F>(tree(&[("c", conn(&[], &[("n", point(COUNT, 0.05))]))])).await;
+    wait("polled", 10, || value(&h, "c/d1/n") >= 1.0).await;
+    let key = h.key("c", "~act/sleep");
+    let q = h
+        .session()
+        .get(key)
+        .attachment(
+            wyrm_core::codec::to_vec(&Attachment {
+                ptok: Some(h.ptok(Perm::Config)),
+                ..Attachment::default()
+            })
+            .unwrap(),
+        )
+        .payload(wyrm_core::codec::to_vec(&map(&[])).unwrap())
+        .await
+        .unwrap();
+    // the action runs: the polls stand
+    let mut last = f64::NAN;
+    wait("the action has the connection", 5, || {
+        let now = value(&h, "c/d1/n");
+        std::mem::replace(&mut last, now) == now && {
+            std::thread::sleep(Duration::from_millis(200));
+            value(&h, "c/d1/n") == now
+        }
+    })
+    .await;
+    let begun = Instant::now();
+    h.stop().await;
+    assert!(
+        begun.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        begun.elapsed()
+    );
+    drop(q);
+}
+
+async fn the_bound_of_a_poll_is_the_drivers<F: Form>() {
+    let h: H<F> = start::<F>(tree(&[(
+        "c",
+        conn(
+            &[
+                ("slow_ms", Value::UInt(20_000)),
+                ("poll_ms", Value::UInt(100)),
+            ],
+            &[("n", point(COUNT, 0.1))],
+        ),
+    )]))
+    .await;
+    counted(&h, "timeouts", 3.0).await;
+    assert_eq!(state(&h, "c").as_deref(), Some("connected"));
+    h.stop().await;
+}
+
+async fn a_task_runs_between_the_polls<F: Form>() {
+    let h: H<F> = start::<F>(tree(&[(
+        "c",
+        conn(&[("task", Value::Bool(true))], &[("t", point("task", 1.0))]),
+    )]))
+    .await;
+    // 50 ticks a second; without `idle` the task would tick once a poll
+    wait("the task counted", 15, || value(&h, "c/d1/t") >= 60.0).await;
+    h.stop().await;
+}
+
+async fn a_device_that_comes_is_added<F: Form>() {
+    let h: H<F> = start::<F>(tree(&[(
+        "c",
+        conn(
+            &[("came_ms", Value::UInt(300))],
+            &[("n", point(COUNT, 0.05))],
+        ),
+    )]))
+    .await;
+    wait("the device came", 10, || state(&h, "c/came").is_some()).await;
+    let (_, m) = h.meta("c/came").await;
+    let m = m.unwrap();
+    assert_eq!(
+        m.attr.unwrap_or_default().get("display"),
+        Some(&Value::from("It came"))
+    );
+    assert_eq!(m.cfg.unwrap()["unit"], Value::UInt(7));
+    h.stop().await;
+}
+
+async fn what_a_poll_counts_is_shown<F: Form>() {
+    let h: H<F> = start::<F>(tree(&[(
+        "c",
+        conn(
+            &[("slow_ms", Value::UInt(20))],
+            &[("n", point(COUNT, 0.02))],
+        ),
+    )]))
+    .await;
+    wait("requests", 10, || value(&h, "c/requests") >= 5.0).await;
+    let rtt = value(&h, "c/last_rtt_ms");
+    assert!((15.0..200.0).contains(&rtt), "{rtt} ms");
+    h.stop().await;
+}
+
+async fn a_driver_error_of_an_action_keeps_its_status<F: Form>() {
+    let h: H<F> = start::<F>(tree(&[("c", conn(&[], &[("n", point(COUNT, 0.05))]))])).await;
+    wait("polled", 10, || value(&h, "c/d1/n") >= 1.0).await;
+    let a = act(&h, "c", "broken", map(&[])).await;
+    assert_eq!(status(&a), Some(Status::InvalidParameter), "{a:?}");
+    assert_eq!(a.err.as_deref(), Some("broken"));
+    h.stop().await;
+}
+
+async fn ten_thousand_points_load<F: Form>() {
+    let points: Vec<(String, Value)> = (0..1000)
+        .map(|i| {
+            // each config is another one
+            let p = map(&[
+                ("does", COUNT.into()),
+                ("poll_s", Value::Float(3600.0)),
+                ("scale", Value::Float(f64::from(i))),
+            ]);
+            (format!("p{i}"), p)
+        })
+        .collect();
+    let points: Vec<(&str, Value)> = points
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.clone()))
+        .collect();
+    let dev = map(&[("points", map(&points))]);
+    let devices: Vec<(String, Value)> = (0..10).map(|i| (format!("d{i}"), dev.clone())).collect();
+    let devices: Vec<(&str, Value)> = devices
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.clone()))
+        .collect();
+    let h: H<F> = start::<F>(tree(&[("c", map(&[("devices", map(&devices))]))])).await;
+    wait("each point polled", 120, || {
+        (0..10).all(|d| {
+            (0..1000).step_by(111).all(|p| {
+                h.ctx()
+                    .last(&format!("c/d{d}/p{p}"))
+                    .is_some_and(|s| s.q == Quality::Good)
+            })
+        })
+    })
+    .await;
+    h.stop().await;
+}
+
+// ---------- a component that is broken ----------
+
+/// `bad` does what `does` says beside a good connection, in the component form.
+async fn beside(does: &str) -> TestHarness<DriverLink> {
+    start::<Component>(tree(&[
+        ("bad", conn(&[], &[("b", point(does, 0.05))])),
+        ("good", conn(&[], &[("n", point(COUNT, 0.02))])),
+    ]))
+    .await
+}
+
+/// The good connection goes on, on the instance it has: its count only grows.
+async fn good_goes_on(h: &TestHarness<DriverLink>) {
+    let was = value(h, "good/d1/n");
+    wait("the good one goes on", 5, || {
+        value(h, "good/d1/n") > was + 10.0
+    })
+    .await;
+}
+
+/// A trap ends the instance of one connection, which connects again on a new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_trap_in_a_poll_costs_its_connection_only() {
+    if !built("a_trap_in_a_poll_costs_its_connection_only") {
+        return;
+    }
+    let h = beside("panic").await;
+    wait("two polls", 10, || value(&h, "bad/d1/b") == 2.0).await;
+    wait("the connection failed", 10, || {
+        state(&h, "bad").as_deref() != Some("connected")
+    })
+    .await;
+    let error = h.ctx().last("bad/error").map(|s| s.v);
+    if let Some(Value::Str(e)) = &error {
+        assert!(e.contains("component"), "{e}");
+    }
+    wait("a new instance polls", 20, || {
+        state(&h, "bad").as_deref() == Some("connected") && value(&h, "bad/d1/b") <= 2.0
+    })
+    .await;
+    good_goes_on(&h).await;
+    h.stop().await;
+}
+
+/// Neither endless computing, nor all of the memory, nor an answer over the limit costs more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_a_component_uses_is_bounded() {
+    if !built("what_a_component_uses_is_bounded") {
+        return;
+    }
+    for does in ["spin", "eat", "huge"] {
+        let h = beside(does).await;
+        wait(does, 15, || {
+            state(&h, "bad").is_some_and(|s| s != "connected" && s != "connecting")
+        })
+        .await;
+        assert!(h
+            .ctx()
+            .last("bad/d1/b")
+            .is_none_or(|s| s.q != Quality::Good));
+        good_goes_on(&h).await;
+        let begun = Instant::now();
+        h.stop().await;
+        assert!(begun.elapsed() < Duration::from_secs(3), "{does}: stop");
+    }
+}
+
+/// Security: a component that names an interface it is not given does not load.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_component_that_needs_a_socket_is_refused() {
+    if !built("a_component_that_needs_a_socket_is_refused") {
+        return;
+    }
+    let params = map(&[("component", "tcp".into())]);
+    let e = DriverLink::check_tree(&params).err().expect("refused");
+    assert!(e.message.contains("wyrm:io/tcp"), "{e:?}");
+    // the honest one loads
+    let params = map(&[("component", "testdev".into())]);
+    assert_eq!(
+        DriverLink::check_tree(&params).unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+/// Security: readings of points that were not asked for are not published, a flood of outcomes
+/// and log lines is cut, and an `idle` that returns at once does not spin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_component_speaks_for_its_own_points_only() {
+    if !built("a_component_speaks_for_its_own_points_only") {
+        return;
+    }
+    let points = [("n", point(COUNT, 0.05)), ("m", point(COUNT, 3600.0))];
+    let t = tree(&[("c", conn(&[], &points))]);
+    let h = TestHarness::<DriverLink>::start(config("wild", t)).await;
+    let all = h.session().declare_subscriber("**").await.unwrap();
+    wait("its own point", 10, || value(&h, "c/d1/n") == 1.0).await;
+    // `m` is polled once an hour, with a count of the polls; `n` 20 times a second
+    wait("the point of the other plan", 10, || {
+        !value(&h, "c/d1/m").is_nan()
+    })
+    .await;
+    let m = value(&h, "c/d1/m");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(value(&h, "c/d1/m"), m);
+    while let Ok(Some(s)) = all.try_recv() {
+        let k = s.key_expr().as_str();
+        assert!(!k.contains("evil") && !k.contains("ghost"), "{k}");
+    }
+    assert!(h.ctx().last("c/d1/ghost").is_none());
+    h.stop().await;
+}
+
+/// The host's own params are bounded, and the tree does not see them.
+#[test]
+fn the_params_of_the_host_are_checked() {
+    let with = |k: &str, v: Value| {
+        DriverConfig::from_params(&map(&[
+            ("component", "testdev".into()),
+            ("connections", map(&[])),
+            (k, v),
+        ]))
+    };
+    let ok = with("memory_mb", Value::UInt(16)).unwrap();
+    assert_eq!(ok.tree.0, map(&[("connections", map(&[]))]));
+    assert_eq!((ok.memory_mb, ok.call_ms), (16, 2000));
+    for (k, v) in [
+        ("memory_mb", Value::UInt(0)),
+        ("memory_mb", Value::UInt(513)),
+        ("call_ms", Value::UInt(9)),
+        ("call_ms", Value::UInt(10_001)),
+        ("call_ms", "x".into()),
+        ("net", "no-address".into()),
+        ("serial", Value::UInt(1)),
+    ] {
+        assert!(with(k, v.clone()).is_err(), "{k} {v:?}");
+    }
+    assert!(DriverConfig::from_params(&map(&[])).is_err());
+}
