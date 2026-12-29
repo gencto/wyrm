@@ -18,7 +18,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use wyrm_admin::isolation::{self, Level};
-use wyrm_core::named::Named;
 use wyrm_core::{NodeMeta, Value};
 
 const NO_APPS: &str =

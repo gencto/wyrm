@@ -1,6 +1,10 @@
 //! `wyrmd link-exec`, the process that becomes a process link (ADR 0085): what holds in a
 //! program that is not ours. The whole broker is in `e2e_isolation.rs`.
 #![cfg(unix)]
+#![allow(
+    clippy::unwrap_used,
+    reason = "a helper of these tests fails the test"
+)]
 
 use std::path::Path;
 use std::process::{Command, Output, Stdio};

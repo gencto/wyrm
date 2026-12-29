@@ -509,9 +509,8 @@ mod tests {
             };
             assert_eq!(def.host, Some(has), "{case}");
             assert_eq!(ctl.waiting_grants(&def), waits, "{case}");
-            assert_eq!(
-                std::fs::exists(file.with_added_extension("official")).unwrap(),
-                false,
+            assert!(
+                !std::fs::exists(file.with_added_extension("official")).unwrap(),
                 "{case}: the mark goes with the file"
             );
         }
