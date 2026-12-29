@@ -447,6 +447,7 @@ struct TakenPoints {
 /// What the new version `def` asks for beyond what `links` have: grants
 /// and network places, in words.
 fn rights_asked(
+    ctl: &Control,
     links: &[LinkDef],
     def: &PackageDef,
     app: Option<&Capabilities>,
@@ -460,7 +461,7 @@ fn rights_asked(
         asks.extend(net.into_iter().map(|e| format!("network {e}")));
         let host = super::host_grants::beyond(def, l.host.as_ref());
         if !host.is_empty() {
-            asks.extend(super::host_grants::with_more(l, &host));
+            asks.extend(ctl.with_more(l, &host));
         }
     }
     asks
@@ -1826,7 +1827,7 @@ impl Admin {
         }
         let links = links_of(ctl, &name);
         // new rights only when the installer saw them and said so (as an install)
-        let asks = rights_asked(&links, &def, app);
+        let asks = rights_asked(&self.ctl, &links, &def, app);
         if !asks.is_empty() && !accept {
             return Err(UpdateError::Asks {
                 name,

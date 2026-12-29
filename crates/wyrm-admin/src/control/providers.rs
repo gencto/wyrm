@@ -1171,6 +1171,8 @@ impl Control {
         if let Some(mode) = self.package_mode(p, None) {
             def.driver = format!("{}{p}", packages::DRIVER_PREFIX);
             def.mode = mode;
+            // decided for a driver of the build: the package is asked what it needs
+            def.host = None;
         }
         Ok(())
     }

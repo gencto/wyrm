@@ -1588,7 +1588,7 @@ impl Control {
         if keys {
             st.key_files()?;
         }
-        st.wals(d, keys, &self.registry())?;
+        st.wals(d, keys, self)?;
         if st.has(SectionName::Dataflows) {
             st.artifacts()?;
         }
@@ -1674,7 +1674,7 @@ impl Staging<'_> {
     /// replaced) with `control`; the flow store with `control` or
     /// `dataflows`. Each is read through with the key that will be in place
     /// and must hold every record the backup says it holds.
-    fn wals(&mut self, d: &Path, keys: bool, here: &Registry) -> Result<(), BrokerRestoreError> {
+    fn wals(&mut self, d: &Path, keys: bool, ctl: &Control) -> Result<(), BrokerRestoreError> {
         let c = self.c;
         let key = c.key.as_ref();
         let (data, tmp) = (&self.data, self.tmp);
@@ -1732,8 +1732,7 @@ impl Staging<'_> {
                             source,
                         }
                     })?;
-                self.asks
-                    .extend(super::host_grants::new_reach_of(restored.state(), here));
+                self.asks.extend(ctl.new_reach_of(restored.state()));
             }
             self.plan.dirs.push(dir.to_owned());
         }

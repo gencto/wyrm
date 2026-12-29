@@ -60,32 +60,34 @@ pub(super) fn beyond(p: &PackageDef, have: Option<&HostGrants>) -> HostGrants {
     }
 }
 
-/// The words for link `def` that gets `more`, with the directories this opens.
-pub(super) fn with_more(def: &LinkDef, more: &HostGrants) -> Vec<String> {
-    let have = def.host.clone().unwrap_or_default();
-    new_reach(&have.with(more), &def.params, Some(def))
+/// What the process of link `def` reaches on the host beyond its own directory: what its
+/// policy is made of ([`Control::hold`]) and what a person is shown. A package link
+/// has what the registry says; for a driver of the build the list of this broker counts, and
+/// `host` of its definition does not.
+pub(super) fn enforced(def: &LinkDef) -> HostGrants {
+    match def.mode {
+        Mode::Process if def.driver.starts_with(packages::DRIVER_PREFIX) => {
+            def.host.clone().unwrap_or_default()
+        }
+        mode => of_build(&def.driver, mode),
+    }
 }
 
-/// What a link with `host` and `params` reaches on the host that `old`, the link as it is here,
-/// does not, in words: each grant, and each directory by its path. Someone else wrote the
-/// params (a backup): the name of a parameter does not say where it leads.
-pub(super) fn new_reach(host: &HostGrants, params: &[u8], old: Option<&LinkDef>) -> Vec<String> {
-    let none = HostGrants::default();
-    let had = old.and_then(|o| o.host.as_ref()).unwrap_or(&none);
-    let mut out = host.beyond(had).in_words();
-    let roots = |host: &HostGrants, params: &[u8]| -> Vec<PathBuf> {
-        Control::roots_of(host, &decode_params(params))
-            .iter()
-            .map(|r| crate::isolation::resolved(r))
-            .collect()
-    };
-    let before = old.map(|o| roots(had, &o.params)).unwrap_or_default();
-    for r in roots(host, params) {
-        if !before.iter().any(|b| r.starts_with(b)) {
-            out.push(format!("reading and writing {}", r.display()));
-        }
+/// [`enforced`] of link `def` after the next start of a broker with `drivers`, which decides
+/// what is not decided and moves a link onto the package of a driver it does not have.
+fn at_next_start(def: &LinkDef, drivers: &[&str]) -> HostGrants {
+    if def.mode == Mode::External {
+        return HostGrants::default();
     }
-    out
+    if let Some(package) = providers::package_of(drivers, &def.driver) {
+        // at most: a package that is not the project's waits for it
+        return host_of_package(package);
+    }
+    let host = def.host.clone().unwrap_or_else(|| by_name(def));
+    enforced(&LinkDef {
+        host: Some(host),
+        ..def.clone()
+    })
 }
 
 /// What a link from before ADR 0085 gets, by the name of its package or driver alone.
@@ -95,22 +97,6 @@ fn by_name(d: &LinkDef) -> HostGrants {
         Some(_) => HostGrants::default(),
         None => of_build(&d.driver, d.mode),
     }
-}
-
-/// What the links of `restored`, a registry that a backup puts in place of `here`, reach that
-/// the links here do not.
-pub(super) fn new_reach_of(restored: &Registry, here: &Registry) -> Vec<String> {
-    let of_link = |d: &LinkDef| {
-        let host = d.host.clone().unwrap_or_else(|| by_name(d));
-        let more = new_reach(&host, &d.params, here.links.get(&d.id));
-        (!more.is_empty()).then(|| format!("link {}: {}", d.id, more.join("; ")))
-    };
-    restored
-        .links
-        .values()
-        .filter(|d| d.mode == Mode::Process)
-        .filter_map(of_link)
-        .collect()
 }
 
 /// What a link on `driver` without a package gets as a process: a driver of the build is the
@@ -150,6 +136,54 @@ impl HostAsk {
 }
 
 impl Control {
+    /// What a link with `host` ([`enforced`]) and `params` reaches on the host that `old`, the
+    /// link as it is here, does not, in words: each grant, and each directory by its path.
+    /// Someone else wrote the params (a backup): the name of a parameter does not say where
+    /// it leads.
+    pub(super) fn new_reach(
+        &self,
+        host: &HostGrants,
+        params: &[u8],
+        old: Option<&LinkDef>,
+    ) -> Vec<String> {
+        let had = old.map(enforced).unwrap_or_default();
+        let mut out = host.beyond(&had).in_words();
+        let roots = |host: &HostGrants, params: &[u8]| {
+            let listed = Control::roots_of(host, &decode_params(params));
+            listed.into_iter().map(|r| crate::isolation::resolved(&r))
+        };
+        // one that the policy leaves out was never reached, nor what lies below it
+        let refused = |r: &Path| self.cfg.isolation.refused_root(r, &self.cfg.data_dir);
+        let before: Vec<PathBuf> = old
+            .into_iter()
+            .flat_map(|o| roots(&had, &o.params))
+            .filter(|r| refused(r).is_none())
+            .collect();
+        for r in roots(host, params) {
+            if !before.iter().any(|b| r.starts_with(b)) {
+                out.push(format!("reading and writing {}", r.display()));
+            }
+        }
+        out
+    }
+
+    /// The words for link `def` that gets `more`, with the directories this opens.
+    pub(super) fn with_more(&self, def: &LinkDef, more: &HostGrants) -> Vec<String> {
+        self.new_reach(&enforced(def).with(more), &def.params, Some(def))
+    }
+
+    /// What the links of `restored`, a registry that a backup puts in place of this one, reach
+    /// after the start that applies it and the links here do not.
+    pub(super) fn new_reach_of(&self, restored: &Registry) -> Vec<String> {
+        let (here, drivers) = (self.registry(), self.host.drivers());
+        let of_link = |d: &LinkDef| {
+            let host = at_next_start(d, &drivers);
+            let more = self.new_reach(&host, &d.params, here.links.get(&d.id));
+            (!more.is_empty()).then(|| format!("link {}: {}", d.id, more.join("; ")))
+        };
+        restored.links.values().filter_map(of_link).collect()
+    }
+
     /// The configured repository is the official one, and it is `entry` that the list of this
     /// broker names (ADR 0043 §5).
     pub(super) fn is_official(&self, entry: &packages::RepoEntry) -> bool {
@@ -240,7 +274,7 @@ impl Control {
         let waiting = self.waiting_grants(def);
         match waiting.is_empty() {
             true => Vec::new(),
-            false => with_more(def, &waiting),
+            false => self.with_more(def, &waiting),
         }
     }
 
@@ -510,43 +544,121 @@ mod tests {
         assert_eq!(host(&ctl, "c"), Some(serial_and_listen()));
     }
 
-    /// A registry that a backup puts in place of this one: what its process links reach and
-    /// the ones here do not, each directory by its path.
-    #[test]
-    fn a_restored_registry_says_what_its_links_reach() {
-        let files = |id: &str, dir: &str| LinkDef {
+    /// A link whose parameter `allowed_roots` lists `dirs`.
+    fn files(id: &str, driver: &str, mode: Mode, dirs: &str) -> LinkDef {
+        LinkDef {
             params: encode_params(&Value::Map(
-                [("dirs".to_owned(), Value::Str(dir.into()))].into(),
+                [("allowed_roots".to_owned(), Value::Str(dirs.into()))].into(),
             ))
             .unwrap(),
-            host: Some(HostGrants {
-                paths_param: Some("dirs".into()),
-                ..HostGrants::default()
-            }),
-            ..link(id, "pkg:files", Mode::Process)
-        };
-        let of = |links: Vec<LinkDef>| Registry {
+            host: Some(directories()),
+            ..link(id, driver, mode)
+        }
+    }
+
+    fn directories() -> HostGrants {
+        HostGrants {
+            paths_param: Some("allowed_roots".into()),
+            ..HostGrants::default()
+        }
+    }
+
+    fn registry(links: Vec<LinkDef>) -> Registry {
+        Registry {
             links: links.into_iter().map(|d| (d.id.clone(), d)).collect(),
             ..Registry::default()
-        };
-        let here = of(vec![
-            files("same", "/nowhere/a"),
-            files("moved", "/nowhere/a"),
-        ]);
-        let restored = of(vec![
-            files("same", "/nowhere/a"),
-            files("moved", "/nowhere/a\n/nowhere/b"),
+        }
+    }
+
+    /// A registry that a backup puts in place of this one: what its links reach after the
+    /// next start and the ones here do not, each directory by its path.
+    #[test]
+    fn a_restored_registry_says_what_its_links_reach() {
+        let ctl = control("host-restored");
+        let p = package(&ctl, &zip("files", "1.0.0", Some(&directories())), false);
+        ctl.apply(Op::PutPackage(p)).unwrap();
+        for id in ["same", "moved"] {
+            let l = files(id, "pkg:files", Mode::Process, "/nowhere/a");
+            ctl.apply(Op::Install(l)).unwrap();
+        }
+        let mut quiet = files("quiet", "localfs", Mode::Process, "/nowhere/q");
+        // the backup says none; a driver of the build has what the list says
+        quiet.host = Some(HostGrants::default());
+        let mut inside = files("inside", "localfs", Mode::Embedded, "/nowhere/i");
+        inside.host = None;
+        let restored = registry(vec![
+            files("same", "pkg:files", Mode::Process, "/nowhere/a"),
+            files(
+                "moved",
+                "pkg:files",
+                Mode::Process,
+                "/nowhere/a\n/nowhere/b",
+            ),
             // from before ADR 0085: the next start gives it the list
             link("old", "pkg:modbus", Mode::Process),
-            link("inside", "modbus", Mode::Embedded),
+            quiet,
+            // no driver of this broker: the next start moves it onto its package
+            inside,
+            files("far", "localfs", Mode::External, "/nowhere/f"),
         ]);
+        let dirs = "reading and writing the directories in allowed_roots";
         assert_eq!(
-            new_reach_of(&restored, &here),
+            ctl.new_reach_of(&restored),
             [
-                "link moved: reading and writing /nowhere/b",
-                "link old: serial ports of this host; binding a TCP port"
+                format!("link inside: {dirs}; reading and writing /nowhere/i"),
+                "link moved: reading and writing /nowhere/b".to_owned(),
+                "link old: serial ports of this host; binding a TCP port".to_owned(),
+                format!("link quiet: {dirs}; reading and writing /nowhere/q"),
             ]
         );
-        assert!(new_reach_of(&here, &here).is_empty());
+        assert!(ctl.new_reach_of(&ctl.registry()).is_empty());
+    }
+
+    /// What is shown is what is enforced, for each kind of link.
+    #[test]
+    fn the_definition_does_not_speak_for_a_driver_of_the_build() {
+        let mut d = files("l", "localfs", Mode::Process, "/nowhere/a");
+        d.host = Some(HostGrants::default());
+        assert_eq!(enforced(&d), directories());
+        let drivers = ["localfs"];
+        assert_eq!(at_next_start(&d, &drivers), directories());
+        d.mode = Mode::Embedded;
+        assert_eq!(enforced(&d), HostGrants::default());
+        // it stays in the broker, or it moves onto the package
+        assert_eq!(at_next_start(&d, &drivers), HostGrants::default());
+        assert_eq!(at_next_start(&d, &[]), directories());
+        d.driver = "pkg:localfs".into();
+        d.mode = Mode::Process;
+        assert_eq!(enforced(&d), HostGrants::default());
+        assert_eq!(at_next_start(&d, &drivers), HostGrants::default());
+        d.host = None;
+        assert_eq!(at_next_start(&d, &drivers), directories());
+    }
+
+    /// A directory that the policy left out was never reached: one below it is new.
+    #[test]
+    fn what_was_refused_does_not_count_as_reached() {
+        let ctl = control("host-refused");
+        let above = ctl.cfg.data_dir.parent().unwrap().to_owned();
+        let old = files(
+            "f",
+            "pkg:files",
+            Mode::Process,
+            &above.display().to_string(),
+        );
+        let below = above.join("wyrm-somewhere-else");
+        let new = files(
+            "f",
+            "pkg:files",
+            Mode::Process,
+            &below.display().to_string(),
+        );
+        assert_eq!(
+            ctl.new_reach(&directories(), &new.params, Some(&old)),
+            [format!(
+                "reading and writing {}",
+                crate::isolation::resolved(&below).display()
+            )]
+        );
     }
 }

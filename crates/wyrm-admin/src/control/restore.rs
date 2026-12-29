@@ -1233,16 +1233,15 @@ impl Admin {
             .as_ref()
             .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
         let mut asks = asks_of(&r.def, brings);
-        let host = self.host_of_backup(&r, existing.as_ref());
+        // what will be enforced: `host` of the backup's definition is not that for a driver
+        // of the build
+        r.def.host = Some(self.host_of_backup(&r, existing.as_ref()));
+        let host = super::host_grants::enforced(&r.def);
         // the params are the backup's: its directories are shown by their paths, and none is
         // one that only the broker reads
         ctl.check_roots(&host, &decode_params(&r.def.params))
             .map_err(RestoreError::Roots)?;
-        asks.extend(super::host_grants::new_reach(
-            &host,
-            &r.def.params,
-            existing.as_ref(),
-        ));
+        asks.extend(ctl.new_reach(&host, &r.def.params, existing.as_ref()));
         r.def.host = Some(host);
         if !asks.is_empty() && !accept {
             return Err(RestoreError::Asks {
@@ -2396,20 +2395,24 @@ mod tests {
         };
         let base = std::env::temp_dir().join(format!("wyrm-roots-{}", std::process::id()));
         let (here, more) = (base.join("here"), base.join("more"));
-        let m = serde_json::json!({
-            "name": "files", "version": "1.0.0", "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
-            "kind": "process", "entries": { packages::platform(): "bin/run" },
-            "host": { "paths_param": "dirs" },
-        });
-        let zip = packages::testkit::zip_of(&[
-            (packages::MANIFEST, m.to_string().as_bytes(), 0o644),
-            ("bin/run", b"x", 0o755),
-        ])
-        .unwrap();
-        let root = ctl.packages_root();
-        let unpacked = packages::unpack(&zip, &root, "zip", 1).unwrap();
-        let p = unpacked.def.clone();
-        unpacked.commit(&root).unwrap();
+        let package = |name: &str, param: &str| {
+            let m = serde_json::json!({
+                "name": name, "version": "9.0.0", "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
+                "kind": "process", "entries": { packages::platform(): "bin/run" },
+                "host": { "paths_param": param },
+            });
+            let zip = packages::testkit::zip_of(&[
+                (packages::MANIFEST, m.to_string().as_bytes(), 0o644),
+                ("bin/run", b"x", 0o755),
+            ])
+            .unwrap();
+            let root = ctl.packages_root();
+            let unpacked = packages::unpack(&zip, &root, "zip", 1).unwrap();
+            let p = unpacked.def.clone();
+            unpacked.commit(&root).unwrap();
+            p
+        };
+        let p = package("files", "dirs");
         ctl.apply(Op::PutPackage(p.clone())).unwrap();
         ctl.apply(Op::Install(LinkDef {
             id: "f".into(),
@@ -2495,6 +2498,27 @@ mod tests {
             params(&here.join("sub")),
             "{m}"
         );
+        // a link that ran in the broker, whose driver is a package here: its definition says
+        // that it has nothing of the host, the package gives it the directory
+        let text = Value::Str(more.display().to_string());
+        let built_in = LinkDef {
+            id: "old".into(),
+            driver: "localfs".into(),
+            mode: Mode::Embedded,
+            params: encode_params(&Value::Map([("allowed_roots".to_owned(), text)].into()))
+                .unwrap(),
+            token_hash: String::new(),
+            host: Some(HostGrants::default()),
+            ..ctl.registry().links["f"].clone()
+        };
+        ctl.apply(Op::Install(built_in)).unwrap();
+        let path = d.join("old.wyrm-link");
+        ctl.link_backup_to("old", &path).unwrap();
+        let file = std::fs::read(&path).unwrap();
+        ctl.apply(Op::PutPackage(package("localfs", "allowed_roots")))
+            .unwrap();
+        let (ok, m) = restore(file, "new", false).await;
+        assert!(!ok && m.contains(&shown), "{m}");
         // never one that only the broker reads
         set(&here);
         let (ok, m) = restore(backup(&d.join("pki")), "f", true).await;

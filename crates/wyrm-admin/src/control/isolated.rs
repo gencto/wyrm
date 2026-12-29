@@ -101,18 +101,6 @@ pub(super) const TMP: &str = "tmp";
 pub(super) const CA: &str = "ca.pem";
 
 impl Control {
-    /// What the link `def` reaches on the host beyond its own directory: a package link what
-    /// the registry says, a driver of this build what the compiled list says.
-    pub(super) fn host_grants(&self, def: &LinkDef) -> HostGrants {
-        if def.mode != Mode::Process {
-            return HostGrants::default();
-        }
-        if def.driver.starts_with(packages::DRIVER_PREFIX) {
-            return def.host.clone().unwrap_or_default();
-        }
-        crate::official::host_of_driver(&def.driver)
-    }
-
     /// The directories the parameter `grants.paths_param` of `params` lists.
     pub(super) fn roots_of(grants: &HostGrants, params: &Value) -> Vec<PathBuf> {
         let Some(name) = &grants.paths_param else {
@@ -141,7 +129,7 @@ impl Control {
     /// What holds the process of `def`, whose program is `program` (its package's directory
     /// or the program file), in the resolved `data_dir`.
     pub(super) fn hold(&self, def: &LinkDef, data_dir: &Path, program: PathBuf) -> Hold {
-        let grants = self.host_grants(def);
+        let grants = super::host_grants::enforced(def);
         let ready = Ready {
             isolation: self.cfg.isolation.clone(),
             held: self.held.clone(),
@@ -253,7 +241,7 @@ impl Shown {
                  not limited.",
             )
             .attr("abi", u64::from(s.abi))
-            .attr("grants", list(ctl.host_grants(def).in_words()));
+            .attr("grants", list(super::host_grants::enforced(def).in_words()));
         let waiting = ctl.waiting_words(def);
         if !waiting.is_empty() {
             meta = meta.attr("grants_waiting", list(waiting));
