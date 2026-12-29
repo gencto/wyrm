@@ -74,6 +74,11 @@ name = "wyrmd_next"
 path = "src/bin/wyrmd_next.rs"
 required-features = ["test-next"]
 
+[[bin]]
+name = "isolation_probe"
+path = "src/bin/isolation_probe.rs"
+required-features = ["test-next"]
+
 # These suites run the links of a full build; `tests/released.rs` is for a build without them.
 [[test]]
 name = "e2e_backups"
@@ -212,6 +217,10 @@ tracing-subscriber.workspace = true
 # the host name for the gateway's certificate (`uname`, no `unsafe`)
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["system"] }
+
+# what holds a process link to its own files (ADR 0085)
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock.workspace = true
 
 [dev-dependencies]
 # the MQTT codec of the platform links, for the e2e tests' fake broker

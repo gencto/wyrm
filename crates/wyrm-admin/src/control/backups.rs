@@ -3209,6 +3209,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }))
         .unwrap();
         let req = || BackupRequest {
@@ -3257,6 +3258,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }))
         .unwrap();
         let req = || BackupRequest {
@@ -3653,6 +3655,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }
     }
 

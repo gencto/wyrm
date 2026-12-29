@@ -120,6 +120,9 @@ pub enum UpdateError {
     /// What an earlier install left in the version's place was not removed.
     #[error(transparent)]
     Left(FileError),
+    /// What the links would reach was not found out.
+    #[error("{}", .0.message)]
+    Looks(#[source] LinkError),
     #[error(transparent)]
     Point(#[from] TakePointError),
     /// The new files were not put beside the old ones.
@@ -447,6 +450,7 @@ struct TakenPoints {
 /// What the new version `def` asks for beyond what `links` have: grants
 /// and network places, in words.
 fn rights_asked(
+    ctl: &Control,
     links: &[LinkDef],
     def: &PackageDef,
     app: Option<&Capabilities>,
@@ -458,6 +462,10 @@ fn rights_asked(
             asks.insert(format!("{} on {}", g.perm.name(), g.path));
         }
         asks.extend(net.into_iter().map(|e| format!("network {e}")));
+        let host = ctl.host_missing(l, def);
+        if !host.is_empty() {
+            asks.extend(ctl.with_more(l, &host));
+        }
     }
     asks
 }
@@ -1666,6 +1674,14 @@ impl Admin {
     ) -> Result<bool, RightsError> {
         let (mut granted, mut params_changed) = (false, false);
         for l in links {
+            let host = self.ctl.host_missing(l, new);
+            if !host.is_empty() {
+                let all = l.host.clone().unwrap_or_default().with(&host);
+                // its process starts again for the new version
+                self.ctl
+                    .set_host(&l.id, l.host.as_ref(), &all, sub)
+                    .map_err(RightsError::Grant)?;
+            }
             let (grants, net) = missing_rights(l, new, app);
             for g in grants {
                 granted |= self
@@ -1821,7 +1837,11 @@ impl Admin {
         }
         let links = links_of(ctl, &name);
         // new rights only when the installer saw them and said so (as an install)
-        let mut asks = rights_asked(&links, &def, app);
+        let (of, new, caps) = (links.clone(), def.clone(), app.cloned());
+        let mut asks = ctl
+            .looks(move |ctl| rights_asked(ctl, &of, &new, caps.as_ref()))
+            .await
+            .map_err(UpdateError::Looks)?;
         let had = packages::serial_asked(&packages::dir(&root, old));
         asks.extend(
             app.filter(|_| !links.is_empty())
@@ -2476,6 +2496,8 @@ mod tests {
             state: 1,
             previous: None,
             last_update: None,
+            host: None,
+            official: false,
         }
     }
 
@@ -2580,6 +2602,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }))
         .unwrap();
     }
@@ -3016,6 +3039,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants,
+            host: None,
         };
         let (read, write) = (Perm::Read, Perm::Write);
         let g = LinkGrant::new;

@@ -48,6 +48,9 @@ pub struct Config {
     /// Resource limits of process links (see `wyrm_link_sdk::limits`).
     #[serde(default)]
     pub link_limits: LinkLimits,
+    /// What holds process links to their own files (ADR 0085).
+    #[serde(default)]
+    pub link_isolation: crate::isolation::LinkIsolationSection,
     /// WAL head anchors of the control-plane state and the audit journal,
     /// on another medium than `data_dir` (e.g. a separate mount): a WAL cut
     /// at the end or rolled back is refused at start.
@@ -114,6 +117,10 @@ pub(super) const CONFIG_SHOWN: &[&str] = &[
     "state_anchor_dir",
     "links.*.driver",
     "links.*.mode",
+    // directories, no secret
+    "link_isolation.mode",
+    "link_isolation.extra",
+    "link_isolation.extra.*",
     "peers.listen",
     "peers.enroll",
     "peers.upstream.site",
@@ -327,6 +334,7 @@ impl Config {
         wyrm_core::keyspace::validate_segment(&cfg.site).map_err(|e| format!("site: {e}"))?;
         cfg.backups.checked_send_links()?;
         cfg.updates.validate()?;
+        cfg.link_isolation.validate()?;
         // `downstream/<d>` is the broker node of downstream site d (ADR 0007).
         for d in &cfg.peers.downstream {
             if cfg.links.contains_key(&d.site) {

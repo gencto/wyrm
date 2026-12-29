@@ -233,6 +233,9 @@ pub enum RestoreError {
     /// The driver refuses the params of the backup.
     #[error("{}", .0.message)]
     DriverParams(LinkError),
+    /// A directory of its params is one that only the broker reads (ADR 0085).
+    #[error("{}", .0.message)]
+    Roots(LinkError),
     /// A grant of the backup's link that no link may hold
     /// (`registry::check_grant`, as it says it).
     #[error("grant: {0}")]
@@ -1098,6 +1101,9 @@ pub(super) fn package_asks(p: &packages::Unpacked) -> Vec<String> {
             g.path
         ));
     }
+    if let Some(h) = super::host_grants::words(&crate::official::host_asked(&p.def)) {
+        asks.push(format!("package {}: {h}", p.def.name));
+    }
     asks
 }
 
@@ -1116,7 +1122,7 @@ fn history_row(path: String, v: Value) -> Result<(String, u64, Value, Quality), 
 /// What a link backup asks for that an installer must have seen: the
 /// link's requester grants and network allowlist and, for a package this
 /// install brings (`package`), the grants and the network its manifest
-/// asks for, as `install_*` shows them.
+/// asks for, as `install_*` shows them. What it asks of the host is in `host` ([`Admin::host_of_backup`]).
 fn asks_of(def: &LinkDef, package: Option<&packages::Unpacked>) -> Vec<String> {
     let mut asks = package.map(package_asks).unwrap_or_default();
     match ParamsReach::of(def) {
@@ -1232,7 +1238,8 @@ impl Admin {
             .package
             .as_ref()
             .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
-        let asks = asks_of(&r.def, brings);
+        let mut asks = asks_of(&r.def, brings);
+        asks.extend(self.take_host(&mut r, existing.as_ref()).await?);
         if !asks.is_empty() && !accept {
             return Err(RestoreError::Asks {
                 link: r.def.id.clone(),
@@ -1314,6 +1321,10 @@ impl Admin {
             })
             .map_err(RestoreError::Registry)?;
         }
+        if let (Some(old), Some(host)) = (&existing, &r.def.host) {
+            ctl.set_host(&id, old.host.as_ref(), host, sub)
+                .map_err(RestoreError::SetGrant)?;
+        }
         let mut grants = false;
         for g in &r.def.grants {
             match self.set_grant(&id, &g.path, g.perm, sub) {
@@ -1369,6 +1380,48 @@ impl Admin {
             Err(e) => message.push_str(&format!("; history not restored: {e}")),
         }
         Ok(message)
+    }
+
+    /// Decides what the link of the backup `r` gets of the host, in place of `existing`;
+    /// returns what of it is new, in words.
+    async fn take_host(
+        &self,
+        r: &mut LinkRestore,
+        existing: Option<&LinkDef>,
+    ) -> Result<Vec<String>, RestoreError> {
+        let ctl = &self.ctl;
+        // what will be enforced, never `host` of the backup's definition
+        r.def.host = Some(self.host_of_backup(r, existing));
+        let package = self.package_of_backup(r);
+        let host = super::host_grants::enforced(&r.def, package.as_ref());
+        // the params are the backup's: its directories are shown by their paths, and none is
+        // one that only the broker reads
+        let (of, params, old) = (host.clone(), r.def.params.clone(), existing.cloned());
+        let new = ctl.looks(move |ctl| {
+            ctl.check_roots(&of, &decode_params(&params))?;
+            Ok(ctl.new_reach(&of, &params, old.as_ref()))
+        });
+        let new = new.await.and_then(|r| r).map_err(RestoreError::Roots)?;
+        r.def.host = Some(host);
+        Ok(new)
+    }
+
+    /// What the link of the backup `r` gets of the host: what its package asks for, with what
+    /// the link `existing` has. Not what the backup says it had.
+    fn host_of_backup(&self, r: &LinkRestore, existing: Option<&LinkDef>) -> HostGrants {
+        let had = existing.map(|o| self.ctl.host_of(o)).unwrap_or_default();
+        match self.package_of_backup(r) {
+            Some(p) => had.with(&crate::official::host_asked(&p)),
+            None => self.ctl.unasked(&r.def.driver, r.def.mode),
+        }
+    }
+
+    /// The package that the link of the backup `r` runs on: the backup's or the one here
+    /// ([`Self::backup_package`] refuses two that differ).
+    fn package_of_backup(&self, r: &LinkRestore) -> Option<PackageDef> {
+        let name = r.def.driver.strip_prefix(packages::DRIVER_PREFIX)?;
+        let of_backup = r.package.as_ref().map(|p| p.def.clone());
+        of_backup.or_else(|| self.ctl.registry().packages.get(name).cloned())
     }
 
     /// The definition of the backup `r`, to be link `id` (`existing` when
@@ -1494,6 +1547,7 @@ impl Admin {
                 r.def.driver.clone(),
                 Some(r.def.mode),
                 params,
+                HostAsk::Given(r.def.host.clone().unwrap_or_default()),
                 sub,
             )
             .await
@@ -1805,6 +1859,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }))
         .unwrap();
         ctl.secrets.set("l1", "password", b"pw-123456").unwrap();
@@ -1921,6 +1976,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }))
         .unwrap();
         let store_key = wyrm_link_sdk::driver::persist::STORE_KEY;
@@ -2062,6 +2118,7 @@ mod tests {
             display: None,
             granted: None,
             log_level: None,
+            host: None,
             grants: vec![crate::registry::LinkGrant::new(
                 "wy/{site}/downstream/plc",
                 Perm::Write,
@@ -2078,6 +2135,7 @@ mod tests {
         let plain = LinkDef {
             params: encode_params(&Value::Map(BTreeMap::new())).unwrap(),
             grants: Vec::new(),
+            host: None,
             ..def
         };
         assert!(asks_of(&plain, None).is_empty());
@@ -2140,6 +2198,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         };
         assert_eq!(
             asks_of(&def, Some(&p)),
@@ -2264,6 +2323,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }))
         .unwrap();
         let store_key = wyrm_link_sdk::driver::persist::STORE_KEY;
@@ -2335,6 +2395,151 @@ mod tests {
         h.stop().await;
     }
 
+    /// A backup says where a link's directories are, not the person who restores it: each new
+    /// one is shown by its path and needs `accept`, one that only the broker reads is refused.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_directories_of_a_restored_link_are_shown() {
+        use wyrm_link_sdk::TestHarness;
+        let ctl = super::super::tests::control_hosted("restore-roots", Arc::new(OneDriver));
+        let d = ctl.cfg.data_dir.clone();
+        let params = |dir: &Path| {
+            let text = Value::Str(dir.display().to_string());
+            encode_params(&Value::Map(BTreeMap::from([("dirs".to_owned(), text)]))).unwrap()
+        };
+        let base = std::env::temp_dir().join(format!("wyrm-roots-{}", std::process::id()));
+        let (here, more) = (base.join("here"), base.join("more"));
+        let package = |name: &str, param: &str| {
+            let m = serde_json::json!({
+                "name": name, "version": "9.0.0", "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
+                "kind": "process", "entries": { packages::platform(): "bin/run" },
+                "host": { "paths_param": param },
+            });
+            let zip = packages::testkit::zip_of(&[
+                (packages::MANIFEST, m.to_string().as_bytes(), 0o644),
+                ("bin/run", b"x", 0o755),
+            ])
+            .unwrap();
+            let root = ctl.packages_root();
+            let unpacked = packages::unpack(&zip, &root, "zip", 1).unwrap();
+            let p = unpacked.def.clone();
+            unpacked.commit(&root).unwrap();
+            p
+        };
+        let p = package("files", "dirs");
+        ctl.apply(Op::PutPackage(p.clone())).unwrap();
+        ctl.apply(Op::Install(LinkDef {
+            id: "f".into(),
+            driver: "pkg:files".into(),
+            mode: Mode::Process,
+            params: params(&here),
+            token_hash: "h".into(),
+            rev: 1,
+            origin: Origin::Runtime,
+            created: 1,
+            display: None,
+            granted: None,
+            log_level: None,
+            grants: Vec::new(),
+            host: p.host.clone(),
+        }))
+        .unwrap();
+        let set = |dir: &Path| {
+            let op = Op::Update {
+                id: "f".into(),
+                mode: Mode::Process,
+                params: params(dir),
+            };
+            ctl.apply(op).unwrap();
+        };
+        let backup = |dir: &Path| {
+            set(dir);
+            let file = d.join("f.wyrm-link");
+            ctl.link_backup_to("f", &file).unwrap();
+            set(&here);
+            std::fs::read(&file).unwrap()
+        };
+        let h = TestHarness::<Admin>::start_with(
+            super::super::AdminStart {
+                ctl: ctl.clone(),
+                embedded: Default::default(),
+            },
+            |c| {
+                c.root = Some("wy/s/sys".into());
+                c.open_actions = vec!["hello".into(), "enroll".into()];
+                c.overlays = false;
+                c.audit = false;
+            },
+        )
+        .await;
+        let restore = |file: Vec<u8>, id: &'static str, accept: bool| {
+            let h = &h;
+            async move {
+                let args = Value::Map(BTreeMap::from([
+                    ("file".to_owned(), Value::Bytes(file)),
+                    ("id".to_owned(), Value::Str(id.to_owned())),
+                    ("accept".to_owned(), Value::Bool(accept)),
+                ]));
+                let r = h
+                    .invoke("links", "install_backup", args, Some(h.ptok(Perm::Config)))
+                    .await;
+                match r.first().and_then(|r| r.value()) {
+                    Some(Value::Map(m)) => match (m.get("success"), m.get("message")) {
+                        (Some(Value::Bool(ok)), Some(Value::Str(text))) => (*ok, text.clone()),
+                        other => panic!("{other:?}"),
+                    },
+                    other => panic!("no answer: {other:?}"),
+                }
+            }
+        };
+        let shown = crate::isolation::resolved(&more).display().to_string();
+        let file = backup(&more);
+        // over the link that is here, which reaches another directory, and as a new link
+        for id in ["f", "g"] {
+            let (ok, m) = restore(file.clone(), id, false).await;
+            assert!(!ok && m.contains(&shown), "{id}: {m}");
+        }
+        assert_eq!(ctl.registry().links["f"].params, params(&here));
+        assert!(!ctl.registry().links.contains_key("g"));
+        // accepted: not for the directory any more
+        let (_, m) = restore(file, "f", true).await;
+        assert_eq!(ctl.registry().links["f"].params, params(&more), "{m}");
+        set(&here);
+        // one inside what the link reaches already is nothing new
+        let (_, m) = restore(backup(&here.join("sub")), "f", false).await;
+        assert_eq!(
+            ctl.registry().links["f"].params,
+            params(&here.join("sub")),
+            "{m}"
+        );
+        // a link that ran in the broker, whose driver is a package here: its definition says
+        // that it has nothing of the host, the package gives it the directory
+        let text = Value::Str(more.display().to_string());
+        let built_in = LinkDef {
+            id: "old".into(),
+            driver: "localfs".into(),
+            mode: Mode::Embedded,
+            params: encode_params(&Value::Map([("allowed_roots".to_owned(), text)].into()))
+                .unwrap(),
+            token_hash: String::new(),
+            host: Some(HostGrants::default()),
+            ..ctl.registry().links["f"].clone()
+        };
+        ctl.apply(Op::Install(built_in)).unwrap();
+        let path = d.join("old.wyrm-link");
+        ctl.link_backup_to("old", &path).unwrap();
+        let file = std::fs::read(&path).unwrap();
+        ctl.apply(Op::PutPackage(package("localfs", "allowed_roots")))
+            .unwrap();
+        let (ok, m) = restore(file, "new", false).await;
+        assert!(!ok && m.contains(&shown), "{m}");
+        // never one that only the broker reads
+        set(&here);
+        let (ok, m) = restore(backup(&d.join("pki")), "f", true).await;
+        assert!(!ok && m.contains("only the broker reads"), "{m}");
+        assert_eq!(ctl.registry().links["f"].params, params(&here));
+        h.stop().await;
+    }
+
     /// A link that has a certificate is not removed by the broker on its own:
     /// its id would be retired with it (`Registry`, `Op::Remove`).
     #[test]
@@ -2352,6 +2557,7 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         };
         assert!(kept_with_its_id(&def(Mode::Embedded, "")).is_none());
         assert!(matches!(

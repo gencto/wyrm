@@ -589,6 +589,7 @@ fn tls_files_of_site_ca() {
 /// its fields.
 const CONFIG_STRUCTS: &[(&str, &str)] = &[
     ("Config", ""),
+    ("LinkIsolationSection", "link_isolation"),
     ("BackupsSection", "backups"),
     ("AlarmSection", "alarm"),
     ("DqlSection", "dql"),
@@ -672,6 +673,7 @@ fn a_credential_in_the_update_channel_is_never_in_the_config_copy() {
 fn every_text_field_of_the_config_is_shown_or_masked_on_purpose() {
     let sources = [
         include_str!("config.rs"),
+        include_str!("isolation.rs"),
         include_str!("sections.rs"),
         include_str!("standby.rs"),
         include_str!("update.rs"),
@@ -723,12 +725,19 @@ fn every_text_field_of_the_config_is_shown_or_masked_on_purpose() {
                 "{path} ({ty}) holds text: add it to CONFIG_SHOWN (it never holds a secret) \
                      or to CONFIG_MASKED"
             );
+            // the texts under the names of a map
+            let values = format!("{path}.*");
+            if ty.contains("BTreeMap<String,") && listed(&values) {
+                found.insert(values);
+            }
             found.insert(path);
         }
     }
     // the one enum with fields: an entry of `backups.send_links`
-    let sections = sources[1];
-    let entry = &sections[sections.find("pub enum SendLinkEntry {").unwrap()..];
+    let sections = sources
+        .iter()
+        .find_map(|s| Some(&s[s.find("pub enum SendLinkEntry {")?..]));
+    let entry = sections.unwrap();
     let entry = &entry[..entry.find("\n}").unwrap()];
     let inner: Vec<&str> = entry
         .lines()

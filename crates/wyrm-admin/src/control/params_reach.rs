@@ -64,6 +64,38 @@ impl ParamsReach {
     }
 }
 
+/// Package `name` of `restored`, the registry of a backup, is the code that runs `here`: the
+/// same record, and not one of `changed`, whose files the backup replaces.
+fn same_package(
+    name: &str,
+    restored: &Registry,
+    here: &Registry,
+    changed: &BTreeSet<String>,
+) -> bool {
+    let of = |r: &Registry| {
+        r.packages
+            .get(name)
+            .map(|p| (p.version.clone(), p.kind, p.entry.clone(), p.args.clone()))
+    };
+    !changed.contains(name) && of(restored) == of(here)
+}
+
+/// The link `here` whose rights link `def` of `restored` may count as accepted: the same id,
+/// driver and code. What another code was given, this one was not.
+pub(super) fn held<'a>(
+    def: &LinkDef,
+    restored: &Registry,
+    here: &'a Registry,
+    changed: &BTreeSet<String>,
+) -> Option<&'a LinkDef> {
+    let old = here.links.get(&def.id)?;
+    let same = def
+        .driver
+        .strip_prefix(packages::DRIVER_PREFIX)
+        .is_none_or(|p| same_package(p, restored, here, changed));
+    (old.driver == def.driver && same).then_some(old)
+}
+
 /// What the links of `restored`, the registry of a broker backup, may do that the links here
 /// (`here`) with the same id and driver may not, in words: grants, network entries, serial ports.
 /// The backup says it itself, so a person must see it. What a link has here was given to the code
@@ -74,24 +106,11 @@ pub(super) fn opened_by(
     here: &Registry,
     changed: &BTreeSet<String>,
 ) -> Vec<String> {
-    let same_package = |name: &str| {
-        let of = |r: &Registry| {
-            r.packages
-                .get(name)
-                .map(|p| (p.version.clone(), p.kind, p.entry.clone(), p.args.clone()))
-        };
-        !changed.contains(name) && of(restored) == of(here)
-    };
+    let same_package = |name: &str| same_package(name, restored, here, changed);
     let mut asks = Vec::new();
     for (id, def) in &restored.links {
         let new = ParamsReach::of(def);
-        let old = here.links.get(id).filter(|l| {
-            l.driver == def.driver
-                && def
-                    .driver
-                    .strip_prefix(packages::DRIVER_PREFIX)
-                    .is_none_or(same_package)
-        });
+        let old = held(def, restored, here, changed);
         let old_reach = old.and_then(|l| ParamsReach::of(l).ok());
         // params that cannot be read do not say whose code it is
         let same_code = match (&new, &old_reach) {
@@ -160,6 +179,7 @@ mod tests {
             display: None,
             granted: None,
             log_level: None,
+            host: None,
             grants: Vec::new(),
         }
     }
@@ -228,6 +248,8 @@ mod tests {
             state: 1,
             previous: None,
             last_update: None,
+            host: Default::default(),
+            official: false,
         };
         let reg = |driver: &str, component: &str, version: &str| {
             let mut d = def(

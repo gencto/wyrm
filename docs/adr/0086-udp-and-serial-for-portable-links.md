@@ -791,6 +791,16 @@ told from an echo, so `echo` is wrong for an adapter without one.
 - `Event::Value` of an engine is `Event::Values`, and `GuestHost` has a type parameter.
 - `install_backup` and `restore_apply` ask for `accept` in more cases (the last row above).
 
+**Process packages** (ADR 0085). A portable app that runs as a process opens its ports in its own
+process, so its package needs `host.serial_ports` beside `capabilities.serial`: the first opens `/dev` to
+the process, the second says how many named ports the app has. The broker opens the ports of a component,
+which needs no `host`.
+
+**One gate for a restore.** `Control::new_reach_of` shows what the links of a backup open and the links
+here do not: the host (ADR 0085), grants, network and serial ports. All of it counts as had only by the
+same link with the same driver, package version and files. A backup of the packages alone is refused when
+it has other files for a version that is installed here.
+
 **Known limits.** Values of a subscription that the app ends inside `on_values` are still in that call.
 Closing a watched handle waits until its copy is closed: microseconds, at most 1 s when the runtime
 hangs.

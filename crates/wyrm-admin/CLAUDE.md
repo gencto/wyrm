@@ -32,6 +32,18 @@ Undeclaring is dear: `Resource::clean` goes through the matches of every wildcar
 
 `control/providers.rs`: `settle` may outlive its router (`quiesce` waits 180 s at most). What it changed is in `Control::unbuilt` with its time, and `bring_and` of whichever router is up asks for the rebuild. A version that replaces another stops its links for the restore points when the store format changes, those in the broker too (`Control::embedded`); the rebuild starts these again. An install that fails after that point is remembered with its file's hash (`failed_installs`) and not repeated.
 
+## ADR 0085, a process link reaches only its own files
+
+- `isolation` makes the `Policy` (rules only allow, a rule holds the inode, so rules name directories where the broker replaces files); `wyrmd link-exec` puts it on itself. `supervisor::Hold::prepare` runs before **every** start, also after a crash: it empties `links/<id>/tmp`, copies `ca.pem`, makes the policy. Exit 78 of the launcher is `Failed` at once, any other end is a crash.
+- `host_grants::enforced` is the one answer to what a link has of the host, for the policy and for each text a person accepts. A new way to change a link's params or package goes through `check_roots` and `new_reach`.
+- Who decides a grant is in `HostAsk` and `PackageSource { trust }`; `LinkDef.host: None` means not decided and is only seen before `decide_host_grants` of the first start.
+- A link's paths are resolved before they reach it (`proc_spec`): a relative or symlinked path would miss its rule.
+- A path that a person named is looked at only through `isolation::look` (a mount may never answer: 2 s, one thread a path), and from the runtime inside `Control::looks`. `Hold::prepare` has a thread of its own, one a link at a time (`Held::alone`); nothing may wait for it without a limit.
+- The files of something removed leave their place under the store's lock (`Control::apply_and_set_aside`, a rename into `data_dir/.trash`) and are deleted by a detached thread (`Control::empty`); after the state change come the revocation, the audit record and the rebuild, with no `await` before them.
+- Whatever makes a link of an id takes `Control::new_link(id)` before it looks the id up and writes into `links/<id>`, and keeps it until the entry is in the registry; a second one answers `busy`. It is not `claim_link`: a restore holds that one while it installs.
+- What a loop reads of the registry comes from `Control::snapshot` (one `Arc` until the next `apply`), never from `registry()`, which copies all of it.
+- The memory of the broker is not readable for its user (`cli::link_exec::keep_memory_private`, run path only): nothing here may read `/proc/self/environ`.
+
 ## What the params of a link open
 
-`control/params_reach.rs` (ADR 0086) is the one reader of the network lists and serial ports in `LinkDef::params`, for `sys/links/<id>`, `install_backup` and the broker restore (`opened_by`: also the grants; a link counts as here already only with the same package, version and files, since its rights were given to that code). A new place where a runtime reads such a list goes there.
+`control/params_reach.rs` (ADR 0086) is the one reader of the network lists and serial ports in `LinkDef::params`, for `sys/links/<id>`, `install_backup` and the broker restore (`opened_by`: also the grants; a link counts as here already only with the same package, version and files, since its rights were given to that code). A new place where a runtime reads such a list goes there. `Control::new_reach_of` is the one consent gate of a broker restore: it joins `opened_by` with the host grants of `host_grants::new_reach` (ADR 0085), over the registry of the backup before its claims are taken out, when the files of its packages are checked.

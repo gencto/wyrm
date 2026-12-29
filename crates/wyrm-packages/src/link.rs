@@ -3,6 +3,7 @@
 use minicbor::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 use wyrm_core::keyspace::{self, validate_segment};
+pub use wyrm_link_sdk::package::HostGrants;
 
 /// Why a name is no link id. The text is shown as it is by many callers, in
 /// this crate and outside it (`wyrmd.json5` errors, package manifests,

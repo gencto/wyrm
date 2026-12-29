@@ -190,6 +190,7 @@ pub fn wrap_component(name: &str, wasm: &[u8]) -> Result<Vec<u8>, PackageError> 
     }
     let sha = wyrm_core::hex::sha256_hex(wasm);
     let manifest = Manifest {
+        host: None,
         state: None,
         reads_state: None,
         name: name.to_owned(),
@@ -574,6 +575,8 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
             state: wyrm_link_sdk::package::DEFAULT_STATE,
             previous: None,
             last_update: None,
+            host: None,
+            official: false,
         },
         app: None,
         note: None,
@@ -672,6 +675,7 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
             .requester
             .push(crate::link::LinkGrant::new(g.path.clone(), level));
     }
+    out.def.host = m.host.clone();
     out.def.state = m.state();
     out.reads_state = m.reads_state();
     out.def.name = m.name;
@@ -736,6 +740,8 @@ mod tests {
             state: 1,
             previous: None,
             last_update: None,
+            host: None,
+            official: false,
         };
         let mut a = def("a", "1.1.0");
         a.previous = Some(Box::new(crate::def::PreviousDef {

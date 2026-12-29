@@ -57,6 +57,8 @@ name = "modbus"
 description = "Modbus TCP and RTU (over TCP or serial) devices: FC1-4 batched reads, FC5/6/15/16/22 writes; slave mode serving the tree (TCP, serial RTU)"
 bin = "wyrm-link-modbus"
 features = ["process"]
+# what it needs of the host beyond its own directory (ADR 0085)
+host = { serial_ports = true, listen = true }
 
 [lints]
 workspace = true

@@ -74,6 +74,12 @@ pub struct LinkDef {
     #[cbor(default)]
     #[serde(default)]
     pub grants: Vec<LinkGrant>,
+    /// What its process reaches on the host beyond its own directory (ADR 0085). `None`:
+    /// nobody decided yet, a link from before ([`crate::Control`] decides once, at a start).
+    #[n(12)]
+    #[cbor(default)]
+    #[serde(default)]
+    pub host: Option<HostGrants>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -405,6 +411,18 @@ pub enum Op {
         /// Of the link's token; empty for an embedded link.
         #[n(3)]
         token_hash: String,
+        /// What it gets of the host as a link of the package (ADR 0085), beside what it has.
+        #[n(4)]
+        #[cbor(default)]
+        host: Option<HostGrants>,
+    },
+    /// What the process of link `id` reaches on the host (ADR 0085), all of it.
+    #[n(43)]
+    SetHostGrants {
+        #[n(0)]
+        id: String,
+        #[n(1)]
+        host: HostGrants,
     },
 }
 
@@ -956,6 +974,7 @@ impl Registry {
         package: &str,
         mode: Mode,
         token_hash: &str,
+        host: Option<&HostGrants>,
     ) -> Result<(), String> {
         let p = self
             .packages
@@ -971,9 +990,26 @@ impl Registry {
             .links
             .get_mut(id)
             .ok_or_else(|| format!("no link {id}"))?;
+        // for a driver of a build `host` never counted: it is not the package's either
+        if !def.driver.starts_with(crate::packages::DRIVER_PREFIX) {
+            def.host = None;
+        }
         def.driver = format!("{}{package}", crate::packages::DRIVER_PREFIX);
         def.mode = mode;
         token_hash.clone_into(&mut def.token_hash);
+        if let Some(more) = host {
+            def.host = Some(def.host.take().unwrap_or_default().with(more));
+        }
+        Ok(())
+    }
+
+    /// `Op::SetHostGrants`: what the link `id` has of the host from now on.
+    fn set_host_grants(&mut self, id: &str, host: &HostGrants) -> Result<(), String> {
+        let def = self
+            .links
+            .get_mut(id)
+            .ok_or_else(|| format!("no link {id}"))?;
+        def.host = Some(host.clone());
         Ok(())
     }
 
@@ -1541,8 +1577,9 @@ impl wyrm_state::State for Registry {
     // 20: `PackageDef::{state, previous, last_update}` (ADR 0048);
     // 21: `PeerDef::allow_flow_config`, `flow_config_signers` (ADR 0075);
     // 22: `stopped`; 23: `SetLinkPackage` (ADR 0083): an older build does not have the
-    // package's driver name of such a link, so an update back restores its own registry
-    const SCHEMA: u32 = 23;
+    // package's driver name of such a link, so an update back restores its own registry;
+    // 24: `LinkDef::host`, `PackageDef::{host, official}` (ADR 0085)
+    const SCHEMA: u32 = 24;
     type Op = Op;
 
     fn apply(&mut self, op: &Op) -> Result<(), String> {
@@ -1624,7 +1661,9 @@ impl wyrm_state::State for Registry {
                 package,
                 mode,
                 token_hash,
-            } => self.set_link_package(id, package, *mode, token_hash)?,
+                host,
+            } => self.set_link_package(id, package, *mode, token_hash, host.as_ref())?,
+            Op::SetHostGrants { id, host } => self.set_host_grants(id, host)?,
             Op::SetLinkStopped { id, stopped } => self.set_link_stopped(id, *stopped)?,
             Op::SetLogLevel { link, level } => self.set_log_level(link.as_deref(), *level)?,
             Op::PutPackage(def) => {
@@ -1815,7 +1854,44 @@ mod tests {
             granted: None,
             log_level: None,
             grants: Vec::new(),
+            host: None,
         }
+    }
+
+    /// Records written before the grants of the host (SCHEMA 23): nothing is decided in them.
+    #[test]
+    fn records_without_host_grants_are_read() {
+        #[derive(Encode)]
+        enum Before {
+            #[n(42)]
+            SetLinkPackage {
+                #[n(0)]
+                id: String,
+                #[n(1)]
+                package: String,
+                #[n(2)]
+                mode: Mode,
+                #[n(3)]
+                token_hash: String,
+            },
+        }
+        let old = Before::SetLinkPackage {
+            id: "l1".into(),
+            package: "p".into(),
+            mode: Mode::Process,
+            token_hash: "h".into(),
+        };
+        let op: Op = minicbor::decode(&minicbor::to_vec(&old).unwrap()).unwrap();
+        assert!(matches!(op, Op::SetLinkPackage { host: None, .. }));
+        // a link as it was: the same array without its last field
+        let def = def("l1", Mode::Process);
+        let bytes = minicbor::to_vec(&def).unwrap();
+        assert_eq!(
+            (bytes[0], bytes.last()),
+            (0x8c, Some(&0x80)),
+            "no `host` written"
+        );
+        assert_eq!(minicbor::decode::<LinkDef>(&bytes).unwrap().host, None);
     }
 
     /// The mark of a stopped link needs a link and goes with it: a new link of the same id
