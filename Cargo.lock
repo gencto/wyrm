@@ -8277,6 +8277,7 @@ dependencies = [
  "wit-parser 0.263.0",
  "wyrm-core",
  "wyrm-link-api",
+ "wyrm-malloc",
 ]
 
 [[package]]

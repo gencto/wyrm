@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{debug, info};
 use wyrm_core::meta::{ActionResult, Writable};
-use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Value};
+use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Status, Value};
 use wyrm_link_sdk::params::narrow;
 use wyrm_link_sdk::{
     now_us, Args, Caller, Fields, FromParams, Link, LinkCtx, LinkError, PointPublisher, ReplySink,
@@ -17,8 +17,7 @@ use wyrm_link_sdk::{
 /// `count`.
 #[derive(Args)]
 struct Count {
-    #[param(max = 1_000_000)]
-    n: u64,
+    n: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -188,6 +187,15 @@ impl Link for Mock {
             }
             "count" => {
                 let Count { n } = Count::decode(args)?;
+                let n = match wyrm_core::value::whole(n).map(u64::try_from) {
+                    Ok(Ok(n)) if n <= 1_000_000 => n,
+                    Ok(Ok(_) | Err(_)) | Err(_) => {
+                        return Err(LinkError::new(
+                            Status::OutOfRange,
+                            "n must be a whole number 0..=1000000",
+                        ))
+                    }
+                };
                 tokio::spawn(async move {
                     for i in 0..n {
                         if out.reply(i).await.is_err() {

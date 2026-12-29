@@ -1,6 +1,10 @@
 //! `#[derive(Params)]` and `#[derive(ParamEnum)]` for
 //! `wyrm_link_sdk::driver::params` (ADR 0004).
 //!
+//! `DriverParams` and `DriverParamEnum` are the same for a crate on `wyrm-driver-api`, which has no
+//! `wyrm-link-sdk` (a driver with a component form, ADR 0086); it re-exports them as `Params` and
+//! `ParamEnum`.
+//!
 //! Field attributes: `#[param(default = <lit>, min = <num>, max = <num>,
 //! secret, dest, desc = "...", display = "...", placeholder = "...",
 //! editor = "...", name = "...", enum)]` (`dest`: a field that says where

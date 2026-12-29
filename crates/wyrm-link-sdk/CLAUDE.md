@@ -35,3 +35,7 @@ Ids (2026-12-28): Zenoh 1.10 numbers a session's `declare_keyexpr`, subscribers 
 ## Host grants (ADR 0085)
 
 `package::HostGrants` (`host` of `wyrm-link.json`): the one type for the manifest, the list of official links and the registry (its CBOR keys are on disk). `beyond` is what is new to a person, `with` a union in which the newer `paths_param` counts.
+
+## The driver as an object (ADR 0086)
+
+The trait `Driver`, `Params`, the branches and `LinkError` are in `wyrm-driver-api`; the SDK re-exports them under their old paths, and a native link uses those. `driver::erased` is the driver without its types, public for one user: the shim of `links/wasm`. `DynFramework` starts the framework on such an object. `Lvl::prepare` sees all configs of a level before a load parses them one by one, `settle` ends it; native levels do nothing there. `Erased::has_background` makes the owner wait on `arrivals` also for a connection that does not listen.

@@ -1,4 +1,5 @@
-//! One setting of glibc's allocator, made at the start of a process.
+//! Two calls to glibc's allocator: a setting made at the start of a process, and a trim after
+//! work that freed much.
 //!
 //! glibc maps a large buffer by itself and unmaps it when it is freed, but it learns: the
 //! first such free raises the size from which it does so, up to 32 MiB, and from then on a
@@ -9,28 +10,54 @@
 //!
 //! Other C libraries do not learn, so nothing is set there.
 
-/// From this size a buffer is a mapping of its own: glibc's own first value.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-const LARGE: libc::c_int = 128 << 10;
-
-/// A freed buffer of 128 KiB or more goes back to the system, for the whole life of the
-/// process. `false`: the allocator refused it, and works as it did.
+/// The two calls, which have no safe wrapper.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[allow(
     unsafe_code,
-    reason = "`mallopt` has no safe wrapper; docs/rust-rules.md rule 2 lists it"
+    reason = "calls into glibc; docs/rust-rules.md rule 2 lists them"
 )]
-pub fn return_large_buffers() -> bool {
-    // SAFETY: `mallopt` takes two integers, no pointer. glibc takes the lock of its main arena
-    // for the change (`__libc_mallopt`), so another thread that allocates meanwhile sees the
-    // old value or the new one, and both are valid.
-    unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, LARGE) == 1 }
+mod glibc {
+    /// From this size a buffer is a mapping of its own: glibc's own first value.
+    const LARGE: libc::c_int = 128 << 10;
+
+    pub(super) fn fix_mmap_threshold() -> bool {
+        // SAFETY: `mallopt` takes two integers, no pointer. glibc takes the lock of its main
+        // arena for the change (`__libc_mallopt`), so another thread that allocates meanwhile
+        // sees the old value or the new one, and both are valid.
+        unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, LARGE) == 1 }
+    }
+
+    pub(super) fn trim() -> bool {
+        // SAFETY: `malloc_trim` takes an integer, no pointer, and touches only memory that is
+        // free. It holds the lock of an arena while it works on it (`__malloc_trim`).
+        unsafe { libc::malloc_trim(0) == 1 }
+    }
 }
 
-/// Nothing to set in this C library.
+/// Other C libraries do not learn a size and have no call that trims.
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+mod glibc {
+    pub(super) fn fix_mmap_threshold() -> bool {
+        true
+    }
+
+    pub(super) fn trim() -> bool {
+        false
+    }
+}
+
+/// A freed buffer of 128 KiB or more goes back to the system, for the whole life of the
+/// process. `false`: the allocator refused it, and works as it did.
 pub fn return_large_buffers() -> bool {
-    true
+    glibc::fix_mmap_threshold()
+}
+
+/// The free pages of every arena go back to the system. For after a job that took many small
+/// buffers and freed them, as the compile of a component does: some megabytes that the arenas
+/// would keep. It walks all arenas and takes the lock of each in turn, so it is not for a hot
+/// path. `false`: there was nothing to give back.
+pub fn return_free_pages() -> bool {
+    glibc::trim()
 }
 
 #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
@@ -49,6 +76,19 @@ mod tests {
             .trim()
             .parse()
             .unwrap()
+    }
+
+    #[test]
+    fn free_pages_go_back() {
+        let small: Vec<Vec<u8>> = (0..64 << 10).map(|_| vec![1u8; 512]).collect();
+        // the last one stays, so the top of the heap does not shrink by itself
+        let last = vec![1u8; 512];
+        let full = anonymous();
+        drop(std::hint::black_box(small));
+        assert!(return_free_pages());
+        let given = full.saturating_sub(anonymous());
+        std::hint::black_box(&last);
+        assert!(given > 24 << 10, "{given} KiB given back");
     }
 
     #[test]

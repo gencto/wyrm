@@ -10,10 +10,14 @@
 //! ```
 //!
 //! It needs the two files and nothing else, so for a board copy them there and run
-//! `./driver_boundary --component wyrm_link_mock.wasm`. `--secs <n>` is the length of a CPU
-//! window (10), `--runs <n>` the runs of
-//! each case, of which the table has the median (3), `--only <word>` runs the cases whose name has the word. Each case runs in a
-//! process of its own and prints one `PERF` line; the table with the ratios comes last.
+//! `./driver_boundary --component wyrm_link_mock.wasm`. How to build it for a board is in
+//! ADR 0086, "Step 2 as built".
+//!
+//! - `--secs <n>`: the length of a CPU window (10).
+//! - `--runs <n>`: the runs of each case; the table has the median of each figure (3).
+//! - `--only <word>`: only the cases whose name has the word.
+//!
+//! Each run is a process of its own and prints one `PERF` line; the table comes last.
 
 #![allow(
     clippy::unwrap_used,
@@ -164,6 +168,14 @@ fn cases() -> Vec<Case> {
 
 // ---------- a case, in a process of its own ----------
 
+/// The part of the private memory that no file backs, bytes (Linux only). The rest is pages of
+/// the program that only this process has mapped, which the system may drop.
+fn anonymous() -> Option<u64> {
+    let s = std::fs::read_to_string("/proc/self/smaps_rollup").ok()?;
+    let line = s.lines().find(|l| l.starts_with("Anonymous:"))?;
+    Some(line.split_whitespace().nth(1)?.parse::<u64>().ok()? * 1024)
+}
+
 /// Private memory of this process, bytes.
 fn private() -> Option<u64> {
     if let Ok(s) = std::fs::read_to_string("/proc/self/smaps_rollup") {
@@ -266,8 +278,10 @@ async fn run<L: Link>(
         }
         What::Memory | What::Shared => {
             tokio::time::sleep(Duration::from_secs(5)).await;
-            let p = private().map_or(f64::NAN, |b| b as f64 / 1_048_576.0);
-            perf.rss(Usage::read().rss_bytes).num("private_mib", p)
+            let mib = |b: Option<u64>| b.map_or(f64::NAN, |b| b as f64 / 1_048_576.0);
+            perf.rss(Usage::read().rss_bytes)
+                .num("private_mib", mib(private()))
+                .num("anon_mib", mib(anonymous()))
         }
         What::Start | What::Tree => {
             let used = Usage::read();
@@ -494,7 +508,8 @@ fn table(names: &[(Case, String)], got: &BTreeMap<String, BTreeMap<String, f64>>
                 row(&format!("{name} p99 us"), both(name, "p99_us"));
             }
             What::Memory | What::Shared => {
-                row(&format!("{name} private MiB"), both(name, "private_mib"))
+                row(&format!("{name} private MiB"), both(name, "private_mib"));
+                row(&format!("{name} anonymous MiB"), both(name, "anon_mib"));
             }
             What::Start | What::Tree => {
                 for col in ["start_ms", "first_value_ms", "cpu_ms", "peak_rss_mib"] {

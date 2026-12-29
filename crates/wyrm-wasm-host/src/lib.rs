@@ -608,7 +608,10 @@ impl Host {
             None => {
                 self.compiles
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                Component::new(&self.engine, bytes).map_err(|e| Error::Invalid(format!("{e:#}")))?
+                let made = Component::new(&self.engine, bytes);
+                // the compiler freed megabytes of small buffers, which glibc would keep
+                wyrm_malloc::return_free_pages();
+                made.map_err(|e| Error::Invalid(format!("{e:#}")))?
             }
         };
         if let Some((name, _)) = component

@@ -8,3 +8,4 @@ Detail for this directory; the root `CLAUDE.md` holds the rules of the whole rep
 - Feature `testkit`: `packages::testkit::zip_of`.
 - `capabilities.serial` is a number, never a path (ADR 0086). `wasm_world` refuses a component that imports `wyrm:io/serial` when the manifest asks for none; that is in `unpack`, so it holds for installs, updates and backups.
 - Host grants (ADR 0085): `PackageDef.host` is what the manifest asks for, `PackageDef.official` says that the bytes are the project's (the official index, or beside the binary), never the name alone. `official::host_asked` is what a package asks; `host_unasked` what it gets with no person there. An official name without `host` (packed before) asks what the compiled list names.
+- A component of world `wyrm:driver@0.1.0` (ADR 0086) has capabilities as an app has, but no store (`Unpacked::link_params`). `wasm_world` refuses one that imports what the host does not serve.
