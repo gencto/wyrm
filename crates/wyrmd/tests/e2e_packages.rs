@@ -2500,3 +2500,244 @@ async fn a_framework_driver_installs_runs_and_updates() {
     polled("the tree is there and polls after the update").await;
     env.stop().await;
 }
+
+/// ADR 0086: `use_package` puts a link on the other form of its driver and back. Its id, tree,
+/// grants and sealed passwords stay; the component sends nowhere until its `net` lets it reach
+/// loopback.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_goes_from_process_to_component_and_back() {
+    use wyrm_link_snmp::{ber, sim};
+    let Some(component) = component_with("wyrm-link-snmp", &["--no-default-features"]) else {
+        eprintln!("SKIP a_link_goes_from_process_to_component: no wasm32-unknown-unknown target");
+        return;
+    };
+    let map = |kv: &[(&str, Value)]| {
+        Value::Map(
+            kv.iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        )
+    };
+    let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
+    let oid = ber::Oid(vec![1, 3, 6, 1, 4, 1, 64999, 9, 0]);
+    let tell = |n: u32| {
+        let object = sim::Object {
+            value: ber::SnmpValue::Gauge32(n),
+            writable: false,
+        };
+        agent.lock().unwrap().mib.insert(oid.clone(), object);
+    };
+    let env = Env::start("useform", "").await;
+    let c = env.client().await.with_timeout(Duration::from_secs(60));
+    let zip = driver_package_with("snmp", "1.0.0", "SNMP as a process", "snmp", None);
+    let (ok, msg) = install_zip(&c, "s1", zip).await;
+    assert!(ok, "{msg}");
+    let root = format!("wy/{SITE}/downstream/s1");
+    let call = |path: String, action: &'static str, args: Value| {
+        let c = &c;
+        async move {
+            eventually(action, 30, || {
+                let (args, path) = (args.clone(), path.clone());
+                async move {
+                    let r = c.invoke_one(&path, action, args).await;
+                    r.inspect_err(|e| eprintln!("{path} {action}: {e}")).ok()
+                }
+            })
+            .await
+        }
+    };
+    let conn = map(&[
+        ("name", "c1".into()),
+        ("host", "127.0.0.1".into()),
+        ("port", Value::UInt(addr.port().into())),
+        ("user", "sha256user".into()),
+        ("auth_protocol", "sha256".into()),
+        ("auth_passphrase", "sha256user-pass".into()),
+        ("priv_protocol", "aes128".into()),
+        ("priv_passphrase", "sha256user-pass".into()),
+    ]);
+    call(root.clone(), "add_snmp_v3", conn).await;
+    let dev = map(&[("name", "d1".into())]);
+    call(format!("{root}/c1"), "add_device", dev).await;
+    let point = map(&[
+        ("name", "n".into()),
+        ("oid", oid.to_string().into()),
+        ("conv", "gauge".into()),
+        ("poll_s", Value::Float(0.05)),
+    ]);
+    call(format!("{root}/c1/d1"), "add_point", point).await;
+    let key = format!("{root}/c1/d1/n");
+    let reads = |n: u32, what: &'static str| {
+        tell(n);
+        let (c, key) = (&c, key.clone());
+        async move {
+            eventually(what, 40, || async {
+                let v = last_val(c, &key).await?.as_f64()?;
+                (v == f64::from(n)).then_some(())
+            })
+            .await
+        }
+    };
+    reads(1, "the process reads the agent").await;
+    let node = format!("wy/{SITE}/sys/links/s1");
+    let grant = map(&[
+        ("path", "wy/{site}/storage/x".into()),
+        ("level", "read".into()),
+    ]);
+    // a grant and a new form rebuild the router, and an answer on its way then is lost
+    invoke_rebuilt(&env, &node, "grant", grant).await.unwrap();
+    let was = env.ctl.registry().links["s1"].clone();
+    assert_eq!(was.grants.len(), 1);
+
+    let to = |p: &str| map(&[("package", p.into())]);
+    // not installed, and a package of another driver; the client may still be on its way to the
+    // new router
+    let e = eventually("the new router answers", 40, || async {
+        let r = c.invoke_one(&node, "use_package", to("snmp-wasm")).await;
+        let e = r.unwrap_err();
+        let lost = e.is(wyrm_core::Status::Timeout) || e.is(wyrm_core::Status::Disconnected);
+        (!lost).then_some(e)
+    })
+    .await;
+    assert!(e.to_string().contains("not installed"), "{e}");
+    let e = c.invoke_one(&node, "use_package", to("modbus")).await;
+    assert!(e.unwrap_err().to_string().contains("no other form"));
+    // the package comes with a link of its own, which goes
+    let caps = wyrm_link_sdk::package::Capabilities::default();
+    let zip = echo_app_zip_of_world("snmp-wasm", "1.0.0", &component, caps, "wyrm:driver@0.1.0");
+    let (ok, msg) = install_zip(&c, "other", zip).await;
+    assert!(ok, "{msg}");
+    // who installs it reads where an address is a grant
+    assert!(
+        msg.contains("host of snmp_v3 (udp to the port in port, default 161)"),
+        "{msg}"
+    );
+    let other = format!("wy/{SITE}/sys/links/other");
+    c.invoke_one(&other, "remove", map(&[])).await.unwrap();
+    assert!(!env.ctl.registry().links.contains_key("other"));
+
+    let r = invoke_rebuilt(&env, &node, "use_package", to("snmp-wasm")).await;
+    r.unwrap();
+    let now = env.ctl.registry().links["s1"].clone();
+    assert_eq!(
+        (now.driver.as_str(), now.mode),
+        ("pkg:snmp-wasm", wyrm_admin::Mode::Embedded)
+    );
+    assert_eq!(now.grants, was.grants);
+    // The typed address is loopback, so nothing reaches the agent. The component runs and was
+    // refused: that is said on the connection, and a value of before is not.
+    let refused = format!("{root}/c1/error");
+    eventually("the component is refused its send", 40, || async {
+        let v = last_val(&c, &refused).await?;
+        matches!(&v, Value::Str(s) if s.contains("net list")).then_some(())
+    })
+    .await;
+    let asked = agent.lock().unwrap().requests;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(agent.lock().unwrap().requests, asked);
+    let net = format!("udp:127.0.0.1:{}", addr.port());
+    let params = map(&[("params", map(&[("net", net.as_str().into())]))]);
+    call(node.clone(), "update", params).await;
+    reads(2, "the component reads the agent with the sealed passwords").await;
+
+    let e = c.invoke_one(&node, "use_package", to("snmp")).await;
+    assert!(e.unwrap_err().to_string().contains("no net list"));
+    let back = map(&[("package", "snmp".into()), ("accept", Value::Bool(true))]);
+    let r = invoke_rebuilt(&env, &node, "use_package", back).await;
+    r.unwrap();
+    let back = env.ctl.registry().links["s1"].clone();
+    assert_eq!(
+        (back.driver.as_str(), back.mode),
+        ("pkg:snmp", wyrm_admin::Mode::Process)
+    );
+    assert_eq!(back.grants, was.grants);
+    // nothing of the component is left in its params
+    let params: Value = wyrm_core::codec::from_slice(&back.params).unwrap();
+    assert_eq!(params, map(&[]));
+    reads(3, "the process reads the agent again").await;
+    env.stop().await;
+}
+
+/// ADR 0086: an update that changes nothing but the default of an address asks.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_with_other_default_addresses_asks() {
+    let built = |args: &[&str]| component_with(DRIVER_FIXTURE, args);
+    let (Some(old), Some(new)) = (built(&[]), built(&["--features", "moved"])) else {
+        eprintln!("SKIP an_update_with_other_default_addresses: no wasm32-unknown-unknown target");
+        return;
+    };
+    let env = Env::start("defaults", "").await;
+    let c = env.client().await.with_timeout(Duration::from_secs(60));
+    let zip = |version: &str, component: &[u8]| {
+        let caps = wyrm_link_sdk::package::Capabilities::default();
+        echo_app_zip_of_world("fwdef", version, component, caps, "wyrm:driver@0.1.0")
+    };
+    let (ok, installed) = install_zip(&c, "f1", zip("1.0.0", &old)).await;
+    assert!(ok, "{installed}");
+    let (ok, msg) = install_zip_with(&c, "f1", zip("1.1.0", &new), false).await;
+    assert!(!ok, "{msg}");
+    assert!(msg.contains("spare is 192.0.2.8 at first"), "{msg}");
+    assert_eq!(env.ctl.registry().packages["fwdef"].version, "1.0.0");
+    assert!(
+        installed.contains("spare is 192.0.2.7 at first"),
+        "{installed}"
+    );
+    // the same component again asks for nothing
+    let (ok, msg) = install_zip_with(&c, "f1", zip("1.0.1", &old), false).await;
+    assert!(ok, "{msg}");
+    env.stop().await;
+}
+
+/// ADR 0086: a rollback to a version that takes a param for an address, which the present one does
+/// not, asks: a text may be there that nobody entered as an address.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rollback_to_other_addresses_asks() {
+    let built = |feature: &str| component_with(DRIVER_FIXTURE, &["--features", feature]);
+    let (Some(old), Some(new)) = (built("later"), built("moved")) else {
+        eprintln!("SKIP a_rollback_to_other_addresses_asks: no wasm32-unknown-unknown target");
+        return;
+    };
+    let env = Env::start("backmarks", "").await;
+    let c = env.client().await.with_timeout(Duration::from_secs(60));
+    let zip = |version: &str, component: &[u8]| {
+        let caps = wyrm_link_sdk::package::Capabilities::default();
+        echo_app_zip_of_world("fwback", version, component, caps, "wyrm:driver@0.1.0")
+    };
+    let (ok, msg) = install_zip(&c, "f1", zip("1.0.0", &old)).await;
+    assert!(ok, "{msg}");
+    let (ok, msg) = install_zip(&c, "f1", zip("1.1.0", &new)).await;
+    assert!(ok, "{msg}");
+    eventually("the update ended well", 60, || async {
+        let p = env.ctl.registry().packages["fwback"].clone();
+        (p.last_update?.result.name() == "ok").then_some(())
+    })
+    .await;
+    let node = format!("wy/{SITE}/sys/packages/fwback");
+    let back = |accept: bool| {
+        let args = Value::Map([("accept".to_owned(), Value::Bool(accept))].into());
+        let (c, node) = (&c, &node);
+        // busy until the check of the update has let the package go
+        eventually("rollback", 40, move || {
+            let args = args.clone();
+            async move {
+                match c.invoke_one(node, "rollback", args).await {
+                    Err(e) if e.is(wyrm_core::Status::Busy) => None,
+                    r => Some(format!("{:?}", r.unwrap())),
+                }
+            }
+        })
+    };
+    let said = back(false).await;
+    assert!(
+        said.contains("third") && said.contains("accept: true"),
+        "{said}"
+    );
+    assert_eq!(env.ctl.registry().packages["fwback"].version, "1.1.0");
+    let said = back(true).await;
+    assert_eq!(
+        env.ctl.registry().packages["fwback"].version,
+        "1.0.0",
+        "{said}"
+    );
+    env.stop().await;
+}

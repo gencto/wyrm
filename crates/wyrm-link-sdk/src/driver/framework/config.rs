@@ -69,9 +69,27 @@ pub(super) fn take_kind(
     lvl: &dyn Lvl,
     m: &mut Map,
 ) -> std::result::Result<Option<String>, decode::DecodeError> {
-    match multi_kind(lvl) {
+    take_kind_of(multi_kind(lvl), m)
+}
+
+fn take_kind_of(
+    many: bool,
+    m: &mut Map,
+) -> std::result::Result<Option<String>, decode::DecodeError> {
+    match many {
         true => structural(m, |r| r.opt_with("kind", kind_name)),
         false => Ok(None),
+    }
+}
+
+/// Field of a connection in the stored tree ([`ConnEntry::imported`]).
+pub(super) const IMPORTED: &str = "imported";
+
+/// The mark [`IMPORTED`] taken out of `m`. What is no `false` marks: only the framework writes it.
+pub(super) fn is_imported(m: &mut Map) -> bool {
+    match structural(m, |r| r.opt::<bool>(IMPORTED)) {
+        Ok(v) => v.unwrap_or(false),
+        Err(_) => true,
     }
 }
 
@@ -128,14 +146,46 @@ pub(super) fn multi_kind(lvl: &dyn Lvl) -> bool {
 /// [`Lvl::parse`] takes them: its name for people, the kind given (`""`:
 /// none), and what is the driver's.
 pub fn params_of(lvl: &dyn Lvl, raw: &Value) -> (Option<String>, String, Value) {
+    params_in(multi_kind(lvl), raw)
+}
+
+/// [`params_of`] a level that has several kinds (`many`) or one.
+pub fn params_in(many: bool, raw: &Value) -> (Option<String>, String, Value) {
     // `kind` is structural only on levels with several kinds (their
     // params may not use that name); elsewhere it is a driver param.
     let mut m = map_of(raw);
     // A stored or imported name that is not text is dropped, not fatal.
     let display = take_display(&mut m).ok().flatten().flatten();
     // A stored kind that is not text is dropped too: the first kind is tried.
-    let given = take_kind(lvl, &mut m).ok().flatten().unwrap_or_default();
+    let given = take_kind_of(many, &mut m)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     (display, given, Value::Map(m))
+}
+
+/// The fields of a stored connection that are the framework's, and the rest.
+pub struct ConnFields {
+    pub enabled: bool,
+    /// Its params came with an import, and nobody has entered them since.
+    pub imported: bool,
+    pub devices: Map,
+    /// As [`params_in`] takes them.
+    pub params: Map,
+}
+
+/// The connection `raw` of a tree. `own_mark`: the driver has a param of its own with the name of
+/// the mark `imported`.
+pub fn conn_fields(raw: &Value, own_mark: bool) -> ConnFields {
+    let mut params = map_of(raw);
+    ConnFields {
+        enabled: is_enabled(&mut params),
+        imported: !own_mark && is_imported(&mut params),
+        devices: take(&mut params, "devices")
+            .map(|v| map_of(&v))
+            .unwrap_or_default(),
+        params,
+    }
 }
 
 impl Slot {
@@ -225,6 +275,22 @@ impl Slot {
             m.insert("kind".into(), Value::Str(self.kind.clone()));
         }
         with_display(m, &self.display)
+    }
+
+    /// Take out of `m`, the stored params of a connection, each text that is the default of its
+    /// param and that a version of the driver may take for an entered address
+    /// ([`erased::Erased::stores_defaults`]).
+    pub(super) fn leave_defaults_out(&self, drv: Drv, m: &mut Map) {
+        let texts = !drv.stores_defaults();
+        for s in self.schema() {
+            // a choice too: it is a text in the tree, and one version's choice may be
+            // the next one's address
+            let text = matches!(s.ty, TypeCode::String | TypeCode::Enum);
+            let out = s.reach.is_some() || (texts && text);
+            if out && s.default.is_some() && m.get(s.name) == s.default.as_ref() {
+                m.remove(s.name);
+            }
+        }
     }
 
     /// The params of a branch export: as shown, and each secret that has a

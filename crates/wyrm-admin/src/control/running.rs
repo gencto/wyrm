@@ -250,11 +250,11 @@ async fn join(mut starts: tokio::task::JoinSet<()>) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::control_hosted;
+    use super::super::tests::{control_asking, control_hosted};
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
-    /// Driver `slow` starts when the test lets it (a permit of `go`), `quick` at once.
+    /// Every driver but `quick` starts when the test lets it (a permit of `go`).
     struct Gate {
         go: tokio::sync::Semaphore,
         /// The params of every start asked for.
@@ -282,7 +282,7 @@ mod tests {
             Ok(())
         }
         fn slow_start(&self, driver: &str) -> bool {
-            driver == "slow"
+            driver != "quick"
         }
         fn start(
             &self,
@@ -294,7 +294,7 @@ mod tests {
             let gate = self.0.clone();
             Box::pin(async move {
                 gate.asked.lock().unwrap().push(params);
-                if driver == "slow" {
+                if driver != "quick" {
                     gate.go.acquire().await.unwrap().forget();
                 }
                 gate.up.fetch_add(1, SeqCst);
@@ -331,12 +331,20 @@ mod tests {
 
     /// A broker with the links `defs`, attached.
     async fn attached(name: &str, defs: Vec<LinkDef>) -> Bench {
-        let gate = Arc::new(Gate {
+        let gate = gate();
+        let ctl = control_hosted(name, Arc::new(Slow(gate.clone())));
+        attached_to(ctl, gate, defs).await
+    }
+
+    fn gate() -> Arc<Gate> {
+        Arc::new(Gate {
             go: tokio::sync::Semaphore::new(0),
             asked: Mutex::default(),
             up: AtomicUsize::new(0),
-        });
-        let ctl = control_hosted(name, Arc::new(Slow(gate.clone())));
+        })
+    }
+
+    async fn attached_to(ctl: Arc<Control>, gate: Arc<Gate>, defs: Vec<LinkDef>) -> Bench {
         for d in defs {
             ctl.apply(Op::Install(d)).unwrap();
         }
@@ -579,5 +587,148 @@ mod tests {
         assert_eq!(gate.up.load(SeqCst), 0);
         assert_eq!(gate.asked.lock().unwrap().len(), 1);
         session.close().await.unwrap();
+    }
+
+    /// The two forms of `snmp` are installed, and the link `z` on `driver` still starts.
+    async fn two_forms(
+        name: &str,
+        driver: &str,
+        net: &str,
+    ) -> (Bench, mpsc::UnboundedReceiver<RebuildAsk>) {
+        let gate = gate();
+        let (ctl, asks) = control_asking(name, Arc::new(Slow(gate.clone())));
+        for (name, kind) in [
+            ("snmp", PackageKind::Process),
+            ("snmp-wasm", PackageKind::Wasm),
+        ] {
+            let p = PackageDef {
+                name: name.into(),
+                version: "1.0.0".into(),
+                kind,
+                entry: "run".into(),
+                args: Vec::new(),
+                sha256: String::new(),
+                source: "zip".into(),
+                description: String::new(),
+                installed: 1,
+                requester: Vec::new(),
+                state: 1,
+                previous: None,
+                last_update: None,
+                host: Default::default(),
+                official: false,
+            };
+            let dir = packages::dir(&ctl.packages_root(), &p);
+            std::fs::create_dir_all(&dir).unwrap();
+            let m = serde_json::json!({
+                "name": name, "version": "1.0.0", "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
+                "kind": kind.name(), "entry": "run", "capabilities": { "call_ms": 77 },
+            });
+            std::fs::write(dir.join(packages::MANIFEST), m.to_string()).unwrap();
+            std::fs::write(dir.join("run"), "").unwrap();
+            ctl.apply(Op::PutPackage(p)).unwrap();
+        }
+        let mut z = def("z", driver, 1);
+        z.params = params(net);
+        (attached_to(ctl, gate, vec![z]).await, asks)
+    }
+
+    fn params(net: &str) -> Vec<u8> {
+        encode_params(&Value::Map([("net".to_owned(), net.into())].into())).unwrap()
+    }
+
+    /// `use_package` for the link `z`, which runs until its link has stopped.
+    async fn moves(b: &Bench, package: &str) -> JoinHandle<wyrm_link_sdk::Result<Option<Value>>> {
+        let (admin, package) = (b.admin(), package.to_owned());
+        let accept = true;
+        let asked = tokio::spawn(async move {
+            admin
+                .use_package("z", UsePackage { package, accept }, "t")
+                .await
+        });
+        b.until("the stop is asked", |b| {
+            b.at.embedded.state().unwanted.contains("z")
+        })
+        .await;
+        asked
+    }
+
+    /// The time of the action ends while the link still stops: it goes onto the other form, comes
+    /// up there, and the router is rebuilt for it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_changes_its_form_when_who_asked_gives_up() {
+        let (b, mut asks) = two_forms("form-given-up", "snmp", "").await;
+        let asked = moves(&b, "snmp-wasm").await;
+        asked.abort();
+        assert!(asked.await.unwrap_err().is_cancelled());
+        b.gate.go.add_permits(2);
+        b.until("it runs as the component", |b| {
+            b.up() == 1 && b.at.embedded.state().links.contains_key("z")
+        })
+        .await;
+        assert_eq!(b.ctl.registry().links["z"].driver, "pkg:snmp-wasm");
+        let Some(Value::Map(on)) = b.asked().pop() else {
+            panic!("no params")
+        };
+        assert_eq!(on["call_ms"], Value::UInt(77));
+        let ask = tokio::time::timeout(Duration::from_secs(5), asks.recv()).await;
+        assert!(matches!(ask.unwrap().unwrap().why, Rebuild::Links));
+        b.until("the link is given back", |b| b.ctl.link_busy("z").is_none())
+            .await;
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// While the link stops nothing edits it and nothing updates the package it leaves. An edit
+    /// that was under way before is kept, and the link stays on what it is on.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_edit_is_not_lost_when_a_link_changes_its_form() {
+        let (b, _asks) = two_forms("form-edit", "pkg:snmp-wasm", "udp:10.0.0.0/8:161").await;
+        let asked = moves(&b, "snmp").await;
+        let narrow = || Value::Map([("net".to_owned(), "udp:10.0.0.1:161".into())].into());
+        let edit = b.admin();
+        // one that is let through waits for the link to stop
+        let edit = edit.update_params("z", narrow(), "t", AuditOp::Update);
+        let e = tokio::time::timeout(Duration::from_secs(5), edit).await;
+        assert_eq!(e.expect("refused").unwrap_err().status, Status::Busy);
+        for package in ["snmp", "snmp-wasm"] {
+            assert!(b.ctl.claim_package(package).is_err(), "{package}");
+        }
+        // the edit that had passed its checks when the link was taken
+        let (id, mode) = ("z".to_owned(), Mode::Embedded);
+        let params = params("udp:10.0.0.1:161");
+        let op = Op::Update { id, mode, params };
+        b.ctl.apply(op).unwrap();
+        b.gate.go.add_permits(2);
+        assert_eq!(asked.await.unwrap().unwrap_err().status, Status::Busy);
+        let z = b.ctl.registry().links["z"].clone();
+        assert_eq!(
+            (z.driver.as_str(), decode_params(&z.params)),
+            ("pkg:snmp-wasm", narrow())
+        );
+        b.until("it runs with the edit", |b| b.up() == 1).await;
+        assert_eq!(b.asked().pop(), Some(narrow()));
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// A process has no net list: who moves a component there is told.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_component_becomes_a_process_only_when_that_is_accepted() {
+        let (b, _asks) = two_forms("form-ask", "pkg:snmp-wasm", "").await;
+        b.gate.go.add_permits(2);
+        b.until("it runs", |b| b.up() == 1).await;
+        let to = |accept| UsePackage {
+            package: "snmp".into(),
+            accept,
+        };
+        let admin = b.admin();
+        let e = admin.use_package("z", to(false), "t").await.unwrap_err();
+        assert!(e.message.contains("no net list"), "{e}");
+        assert_eq!(b.up(), 1);
+        admin.use_package("z", to(true), "t").await.unwrap();
+        assert_eq!(b.ctl.registry().links["z"].mode, Mode::Process);
+        b.at.stop().await;
+        b.session.close().await.unwrap();
     }
 }

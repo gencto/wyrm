@@ -289,6 +289,9 @@ impl DevEntry {
 struct ConnEntry {
     slot: Slot,
     enabled: bool,
+    /// It came with an import, and nobody has entered its params since: an address in them is
+    /// not one that a person typed ([`erased::Erased::open`]).
+    imported: bool,
     devices: BTreeMap<String, DevEntry>,
     run: Option<ConnRun>,
 }
@@ -298,6 +301,17 @@ impl ConnEntry {
     /// config is not one (it does not run).
     fn server(&self, drv: Drv) -> bool {
         self.slot.cfg.as_deref().is_some_and(|c| drv.is_server(c))
+    }
+
+    /// The same connection under another name, stopped.
+    fn stopped_copy(&self) -> Self {
+        Self {
+            slot: self.slot.clone(),
+            enabled: false,
+            imported: self.imported,
+            devices: self.devices.clone(),
+            run: None,
+        }
     }
 
     /// The connection as a branch node.

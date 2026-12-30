@@ -19,8 +19,11 @@ use std::time::Duration;
 pub trait System: Sync {
     /// Microseconds from an unspecified start; never goes back.
     fn monotonic_us(&self) -> u64;
-    /// Sleep at most `timeout_ms`, less when a flag comes up.
-    fn wait(&self, timeout_ms: u32) -> Flags;
+    /// Wait at most `timeout_ms`, less when a flag comes up or something came for one of
+    /// `handles`: those are put in `ready`.
+    fn wait(&self, handles: &[u32], timeout_ms: u32, ready: &mut Vec<u32>) -> Flags;
+    /// Fill `buf` with random bytes.
+    fn random(&self, buf: &mut [u8]) -> std::io::Result<()>;
 }
 
 /// The flags of a wait (`wyrm:io/poll` `ready`).
@@ -66,6 +69,8 @@ struct Rt {
     /// `None` while the task is being polled.
     tasks: BTreeMap<u64, Option<Task>>,
     timers: BTreeMap<(u64, u64), Waker>,
+    /// Who waits for a handle of the host: one reader each.
+    readers: BTreeMap<u32, Waker>,
 }
 
 type Woken = Arc<Mutex<Vec<u64>>>;
@@ -79,6 +84,33 @@ thread_local! {
 /// The host of this instance, set once before anything else runs.
 pub fn install(system: &'static dyn System) {
     SYSTEM.set(Some(system));
+}
+
+/// Fill `buf` with random bytes of the host, or fail.
+pub fn random(buf: &mut [u8]) -> std::io::Result<()> {
+    match SYSTEM.get() {
+        Some(s) => s.random(buf),
+        None => Err(std::io::ErrorKind::Unsupported.into()),
+    }
+}
+
+/// `waker` is woken when something came for `handle`, once. One reader waits for a handle: the
+/// last one that asked.
+pub(crate) fn watch(handle: u32, waker: &Waker) {
+    let _old = RT.with_borrow_mut(|rt| rt.readers.insert(handle, waker.clone()));
+}
+
+pub(crate) fn unwatch(handle: u32) {
+    let _waker = RT.with_borrow_mut(|rt| rt.readers.remove(&handle));
+}
+
+/// Milliseconds until the next timer, at most `most`.
+pub(crate) fn until_next(most: u32) -> u32 {
+    let next = RT.with_borrow(|rt| rt.timers.keys().next().map(|(at, _)| *at));
+    next.map_or(most, |at| {
+        let ms = at.saturating_sub(monotonic_us()).div_ceil(1000);
+        u32::try_from(ms).unwrap_or(most).min(most)
+    })
 }
 
 /// Tasks that have not ended.
@@ -167,6 +199,13 @@ fn fire(now: u64) {
     }
 }
 
+/// Wake the readers of `ready`.
+fn came(ready: &[u32]) {
+    let who: Vec<Waker> =
+        RT.with_borrow_mut(|rt| ready.iter().filter_map(|h| rt.readers.remove(h)).collect());
+    who.into_iter().for_each(Waker::wake);
+}
+
 /// Drive `f`, and the tasks beside it, until it ends or `until` says so. It takes no time from the
 /// host when `f` is ready at once.
 pub fn run<F: Future>(f: F, until: Until) -> Result<F::Output, End> {
@@ -181,6 +220,7 @@ pub fn run<F: Future>(f: F, until: Until) -> Result<F::Output, End> {
     }
     let end = system.monotonic_us().saturating_add(us(until.limit));
     let mut rounds = 0;
+    let (mut handles, mut ready) = (Vec::new(), Vec::new());
     loop {
         let woken = take_woken();
         let busy = !woken.is_empty();
@@ -196,19 +236,26 @@ pub fn run<F: Future>(f: F, until: Until) -> Result<F::Output, End> {
             continue;
         }
         rounds = 0;
-        let next = RT.with_borrow(|rt| rt.timers.keys().next().map(|(at, _)| *at));
+        handles.clear();
+        let next = RT.with_borrow(|rt| {
+            handles.extend(rt.readers.keys().copied());
+            rt.timers.keys().next().map(|(at, _)| *at)
+        });
         let wait = if busy {
             0
         } else {
             let at = next.map_or(end, |n| n.min(end));
             at.saturating_sub(system.monotonic_us()).div_ceil(1000)
         };
-        let flags = system.wait(u32::try_from(wait).unwrap_or(u32::MAX));
+        ready.clear();
+        let wait = u32::try_from(wait).unwrap_or(u32::MAX);
+        let flags = system.wait(&handles, wait, &mut ready);
         if flags.cut {
             return Err(End::Cut);
         }
         let now = system.monotonic_us();
         fire(now);
+        came(&ready);
         if flags.asked && until.asked {
             return Err(End::Asked);
         }
@@ -369,7 +416,21 @@ pub async fn timeout<F: Future>(d: Duration, f: F) -> Result<F::Output, Elapsed>
     if let Poll::Ready(v) = first {
         return Ok(v);
     }
-    let mut end = pin!(sleep(d));
+    until(sleep(d), f).await
+}
+
+/// `f`, until `at` at the latest. The clock is read only when `f` is not ready at once.
+pub async fn timeout_at<F: Future>(at: Instant, f: F) -> Result<F::Output, Elapsed> {
+    let mut f = pin!(f);
+    let first = std::future::poll_fn(|cx| Poll::Ready(f.as_mut().poll(cx))).await;
+    if let Poll::Ready(v) = first {
+        return Ok(v);
+    }
+    until(sleep_until(at), f).await
+}
+
+async fn until<F: Future>(end: Sleep, mut f: Pin<&mut F>) -> Result<F::Output, Elapsed> {
+    let mut end = pin!(end);
     std::future::poll_fn(|cx| match f.as_mut().poll(cx) {
         Poll::Ready(v) => Poll::Ready(Ok(v)),
         Poll::Pending => end.as_mut().poll(cx).map(|()| Err(Elapsed(()))),
@@ -492,7 +553,11 @@ mod tests {
         fn monotonic_us(&self) -> u64 {
             NOW.get()
         }
-        fn wait(&self, timeout_ms: u32) -> Flags {
+        fn random(&self, buf: &mut [u8]) -> std::io::Result<()> {
+            buf.fill(7);
+            Ok(())
+        }
+        fn wait(&self, _handles: &[u32], timeout_ms: u32, _ready: &mut Vec<u32>) -> Flags {
             NOW.set(NOW.get() + u64::from(timeout_ms) * 1000);
             let n = WAITS.with_borrow_mut(|w| {
                 w.push(timeout_ms);

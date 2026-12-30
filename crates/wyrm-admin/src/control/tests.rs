@@ -259,6 +259,22 @@ pub(super) fn control_hosted(name: &str, host: Arc<dyn super::EmbeddedHost>) -> 
     control_on(name, false, |_| {}, Vec::new(), Vec::new(), |_| {}, host)
 }
 
+/// [`control_hosted`], and what asks for a rebuild of its router.
+pub(super) fn control_asking(
+    name: &str,
+    host: Arc<dyn super::EmbeddedHost>,
+) -> (
+    Arc<Control>,
+    tokio::sync::mpsc::UnboundedReceiver<super::RebuildAsk>,
+) {
+    let tls = |c: &mut ControlConfig| c.link_endpoint = Some("tls/127.0.0.1:1".into());
+    Control::open(
+        config_on(name, false, |_| {}, Vec::new(), Vec::new(), tls),
+        host,
+    )
+    .unwrap()
+}
+
 fn control_on(
     name: &str,
     scheduler: bool,
@@ -268,6 +284,18 @@ fn control_on(
     tweak: impl FnOnce(&mut ControlConfig),
     host: Arc<dyn super::EmbeddedHost>,
 ) -> Arc<Control> {
+    let cfg = config_on(name, scheduler, prep, link_keys, control_keys, tweak);
+    Control::open(cfg, host).unwrap().0
+}
+
+fn config_on(
+    name: &str,
+    scheduler: bool,
+    prep: impl FnOnce(&std::path::Path),
+    link_keys: Vec<wyrm_link_sdk::LimitedKey>,
+    control_keys: Vec<ed25519_dalek::VerifyingKey>,
+    tweak: impl FnOnce(&mut ControlConfig),
+) -> ControlConfig {
     let dir = std::env::temp_dir().join(format!("wyrm-ctl-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -302,7 +330,7 @@ fn control_on(
         seed_dir: None,
     };
     tweak(&mut cfg);
-    Control::open(cfg, host).unwrap().0
+    cfg
 }
 
 fn scheduler_subject(k: &wyrm_link_sdk::LimitedKey) -> bool {

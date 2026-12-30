@@ -8,7 +8,7 @@
 //! here, [`decode_list`]), and every text that is shown, logged or kept goes through [`cut`] or a
 //! check of its length.
 
-use crate::params::{Kind, ParamSpec, Params};
+use crate::params::{Kind, ParamSpec, Params, Reach, ReachPort};
 use crate::{DriverError, Level, LinkError, Outcome, Reading};
 use minicbor::{decode as de, encode as en, Decode, Decoder, Encode, Encoder};
 use std::collections::BTreeMap;
@@ -231,6 +231,35 @@ pub struct ParamDef {
     /// The name of the [`Editor`].
     #[n(11)]
     pub editor: Option<String>,
+    #[n(12)]
+    pub reach: Option<ReachDef>,
+}
+
+/// The mark of an address ([`Reach`]): exactly one of `param` and `default_port`.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[cbor(array)]
+pub struct ReachDef {
+    /// The name of the [`Transport`](crate::params::Transport).
+    #[n(0)]
+    pub over: String,
+    #[n(1)]
+    pub param: Option<String>,
+    #[n(2)]
+    pub default_port: Option<u16>,
+}
+
+impl From<Reach> for ReachDef {
+    fn from(r: Reach) -> Self {
+        let (param, default_port) = match r.port {
+            ReachPort::Param(p) => (Some(p.to_owned()), None),
+            ReachPort::Default(p) => (None, Some(p)),
+        };
+        Self {
+            over: r.over.name().to_owned(),
+            param,
+            default_port,
+        }
+    }
 }
 
 impl From<ParamSpec> for ParamDef {
@@ -248,6 +277,7 @@ impl From<ParamSpec> for ParamDef {
             display: p.display.into(),
             placeholder: p.placeholder.into(),
             editor: p.editor.map(|e: Editor| e.name().to_owned()),
+            reach: p.reach.map(Into::into),
         }
     }
 }

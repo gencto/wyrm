@@ -137,6 +137,16 @@ fn tls_config(ca_pem: Option<&str>) -> Result<Arc<tls::ClientConfig>, AppError> 
 /// The addresses of `host` (an IP literal is itself), resolved on a thread of its own so a
 /// hung resolver costs the call no more than `wait`.
 pub(crate) fn resolve(host: &str, port: u16, wait: Duration) -> Result<Vec<SocketAddr>, AppError> {
+    resolve_with(host, port, wait, ())
+}
+
+/// [`resolve`], whose thread holds `held` until it ends.
+pub(crate) fn resolve_with(
+    host: &str,
+    port: u16,
+    wait: Duration,
+    held: impl Send + 'static,
+) -> Result<Vec<SocketAddr>, AppError> {
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
@@ -145,6 +155,7 @@ pub(crate) fn resolve(host: &str, port: u16, wait: Duration) -> Result<Vec<Socke
     std::thread::Builder::new()
         .name("wyrm-dns".into())
         .spawn(move || {
+            let _held = held;
             let _ = tx.send(
                 (name.as_str(), port)
                     .to_socket_addrs()

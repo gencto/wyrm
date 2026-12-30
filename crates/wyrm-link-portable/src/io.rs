@@ -8,6 +8,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
@@ -26,12 +27,15 @@ use wyrm_link_api::net::NetPolicy;
 use wyrm_link_api::serial::{serial_path_ok, SerialPorts, MAX_SERIAL};
 use wyrm_link_api::{no_serial, no_udp, AppError};
 
-use crate::services::{lock, resolve, timed_out, MAX_CONNS};
+use crate::services::{lock, resolve_with, timed_out, MAX_CONNS};
 
 /// Largest `serial_recv` and `serial_write`, and the unread input the host holds for one port.
 pub const MAX_SERIAL_BYTES: usize = 64 << 10;
 /// Addresses of resolved names that a link holds at once; the oldest goes first.
 const MAX_ANSWERS: usize = 64;
+/// Names that one table looks up at once: of an app, or of one connection of a driver. A lookup is a thread that ends with the system's resolver,
+/// also when the caller did not wait for it.
+const MAX_LOOKUPS: usize = 4;
 /// Datagrams of strangers that one `udp_recv` drops without waiting. The rest waits for the next.
 const MAX_DROPS: usize = 1024;
 /// After a part of our own bytes: longer than an adapter holds the next ones back.
@@ -102,9 +106,76 @@ impl PartialEq for SerialOpener {
     }
 }
 
+/// The address of a device as a person typed it for a connection of a driver (ADR 0086): a grant
+/// for it on this port, beside the `net` list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Peer {
+    host: PeerHost,
+    port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PeerHost {
+    Ip(IpAddr),
+    /// Lower case, without the last dot.
+    Name(String),
+}
+
+fn name_of(host: &str) -> String {
+    host.trim_end_matches('.').to_ascii_lowercase()
+}
+
+impl Peer {
+    /// `host`: an IP literal, in brackets or not, or a DNS name.
+    pub fn new(host: &str, port: u16) -> Self {
+        let bare = host.trim_start_matches('[').trim_end_matches(']');
+        let host = match bare.parse::<IpAddr>() {
+            Ok(ip) => PeerHost::Ip(ip.to_canonical()),
+            Err(_) => PeerHost::Name(name_of(host)),
+        };
+        Self { host, port }
+    }
+
+    /// The entries of `policy` let datagrams go to it.
+    pub fn within(&self, policy: &NetPolicy) -> bool {
+        match &self.host {
+            PeerHost::Ip(ip) => policy.udp_send(*ip, self.port),
+            PeerHost::Name(n) => policy.udp_name_ports(n).contains(&self.port),
+        }
+    }
+
+    /// It is a grant by itself. A name counts: only its ordinary addresses do.
+    pub fn opens(&self) -> bool {
+        matches!(self.host, PeerHost::Name(_)) || self.ip().is_some()
+    }
+
+    /// The literal address. One of a special class, a broadcast address and a group need an entry
+    /// of the `net` list too, so here they are no grant.
+    fn ip(&self) -> Option<IpAddr> {
+        match self.host {
+            PeerHost::Ip(ip) if NetPolicy::ordinary(ip) => Some(ip),
+            _ => None,
+        }
+    }
+}
+
+/// As an entry of a `net` list.
+impl std::fmt::Display for Peer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.host {
+            PeerHost::Ip(ip) => write!(f, "udp:{}", SocketAddr::new(*ip, self.port)),
+            PeerHost::Name(n) => write!(f, "udp:{n}:{}", self.port),
+        }
+    }
+}
+
 /// What [`IoTable`] is made of.
 pub struct IoSetup {
     pub policy: NetPolicy,
+    /// The addresses that a person typed for this connection.
+    pub peers: Vec<Peer>,
+    /// The last number of an earlier table of the same instance: handles go on from it.
+    pub after: u32,
     pub serial: SerialPorts,
     pub opener: SerialOpener,
     pub uses: IoUse,
@@ -119,6 +190,8 @@ impl IoSetup {
     pub fn of(policy: NetPolicy) -> Self {
         Self {
             policy,
+            peers: Vec::new(),
+            after: 0,
             serial: SerialPorts::default(),
             opener: SerialOpener::default(),
             uses: IoUse::ALL,
@@ -184,7 +257,7 @@ impl Notices {
 }
 
 /// The sockets, ports and watches of one link.
-pub(crate) struct IoTable {
+pub struct IoTable {
     setup: IoSetup,
     notices: Option<Arc<Notices>>,
     /// The runtime's reactor: it reports readiness and reads the ports.
@@ -196,6 +269,10 @@ pub(crate) struct IoTable {
     watches: HashMap<u32, Option<Waiter>>,
     /// Resolved addresses and the port their name entry gives.
     answers: VecDeque<(IpAddr, u16)>,
+    /// One datagram on its way in, so a receive that finds nothing costs no memory.
+    buf: Vec<u8>,
+    /// A copy is held by each lookup that has not ended.
+    lookups: Arc<()>,
 }
 
 /// A task that waits for a connection or a socket. It holds a copy of the descriptor, so ending
@@ -670,7 +747,7 @@ fn of_a_peer(e: &std::io::Error) -> bool {
 }
 
 impl IoTable {
-    pub(crate) fn new(setup: IoSetup) -> Self {
+    pub fn new(setup: IoSetup) -> Self {
         let notices = setup.ready.clone().map(|send| {
             Arc::new(Notices {
                 send,
@@ -678,15 +755,27 @@ impl IoTable {
             })
         });
         Self {
+            next: setup.after,
             setup,
             notices,
             rt: tokio::runtime::Handle::try_current().ok(),
-            next: 0,
             socks: HashMap::new(),
             ports: HashMap::new(),
             watches: HashMap::new(),
             answers: VecDeque::new(),
+            buf: Vec::new(),
+            lookups: Arc::new(()),
         }
+    }
+
+    /// The number of the last handle.
+    pub fn last(&self) -> u32 {
+        self.next
+    }
+
+    /// The descriptor of an open socket.
+    pub fn fd(&self, h: Handle) -> Option<BorrowedFd<'_>> {
+        self.socks.get(&h.0).map(|s| s.s.as_fd())
     }
 
     /// Open sockets and ports; the caller adds its connections.
@@ -736,16 +825,22 @@ impl IoTable {
 
     /// Datagrams may go to `ip:port`: a `udp:` entry, or the answer for a granted name.
     fn may_send(&self, ip: IpAddr, port: u16) -> bool {
-        self.setup.policy.udp_send(ip, port) || self.answers.contains(&(ip.to_canonical(), port))
+        let plain = ip.to_canonical();
+        let typed = |p: &Peer| p.port == port && p.ip() == Some(plain);
+        self.setup.policy.udp_send(ip, port)
+            || self.setup.peers.iter().any(typed)
+            || self.answers.contains(&(plain, port))
     }
 
     /// `ip` is a peer of this link, on whatever port.
     fn known(&self, ip: IpAddr) -> bool {
         let plain = ip.to_canonical();
-        self.setup.policy.udp_from(ip) || self.answers.iter().any(|(a, _)| *a == plain)
+        self.setup.policy.udp_from(ip)
+            || self.setup.peers.iter().any(|p| p.ip() == Some(plain))
+            || self.answers.iter().any(|(a, _)| *a == plain)
     }
 
-    pub(crate) fn udp_bind(&mut self, o: &UdpOptions, conns: usize) -> Result<SockId, AppError> {
+    pub fn udp_bind(&mut self, o: &UdpOptions, conns: usize) -> Result<SockId, AppError> {
         if !self.setup.uses.udp {
             return Err(no_udp());
         }
@@ -783,7 +878,7 @@ impl IoTable {
         Ok(SockId(id))
     }
 
-    pub(crate) fn udp_local_addr(&mut self, s: SockId) -> Result<(IpAddr, u16), AppError> {
+    pub fn udp_local_addr(&mut self, s: SockId) -> Result<(IpAddr, u16), AppError> {
         let a = self
             .sock(s)?
             .s
@@ -792,7 +887,7 @@ impl IoTable {
         Ok((a.ip(), a.port()))
     }
 
-    pub(crate) fn udp_route(&mut self, addr: IpAddr) -> Result<IpAddr, AppError> {
+    pub fn udp_route(&mut self, addr: IpAddr) -> Result<IpAddr, AppError> {
         if !self.setup.uses.udp {
             return Err(no_udp());
         }
@@ -815,7 +910,7 @@ impl IoTable {
             .map_err(|e| udp_error(&format!("route to {addr}"), &e))
     }
 
-    pub(crate) fn udp_resolve(
+    pub fn udp_resolve(
         &mut self,
         host: &str,
         ms: u32,
@@ -825,24 +920,41 @@ impl IoTable {
             return Err(no_udp());
         }
         let ports = self.setup.policy.udp_name_ports(host);
-        if ports.is_empty() {
+        let name = name_of(host);
+        let typed: Vec<u16> = self
+            .setup
+            .peers
+            .iter()
+            .filter(|p| matches!(&p.host, PeerHost::Name(n) if *n == name))
+            .map(|p| p.port)
+            .collect();
+        if ports.is_empty() && typed.is_empty() {
             return Err(err(
                 Status::PermissionDenied,
                 format!("udp:{host}:<port> is not in the link's net list"),
             ));
         }
         let wait = Duration::from_millis(ms.max(1).into()).min(left);
-        let found = resolve(host, 0, wait)?.into_iter().map(|a| a.ip());
-        self.admit(host, &ports, found)
+        if Arc::strong_count(&self.lookups) > MAX_LOOKUPS {
+            return Err(err(
+                Status::ResourceExhausted,
+                format!("at most {MAX_LOOKUPS} names at once"),
+            ));
+        }
+        let found = resolve_with(host, 0, wait, self.lookups.clone())?;
+        self.admit(host, &ports, &typed, found.into_iter().map(|a| a.ip()))
     }
 
     /// Of the addresses that DNS gave for a granted name, those the link may use: public ones,
     /// which are remembered for the ports of the name's entries, and those that an address entry
-    /// covers anyway. Whoever answers for the name cannot open the host or its LAN (NET-1).
+    /// covers anyway. Whoever answers for the name cannot open the host or its LAN (NET-1). A name
+    /// that a person typed as the address of a device (`typed`: its ports) may be private too:
+    /// that is where devices are.
     fn admit(
         &mut self,
         host: &str,
         ports: &[u16],
+        typed: &[u16],
         found: impl Iterator<Item = IpAddr>,
     ) -> Result<Vec<IpAddr>, AppError> {
         let mut out: Vec<IpAddr> = Vec::new();
@@ -850,8 +962,10 @@ impl IoTable {
             if out.contains(&ip) {
                 continue;
             }
-            if NetPolicy::public(ip) {
-                for port in ports {
+            let ports = if NetPolicy::public(ip) { ports } else { &[] };
+            let typed = if NetPolicy::ordinary(ip) { typed } else { &[] };
+            if !(ports.is_empty() && typed.is_empty()) {
+                for port in ports.iter().chain(typed) {
                     self.answers.retain(|a| *a != (ip, *port));
                     self.answers.push_back((ip, *port));
                 }
@@ -866,13 +980,21 @@ impl IoTable {
         if out.is_empty() {
             return Err(err(
                 Status::PermissionDenied,
-                format!("{host} has no public address, and no udp: entry names its address"),
+                match typed.is_empty() {
+                    true => {
+                        format!("{host} has no public address, and no udp: entry names its address")
+                    }
+                    false => format!(
+                        "{host} is a special address (loopback, link-local, …), and no udp: entry \
+                         names it"
+                    ),
+                },
             ));
         }
         Ok(out)
     }
 
-    pub(crate) fn udp_send(
+    pub fn udp_send(
         &mut self,
         s: SockId,
         addr: IpAddr,
@@ -926,7 +1048,7 @@ impl IoTable {
         }
     }
 
-    pub(crate) fn udp_recv(
+    pub fn udp_recv(
         &mut self,
         s: SockId,
         max: u32,
@@ -940,8 +1062,23 @@ impl IoTable {
         sock.s
             .set_nonblocking(ms == 0)
             .map_err(|e| udp_error("receive", &e))?;
-        // one byte more than asked for tells a longer datagram
-        let mut buf = vec![0u8; max + 1];
+        // one byte more than a datagram may have tells a longer one
+        let mut buf = std::mem::take(&mut self.buf);
+        buf.resize(MAX_DATAGRAM + 1, 0);
+        let got = self.next_datagram(s, max, ms, end, &mut buf);
+        self.buf = buf;
+        got
+    }
+
+    /// The next datagram of a known sender, read through `buf`.
+    fn next_datagram(
+        &mut self,
+        s: SockId,
+        max: usize,
+        ms: u32,
+        end: Instant,
+        buf: &mut [u8],
+    ) -> Result<Option<Datagram>, AppError> {
         let mut drops = 0;
         loop {
             let wait = end.saturating_duration_since(Instant::now());
@@ -954,7 +1091,7 @@ impl IoTable {
                     .set_read_timeout(Some(wait.max(Duration::from_millis(1))))
                     .map_err(|e| udp_error("receive", &e))?;
             }
-            let (n, from) = match sock.s.recv_from(&mut buf) {
+            let (n, from) = match sock.s.recv_from(buf) {
                 Ok(r) => r,
                 Err(e) if timed_out(&e) => return Ok(None),
                 Err(e) if of_a_peer(&e) => {
@@ -978,17 +1115,17 @@ impl IoTable {
                 continue;
             }
             let truncated = n > max;
-            buf.truncate(n.min(max));
+            let data = buf.get(..n.min(max)).unwrap_or_default().to_vec();
             return Ok(Some(Datagram {
                 addr: from.ip(),
                 port: from.port(),
-                data: buf,
+                data,
                 truncated,
             }));
         }
     }
 
-    pub(crate) fn udp_join(
+    pub fn udp_join(
         &mut self,
         s: SockId,
         group: IpAddr,
@@ -1029,7 +1166,7 @@ impl IoTable {
         Ok(())
     }
 
-    pub(crate) fn udp_leave(
+    pub fn udp_leave(
         &mut self,
         s: SockId,
         group: IpAddr,
@@ -1050,18 +1187,13 @@ impl IoTable {
         Ok(())
     }
 
-    pub(crate) fn udp_multicast(
-        &mut self,
-        s: SockId,
-        ttl: u8,
-        loopback: bool,
-    ) -> Result<(), AppError> {
+    pub fn udp_multicast(&mut self, s: SockId, ttl: u8, loopback: bool) -> Result<(), AppError> {
         let sock = self.sock(s)?;
         multicast(&socket2::SockRef::from(&sock.s), sock.v6, ttl, loopback)
             .map_err(|e| udp_error("multicast", &e))
     }
 
-    pub(crate) fn udp_close(&mut self, s: SockId) {
+    pub fn udp_close(&mut self, s: SockId) {
         if self.socks.contains_key(&s.0) {
             self.unwatch(s.into());
             self.socks.remove(&s.0);

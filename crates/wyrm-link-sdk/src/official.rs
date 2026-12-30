@@ -56,6 +56,8 @@ pub enum LinkFault {
     MinBroker(String),
     #[error("no form: builtin, wasm or process")]
     NoForm,
+    #[error("prefer: it has no such form")]
+    Prefer,
     #[error("a process form needs `hosts`")]
     NoHosts,
     #[error("package: {0}")]
@@ -238,7 +240,35 @@ pub struct OfficialLink {
     /// list a broker carries is what an official link gets when no person is there to ask.
     #[serde(default, skip_serializing_if = "HostGrants::is_empty")]
     pub host: HostGrants,
+    /// The oldest broker that runs its component, when that is a newer one than `min_broker`
+    /// (ADR 0086).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wasm_min_broker: Option<String>,
+    /// The form that a link of this driver gets when nobody names a package. Absent: the
+    /// component, where there is one (ADR 0083, 0086).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefer: Option<PackageForm>,
     pub forms: Forms,
+}
+
+impl OfficialLink {
+    /// The package that is this link's driver, by [`prefer`](Self::prefer).
+    pub fn package(&self) -> Option<&str> {
+        let (wasm, process) = (self.forms.wasm.as_deref(), self.forms.process.as_deref());
+        match self.prefer {
+            Some(PackageForm::Process) => process.or(wasm),
+            Some(PackageForm::Wasm) | None => wasm.or(process),
+        }
+    }
+
+    /// Its package `name`, as the manifest has it.
+    pub fn form_named(&self, name: &str) -> Option<&str> {
+        let forms = [&self.forms.wasm, &self.forms.process];
+        forms
+            .into_iter()
+            .filter_map(|f| f.as_deref())
+            .find(|f| *f == name)
+    }
 }
 
 /// The forms a link ships in; at least one.
@@ -349,6 +379,17 @@ pub fn parse(bytes: &[u8]) -> Result<Official, OfficialError> {
         }
         if !valid_min_broker(&l.min_broker) {
             return Err(bad(LinkFault::MinBroker(l.min_broker.clone())));
+        }
+        if let Some(v) = l.wasm_min_broker.as_ref().filter(|v| !valid_min_broker(v)) {
+            return Err(bad(LinkFault::MinBroker(v.clone())));
+        }
+        let preferred = match l.prefer {
+            Some(PackageForm::Process) => l.forms.process.is_some(),
+            Some(PackageForm::Wasm) => l.forms.wasm.is_some(),
+            None => true,
+        };
+        if !preferred {
+            return Err(bad(LinkFault::Prefer));
         }
         if l.forms.names().is_empty() {
             return Err(bad(LinkFault::NoForm));
@@ -487,7 +528,11 @@ impl Official {
                     link: l.id.clone(),
                     kind: Some(form.into()),
                     wyrm_link: Some(l.wyrm_link),
-                    min_broker: Some(l.min_broker.clone()),
+                    min_broker: match form {
+                        PackageForm::Wasm => l.wasm_min_broker.clone(),
+                        PackageForm::Process => None,
+                    }
+                    .or_else(|| Some(l.min_broker.clone())),
                     // ADR 0048: what the zips' manifests name
                     state: zips.first().and_then(|b| b.manifest.state),
                     reads_state: zips.first().and_then(|b| b.manifest.reads_state.clone()),

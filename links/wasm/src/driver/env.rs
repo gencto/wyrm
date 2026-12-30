@@ -1,9 +1,10 @@
 //! What a link has of its component ([`Env`]): the driver's constants ([`Table`]), read once from
 //! `describe`, and the config instance that answers `check` and `convert`.
 
+use super::net::Sockets;
 use super::{at_least, short};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use wyrm_core::meta::Editor;
@@ -11,11 +12,14 @@ use wyrm_core::{ActionMeta, NodeMeta, TypeCode, Value};
 use wyrm_driver_api::wire::{self, Checked, Config, Tier};
 use wyrm_link_api::buffer::check_action_name;
 use wyrm_link_api::Level as LogLevel;
+use wyrm_link_portable::io::{IoSetup, Peer};
 use wyrm_link_sdk::driver::erased::Refused;
-use wyrm_link_sdk::driver::params::{Kind, ParamSpec};
+use wyrm_link_sdk::driver::params::{Kind, ParamSpec, Reach, ReachPort, Transport};
 use wyrm_link_sdk::driver::{Converted, FolderImport, Level};
 use wyrm_link_sdk::{LinkError, Result};
-use wyrm_wasm_host::{DriverHost, DriverRunner, Error, FrameworkArtifact, Limits, Signal};
+use wyrm_wasm_host::{
+    DriverHost, DriverRunner, Error, FrameworkArtifact, Limits, NetPolicy, Signal,
+};
 
 /// Names that one package may add to the names of the process, bytes, over all its loads and
 /// versions. The framework takes names as `&'static str`, so they stay for the life of the
@@ -193,18 +197,20 @@ wyrm_core::name_enum! {
         Devices => "devices",
         Points => "points",
         Folders => "folders",
+        Imported => "imported",
     }
 }
 
 /// No param of level `tier` has the name of a field that the framework reads there. `many`: the
-/// level has several kinds, and `kind` picks one.
+/// level has several kinds, and `kind` picks one. A connection never has a param `kind`: another
+/// version may have several kinds, and then the stored tree has the id of one there.
 fn is_taken(tier: Tier, many: bool, name: &str) -> bool {
     Field::from_name(name).is_some_and(|f| match f {
         Field::Name | Field::Display => true,
         Field::Enabled => tier != Tier::Point,
-        Field::Devices => tier == Tier::Conn,
+        Field::Devices | Field::Imported => tier == Tier::Conn,
         Field::Points | Field::Folders => tier == Tier::Dev,
-        Field::Kind => many,
+        Field::Kind => many || tier == Tier::Conn,
     })
 }
 
@@ -251,6 +257,42 @@ fn check_default(p: &wire::ParamDef) -> Result<()> {
     }
 }
 
+/// The mark of an address ([`Reach`]) is on a text of a connection that people see, and its port
+/// is there. A device has none yet: the host opens the sockets for a connection.
+fn check_reach(tier: Tier, p: &wire::ParamDef, all: &[wire::ParamDef]) -> Result<()> {
+    let Some(r) = &p.reach else {
+        return Ok(());
+    };
+    let bad = |why: &str| Err(refuse(format!("param {:?}: reach: {why}", p.name)));
+    if Transport::from_name(&r.over).is_none() {
+        return bad("only udp");
+    }
+    if tier != Tier::Conn {
+        return bad("only on a connection");
+    }
+    if p.secret || type_of(p)? != TypeCode::String {
+        return bad("the address is a text that is no secret");
+    }
+    match (&r.param, r.default_port) {
+        (None, Some(_)) => Ok(()),
+        (Some(port), None) => match all.iter().find(|o| o.name == *port) {
+            Some(o) if !o.secret && type_of(o)? == TypeCode::Number => Ok(()),
+            _ => bad("its port is no number param"),
+        },
+        _ => bad("one of param and default_port"),
+    }
+}
+
+fn reach(names: &Names, r: wire::ReachDef) -> Result<Reach> {
+    Ok(Reach {
+        over: Transport::from_name(&r.over).ok_or_else(|| refuse("reach: only udp"))?,
+        port: match (r.param, r.default_port) {
+            (Some(p), _) => ReachPort::Param(names.text(&p)?),
+            (None, p) => ReachPort::Default(p.unwrap_or(0)),
+        },
+    })
+}
+
 fn text_len(v: &Value) -> usize {
     match v {
         Value::Str(s) => s.len(),
@@ -284,6 +326,9 @@ fn check_kinds(tier: Tier, all: &mut [wire::KindDef]) -> Result<()> {
             return Err(refuse(format!(
                 "{level}: more than {MAX_DEFAULTS} bytes of defaults"
             )));
+        }
+        for p in &k.params {
+            check_reach(tier, p, &k.params)?;
         }
         let mut seen = HashSet::new();
         for p in &mut k.params {
@@ -370,6 +415,7 @@ fn param(names: &Names, p: wire::ParamDef) -> Result<ParamSpec> {
         display: names.text(&p.display)?,
         placeholder: names.text(&p.placeholder)?,
         editor: p.editor.as_deref().and_then(Editor::from_name),
+        reach: p.reach.map(|r| reach(names, r)).transpose()?,
     })
 }
 
@@ -603,6 +649,10 @@ pub struct Env {
     plans: AtomicU32,
     /// A config had no answer ([`LOST`]) since [`Env::retry`].
     unanswered: AtomicBool,
+    /// The link's `net` list.
+    net: NetPolicy,
+    /// Datagrams dropped because of their sender, of all connections.
+    pub dropped: Arc<AtomicU64>,
 }
 
 /// The broker as an instance sees it.
@@ -681,6 +731,7 @@ impl Env {
         limits: Limits,
         package: &str,
         link: &str,
+        net: NetPolicy,
     ) -> Result<Arc<Self>> {
         let host = Arc::new(Host::new(package, link));
         let ask = || {
@@ -707,6 +758,7 @@ impl Env {
             %link, %package, driver = table.name, %version, sha256 = short(art.sha256()),
             "driver component loaded"
         );
+        super::net::loaded(art.sha256(), table.kinds(Tier::Conn));
         Ok(Arc::new(Self {
             art,
             limits,
@@ -717,12 +769,31 @@ impl Env {
             prepared: Mutex::default(),
             plans: AtomicU32::new(1),
             unanswered: AtomicBool::new(false),
+            net,
+            dropped: Arc::default(),
         }))
     }
 
     /// A new instance, for a connection.
     pub fn instance(&self, signal: Signal) -> std::result::Result<DriverRunner, Error> {
         DriverRunner::new(&self.art, self.limits, self.host.clone(), signal)
+    }
+
+    /// The link's `net` list lets it send to `p`.
+    pub fn may_reach(&self, p: &Peer) -> bool {
+        p.within(&self.net)
+    }
+
+    /// The sockets of a connection that is opened now, within the link's `net` list and `peers`.
+    /// `handles`: the last handle of the thread so far.
+    pub fn sockets(&self, peers: Vec<Peer>, handles: &Arc<AtomicU32>) -> Sockets {
+        let setup = IoSetup {
+            peers,
+            after: handles.load(Ordering::Relaxed),
+            dropped: self.dropped.clone(),
+            ..IoSetup::of(self.net.clone())
+        };
+        Sockets::new(setup, handles.clone())
     }
 
     pub fn next_plan(&self) -> u32 {
@@ -1046,6 +1117,7 @@ mod tests {
         d.conn = round(6002);
         d.dev = round(6003);
         let texts = |n: usize| wire::ParamDef {
+            reach: None,
             name: format!("p{n}"),
             ty: TypeCode::String.code(),
             default: None,
@@ -1067,6 +1139,7 @@ mod tests {
 
     fn text(name: &str, default: Option<Value>) -> wire::ParamDef {
         wire::ParamDef {
+            reach: None,
             name: name.into(),
             ty: TypeCode::String.code(),
             default,
@@ -1080,6 +1153,53 @@ mod tests {
             placeholder: String::new(),
             editor: None,
         }
+    }
+
+    /// The mark that makes an address a grant: where it may be, and what it must name.
+    #[test]
+    fn the_mark_of_an_address() {
+        let mark = |param: Option<&str>, default_port| wire::ReachDef {
+            over: "udp".into(),
+            param: param.map(Into::into),
+            default_port,
+        };
+        let port = || wire::ParamDef {
+            ty: TypeCode::Number.code(),
+            ..text("port", None)
+        };
+        let host = |reach| wire::ParamDef {
+            reach: Some(reach),
+            ..text("host", None)
+        };
+        let with = |params: Vec<wire::ParamDef>| {
+            let mut d = described(round(7100));
+            d.conn[0].params = params;
+            load("names-reach", d).map(|_| ())
+        };
+        with(vec![host(mark(Some("port"), None)), port()]).unwrap();
+        with(vec![host(mark(None, Some(161)))]).unwrap();
+        let tcp = wire::ReachDef {
+            over: "tcp".into(),
+            ..mark(None, Some(1))
+        };
+        let secret = wire::ParamDef {
+            secret: true,
+            ..host(mark(None, Some(1)))
+        };
+        for bad in [
+            vec![host(mark(Some("port"), None))],
+            vec![host(mark(Some("port"), None)), text("port", None)],
+            vec![host(mark(Some("port"), Some(1))), port()],
+            vec![host(mark(None, None))],
+            vec![host(tcp)],
+            vec![secret],
+        ] {
+            assert!(with(bad.clone()).is_err(), "{bad:?}");
+        }
+        // the sockets are the connection's: a device has no address of its own
+        let mut d = described(round(7200));
+        d.dev[0].params = vec![host(mark(None, Some(1)))];
+        assert!(load("names-reach", d).is_err());
     }
 
     /// Security: what each node gets a copy of is small.

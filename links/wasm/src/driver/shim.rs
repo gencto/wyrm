@@ -2,6 +2,7 @@
 
 use super::conn::{HostPort, Plan as HostPlan, Worker};
 use super::env::{config_wire, Env, Facts};
+use super::net::peers;
 use std::any::Any;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
@@ -202,13 +203,21 @@ fn normal(
     kind: &str,
     v: &Value,
 ) -> Result<(&'static str, BTreeMap<String, Value>)> {
-    let kinds = env.table.kinds(tier);
+    normal_in(env.table.kinds(tier), kind, v).map(|(k, params)| (k.id, params))
+}
+
+/// [`normal`] for one of `kinds`.
+pub(super) fn normal_in<'a>(
+    kinds: &'a [Kind],
+    kind: &str,
+    v: &Value,
+) -> Result<(&'a Kind, BTreeMap<String, Value>)> {
     let k = match kind {
         "" => kinds.first(),
         _ => kinds.iter().find(|k| k.id == kind),
     }
     .ok_or_else(|| LinkError::invalid_parameter(format!("kind: unknown {kind:?}")))?;
-    Ok((k.id, normalize(&k.schema, v)?))
+    Ok((k, normalize(&k.schema, v)?))
 }
 
 /// Run `f`, which calls the component and blocks, from a task of the framework: the other tasks of
@@ -340,6 +349,11 @@ impl Erased for Shim {
 
     fn diag_extra(&self) -> &'static [&'static str] {
         self.table(|t| t.diag_extra, &[])
+    }
+
+    /// A later version may mark another param as an address.
+    fn stores_defaults(&self) -> bool {
+        false
     }
 
     fn folders(&self) -> bool {
@@ -492,13 +506,28 @@ impl Erased for Shim {
         Arc::new(HostPlan::new(dev.env.next_plan(), dev.wire.clone(), points))
     }
 
-    fn open<'a>(&self, conn: &'a dyn Cfg) -> Fut<'a, std::result::Result<Box<Port>, DriverError>> {
+    fn open<'a>(
+        &self,
+        conn: &'a dyn Cfg,
+        imported: bool,
+    ) -> Fut<'a, std::result::Result<Box<Port>, DriverError>> {
         let Some(cfg) = cast(conn) else {
             return ready(Err(foreign()));
         };
         let listens = self.listens(conn);
         Box::pin(async move {
-            let port = HostPort::open(cfg.worker()?, cfg.wire.clone(), listens).await?;
+            let mut peers = peers(cfg.schema(), &cfg.params);
+            if imported {
+                // nobody typed these: the text of an import did, or the component itself
+                if let Some(p) = peers.iter().find(|p| !cfg.env.may_reach(p)) {
+                    return Err(DriverError::Transport(format!(
+                        "{p} came with an import: enter the address with edit, or add it to the \
+                         link's net"
+                    )));
+                }
+                peers.clear();
+            }
+            let port = HostPort::open(cfg.worker()?, cfg.wire.clone(), peers, listens).await?;
             let port: Box<Port> = Box::new(port);
             Ok(port)
         })

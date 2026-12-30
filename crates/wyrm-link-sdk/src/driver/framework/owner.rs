@@ -544,6 +544,7 @@ pub(super) async fn owner(
     ctx: LinkCtx,
     conn: String,
     cfg: CfgRef,
+    imported: bool,
     view: SharedView,
     book: diag::SharedBook,
     note: NoteSlot,
@@ -574,7 +575,7 @@ pub(super) async fn owner(
     loop {
         set_status(&o.ctx, &o.conn, NodeState::Connecting, None).await;
         let opened = tokio::select! {
-            r = tokio::time::timeout(timeout, guarded(drv.open(cfg))) => r,
+            r = tokio::time::timeout(timeout, guarded(drv.open(cfg, imported))) => r,
             _ = stop.changed() => return,
         };
         let failure = match opened {

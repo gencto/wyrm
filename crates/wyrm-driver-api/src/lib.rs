@@ -17,6 +17,9 @@ pub use error::{LinkError, Result as LinkResult};
 pub use params::{ParamEnum, ParamSpec, Params};
 /// `#[derive(Params)]` and `#[derive(ParamEnum)]` for a driver that names this crate and not the
 /// SDK (a portable one).
+// The arguments of an action (docs/rust-rules.md, C12): the trait and its derive.
+pub use wyrm_core::args::Args;
+pub use wyrm_link_sdk_derive::Args;
 pub use wyrm_link_sdk_derive::{DriverParamEnum as ParamEnum, DriverParams as Params};
 
 use std::collections::BTreeMap;

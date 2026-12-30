@@ -53,6 +53,7 @@ impl Core {
                     ConnEntry {
                         slot: Slot::valid(lvl, cfg).named(display),
                         enabled: true,
+                        imported: false,
                         devices: BTreeMap::new(),
                         run: None,
                     },
@@ -174,11 +175,18 @@ impl Core {
                 // Validate first; a rejected edit changes nothing.
                 let slot = &self.conn_mut(conn)?.slot;
                 let (old, kind, schema) = (slot.raw.clone(), slot.kind.clone(), slot.schema());
+                // a new name alone says nothing of the address
+                let entered = map_of(&args).keys().any(|k| k != DISPLAY);
                 let (args, display) = edit_display(&args, &old, &slot.display)?;
                 let lvl = self.drv.conn();
                 let cfg = lvl.parse(&kind, &keep_secrets(&schema, &old, &args))?;
+                let drv = self.drv;
                 let c = self.conn_mut(conn)?;
-                if c.slot.cfg.as_ref().is_some_and(|c| c.same(&*cfg)) {
+                // the same address, entered by a person now: the connection opens with it
+                let imported = c.imported;
+                c.imported &= !entered;
+                let confirmed = imported && entered && marks_address(drv);
+                if !confirmed && c.slot.cfg.as_ref().is_some_and(|c| c.same(&*cfg)) {
                     // A new name alone restarts nothing.
                     if c.slot.display != display {
                         c.slot.display = display;

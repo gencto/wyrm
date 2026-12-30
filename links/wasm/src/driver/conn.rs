@@ -12,13 +12,14 @@
 use super::env::{trap, Env};
 use super::shim::{parse, ACTION_CAP, CAP};
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use wyrm_core::{Status, Value};
 use wyrm_driver_api::wire::{self, Answer, Done, Readings, Reply, Tier};
+use wyrm_link_portable::io::Peer;
 use wyrm_link_sdk::driver::erased::{Came, Known};
 use wyrm_link_sdk::driver::framework::{valid_name, MAX_DISPLAY};
 use wyrm_link_sdk::driver::{DriverError, Outcome, PointId, Reading};
@@ -128,9 +129,22 @@ struct Inst {
     runner: Option<DriverRunner>,
     /// The plans the instance has, dropped there when the framework has dropped them.
     plans: HashMap<u32, Weak<PlanData>>,
+    /// The last handle that this thread gave: a number is not used again.
+    handles: Arc<AtomicU32>,
 }
 
 impl Inst {
+    /// The live instance, or a new one, with new sockets for the connection that is opened. Those
+    /// of the connection before are closed, whatever the instance kept: its grants are over.
+    fn opening(&mut self, peers: Vec<Peer>) -> std::result::Result<&mut DriverRunner, Error> {
+        let handles = self.handles.clone();
+        let env = self.env.clone();
+        let r = self.fresh()?;
+        r.set_io(None);
+        r.set_io(Some(Box::new(env.sockets(peers, &handles))));
+        Ok(r)
+    }
+
     /// The live instance.
     fn runner(&mut self) -> std::result::Result<&mut DriverRunner, Error> {
         self.runner
@@ -214,6 +228,7 @@ impl Worker {
             signal: signal.clone(),
             runner: None,
             plans: HashMap::new(),
+            handles: Arc::default(),
         };
         let mark = Ended(ended.clone());
         std::thread::Builder::new()
@@ -325,6 +340,8 @@ fn work(inst: &mut Inst, rx: &Receiver<Msg>) {
                     if let Err(e) = r.close(op) {
                         tracing::debug!("close: {}", trap(&e));
                     }
+                    // what the driver left open is closed too
+                    r.set_io(None);
                 }
             }
         }
@@ -467,7 +484,13 @@ fn gone() -> DriverError {
 }
 
 impl HostPort {
-    pub async fn open(worker: Arc<Worker>, conn: Bytes, listens: bool) -> DriverResult<Self> {
+    /// `peers`: the addresses that a person typed in the config `conn`.
+    pub async fn open(
+        worker: Arc<Worker>,
+        conn: Bytes,
+        peers: Vec<Peer>,
+        listens: bool,
+    ) -> DriverResult<Self> {
         let tasks = Arc::new(AtomicBool::new(false));
         let outcomes: Arc<Mutex<Vec<Outcome>>> = Arc::default();
         let (t, o) = (tasks.clone(), outcomes.clone());
@@ -488,7 +511,7 @@ impl HostPort {
                     outcomes: o,
                     names: i.env.table.diag_extra,
                 };
-                let r = i.fresh().and_then(|r| r.open(op, &conn));
+                let r = i.opening(peers).and_then(|r| r.open(op, &conn));
                 told.read::<Done>("open", r)
             })
             .await;

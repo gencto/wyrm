@@ -1537,6 +1537,8 @@ where
         )
         .with_io(IoSetup {
             policy: cfg.net.clone(),
+            peers: Vec::new(),
+            after: 0,
             serial: cfg.serial.clone(),
             opener: cfg.serial_opener.clone(),
             uses: <E as MakeEngine>::USES,

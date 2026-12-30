@@ -8,12 +8,22 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[lib]
+# cdylib: the driver as a WebAssembly component (`--no-default-features --features wasm`,
+# wasm32-unknown-unknown, ADR 0086); rlib: everything else
+crate-type = ["cdylib", "rlib"]
+
 [features]
+default = ["native"]
+# What runs the driver natively. Without it the crate has what a component has.
+native = ["dep:wyrm-link-sdk"]
+# The component: `wyrm_link_guest::export_driver!(SnmpDriver, udp)`.
+wasm = ["dep:wyrm-link-guest"]
 # In-process SNMP agent for tests and demos.
-sim = []
-bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
+sim = ["native", "dep:tokio"]
+bin = ["sim", "dep:clap", "tokio/macros", "tokio/rt-multi-thread", "tokio/signal"]
 # The link as a package binary (ADR 0021).
-process = ["wyrm-link-sdk/process"]
+process = ["native", "wyrm-link-sdk/process"]
 
 [[bin]]
 name = "wyrm-snmp-sim"
@@ -25,9 +35,12 @@ required-features = ["process"]
 
 [dependencies]
 thiserror.workspace = true
-wyrm-core = { workspace = true, features = ["rand"] }
-wyrm-link-sdk.workspace = true
-tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net"] }
+# These build for wasm32: keep the others optional.
+wyrm-core.workspace = true
+wyrm-driver-api.workspace = true
+wyrm-link-io.workspace = true
+wyrm-link-sdk = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt", "time", "net"], optional = true }
 tracing.workspace = true
 zeroize.workspace = true
 # SNMPv3 USM (RFC 3414, 3826, 7860): RustCrypto, MIT OR Apache-2.0.
@@ -38,10 +51,23 @@ aes.workspace = true
 cfb-mode.workspace = true
 clap = { workspace = true, optional = true }
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+wyrm-link-guest = { workspace = true, optional = true }
+
 [dev-dependencies]
-wyrm-link-snmp = { path = ".", features = ["sim"] }
+wyrm-link-snmp = { path = ".", features = ["sim", "process"] }
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "test-util"] }
+# the driver as a component (ADR 0086)
+wyrm-link-wasm.workspace = true
+wyrm-wasm-host.workspace = true
+wit-component.workspace = true
+# `examples/snmp_forms.rs`, the bench of ADR 0086
+wyrm-bench.workspace = true
+wyrm-malloc.workspace = true
+ed25519-dalek.workspace = true
+rcgen.workspace = true
+zenoh = { workspace = true, features = ["transport_tls"] }
 
 # The package (ADR 0021): `wyr link pack`.
 [package.metadata.wyrm-link]
@@ -49,6 +75,11 @@ name = "snmp"
 description = "SNMP v2c and v3 (USM: SHA-1/SHA-256, AES-128) agents: batched GET, GETBULK table columns, SET, walk"
 bin = "wyrm-link-snmp"
 features = ["process"]
+
+# its component (ADR 0086)
+[package.metadata.wyrm-link.wasm]
+name = "snmp-wasm"
+default-features = false
 
 [lints]
 workspace = true

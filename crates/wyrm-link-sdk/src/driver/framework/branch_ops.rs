@@ -211,7 +211,9 @@ pub(super) fn new_conn(
     reenter: &mut Vec<String>,
 ) -> Result<ConnEntry> {
     let tree = conn_tree(drv, node, name, reenter)?;
-    let entry = load_conn(drv, name, &tree)?;
+    let mut entry = load_conn(drv, name, &tree)?;
+    // kept for every driver: a later version of a component may mark another param
+    entry.imported = !own_imported(drv);
     for (dn, d) in &entry.devices {
         diag_reserved(drv, dn)?;
         check_new(drv, d.points.keys(), &d.folders)?;
@@ -320,12 +322,7 @@ impl Core {
                     return Err(LinkError::invalid_parameter(format!("{name} exists")));
                 }
                 branch::check_copy(1 + src.devices.values().map(DevEntry::count).sum::<usize>())?;
-                let entry = ConnEntry {
-                    slot: src.slot.clone(),
-                    enabled: false,
-                    devices: src.devices.clone(),
-                    run: None,
-                };
+                let entry = src.stopped_copy();
                 self.conns.insert(name.clone(), entry);
                 self.save_or_undo(|fw| {
                     fw.conns.remove(&name);

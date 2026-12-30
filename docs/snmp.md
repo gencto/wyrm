@@ -10,7 +10,10 @@ and the quality ladder are the framework's, as in every framework link
 
 Install it with Install Link ▸ *from Driver*, driver `snmp` (embedded or
 process), or as the package `snmp` (`wyr link pack`, binary
-`wyrm-link-snmp`).
+`wyrm-link-snmp`). The package `snmp-wasm` is the same driver as a component that
+runs inside the broker, in a sandbox (ADR 0086, 64-bit boards): it needs no
+process of its own, and about as much memory as one. `sys/links/<id>` ▸ Use package moves a link between the two. See §7 for what
+the component may reach.
 
 ## 1. The tree
 
@@ -256,6 +259,13 @@ connection. The device ping is the same GET in the device's view; any answer,
   link's credentials (interface, ARP, vendor tables beyond the configured
   points) and costs the agent up to hundreds of requests, so a `read` or
   `write` caller is refused.
+
+* **As a component** (`snmp-wasm`) the link sends only to the `host` and `port` that a
+  person entered in a connection, or that the link's `net` lists. An agent on
+  loopback needs `udp:127.0.0.1:<port>` in `net` too. The host of an imported
+  connection opens nothing until you enter it with ▸ Edit. A component is not told that
+  a port is closed (ICMP): such an agent is a silent one, so its device
+  fails and the connection stays `connected`.
 
 ## 8. Walk
 

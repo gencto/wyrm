@@ -190,6 +190,13 @@ pub trait Erased: Send + Sync + 'static {
     fn diag_extra(&self) -> &'static [&'static str];
     /// [`Driver::FOLDERS`].
     fn folders(&self) -> bool;
+    /// The stored tree has a text of a connection also where it is the default of its param. Else
+    /// it is left out, and is the default of the version that loads the tree. An address marked
+    /// with `reach` is always left out: a default is no address that a person entered, also after
+    /// an update.
+    fn stores_defaults(&self) -> bool {
+        true
+    }
     /// [`Driver::STALE_WHILE_WAITING`].
     fn stale_while_waiting(&self) -> bool;
     fn stale_misses(&self) -> u32;
@@ -224,7 +231,13 @@ pub trait Erased: Send + Sync + 'static {
 
     /// [`Driver::plan`] for the points `(id, config)`.
     fn plan(&self, dev: &dyn Cfg, points: &[(&str, &dyn Cfg)]) -> Arc<Plan>;
-    fn open<'a>(&self, conn: &'a dyn Cfg) -> Fut<'a, std::result::Result<Box<Port>, DriverError>>;
+    /// `imported`: the params came with an import, and nobody has entered them since. An address
+    /// in them grants nothing to a driver that is not trusted. A native driver is.
+    fn open<'a>(
+        &self,
+        conn: &'a dyn Cfg,
+        imported: bool,
+    ) -> Fut<'a, std::result::Result<Box<Port>, DriverError>>;
     fn ping<'a>(
         &self,
         t: &'a mut Port,
@@ -478,7 +491,11 @@ impl<D: Driver> Erased for Shim<D> {
         Arc::new(D::plan(dev, &points))
     }
 
-    fn open<'a>(&self, conn: &'a dyn Cfg) -> Fut<'a, std::result::Result<Box<Port>, DriverError>> {
+    fn open<'a>(
+        &self,
+        conn: &'a dyn Cfg,
+        _imported: bool,
+    ) -> Fut<'a, std::result::Result<Box<Port>, DriverError>> {
         let Some(conn) = cast::<D::Conn>(conn) else {
             return ready(Err(foreign()));
         };

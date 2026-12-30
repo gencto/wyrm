@@ -239,6 +239,7 @@ impl Control {
             here: &here,
             changed,
             drivers: &drivers,
+            host: &*self.host,
         };
         let of_link = |d: &LinkDef| {
             let mut more: Vec<String> = Vec::new();
