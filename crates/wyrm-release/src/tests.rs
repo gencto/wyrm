@@ -1716,6 +1716,15 @@ fn the_guard_takes_a_failed_trial_back() {
         UpdateFile::load(&data).unwrap().reason,
         "rolled back by user:ann"
     );
+    // by hand, with the text of docs/operations.md ("A rollback by hand")
+    trial(&|u| u.state = UpdateState::Confirmed);
+    let file = data.join(STATE_FILE);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let asked = text.replace(r#""rollback": """#, r#""rollback": "by hand""#);
+    assert_ne!(asked, text);
+    std::fs::write(&file, asked).unwrap();
+    assert!(matches!(run(), Guarded::RolledBack { .. }));
+    assert_eq!(l.current_version().as_deref(), Some("0.1.0"));
     // the old version is gone: the new one stays, and that is said
     trial(&|u| u.attempts = 3);
     std::fs::rename(l.versions().join("0.1.0"), d.join("away")).unwrap();

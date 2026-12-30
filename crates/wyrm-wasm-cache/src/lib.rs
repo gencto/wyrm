@@ -106,15 +106,40 @@ fn sync_dir(_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
+/// Mode 0700 for the directory `dir`, never for what a link in its place leads to. A directory
+/// may have a mode that keeps its own user from reading it, so it is opened without a right
+/// (`O_PATH`), and the change goes through that descriptor: `fchmod` does not take such a one.
+#[cfg(target_os = "linux")]
 fn own_mode(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    use rustix::fs::{chmod, open, Mode, OFlags};
+    use std::os::fd::AsRawFd;
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let fd = open(dir, flags, Mode::empty())?;
+    Ok(chmod(
+        format!("/proc/self/fd/{}", fd.as_raw_fd()),
+        Mode::RWXU,
+    )?)
+}
+
+/// The same where there is no `O_PATH`: the call itself follows no link.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn own_mode(dir: &Path) -> std::io::Result<()> {
+    use rustix::fs::{chmodat, AtFlags, Mode, CWD};
+    Ok(chmodat(CWD, dir, Mode::RWXU, AtFlags::SYMLINK_NOFOLLOW)?)
 }
 
 #[cfg(not(unix))]
 fn own_mode(_dir: &Path) -> std::io::Result<()> {
     Ok(())
+}
+
+/// Remove the directory `dir`, whose mode was set with the result `mode`. The removal decides: an
+/// empty directory of another user has a mode that is not ours to change, and it can go.
+fn clear(dir: &Path, mode: std::io::Result<()>) -> std::io::Result<()> {
+    if let Err(e) = mode {
+        tracing::debug!("the mode of {} is not changed: {e}", dir.display());
+    }
+    std::fs::remove_dir_all(dir)
 }
 
 /// Remove the cache of `data_dir`: it is switched off, or it must not be used. A cache that is
@@ -125,11 +150,8 @@ pub fn remove(data_dir: &Path) -> std::io::Result<()> {
         Err(e) => return wyrm_core::files::gone_ok(e),
         // by its own name, never what it leads to
         Ok(m) if !m.is_dir() => std::fs::remove_file(&dir),
-        Ok(_) => {
-            // its mode may be one that keeps its own user out
-            own_mode(&dir)?;
-            std::fs::remove_dir_all(&dir)
-        }
+        // its mode may be one that keeps its own user out
+        Ok(_) => clear(&dir, own_mode(&dir)),
     }?;
     // a power cut does not bring it back
     sync_dir(data_dir)

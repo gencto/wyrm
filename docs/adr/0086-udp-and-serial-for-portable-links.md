@@ -1400,7 +1400,8 @@ and in the unit `StandardInput=file:/etc/wyrm-keys/wasm-cache.key` ([operations.
 make, its user can open. Without `key_on_stdin` the directory is removed at the start and each start compiles as before.
 A broker before this change refuses a `wyrmd.json5` with this section, and so does its guard. After an update one restart comes
 before the section, and a rollback comes after it is taken out: `rollback_update` lets the older version check the file first and is
-refused when that version does not take it.
+refused when that version does not take it. This is not special to `wasm_cache`: a guard one start behind refuses any section that is
+new to it (the rule is in [operations.md](../operations.md), "Layout and unit").
 
 Within one run the cache adds nothing: the host keeps compiled code in memory, so a restarted link or a rebuilt
 router never compiled again. The gain is the start of the broker.
