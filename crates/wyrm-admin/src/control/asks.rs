@@ -981,6 +981,28 @@ async fn the_serial_ports_of_a_component_that_comes_with_a_backup() {
     assert!(!said.contains("link p: serial"), "{said}");
 }
 
+/// The same package, whose component does not describe itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_unknown_serial_ports_of_a_package_in_a_backup() {
+    let here = Here::new("asks-port-unread");
+    here.package(&meter("1.0.0", 1, "unread"));
+    let b = here.start().await;
+    let packages = [SectionName::Packages];
+    let broker = b.backup(&packages).await;
+    b.ctl.apply(Op::RemovePackage("meter".into())).unwrap();
+    std::fs::remove_dir_all(b.ctl.packages_root().join("meter")).unwrap();
+    let said = b
+        .asks(
+            "backups",
+            "restore_apply",
+            restore(&broker, "replace", &packages),
+        )
+        .await;
+    let asks = ["1 serial port", UNREAD, PORT_UNREAD].map(|a| format!("package meter: {a}"));
+    let asks: Vec<&str> = asks.iter().map(String::as_str).collect();
+    assert_eq!(said, restores_broker(&asks));
+}
+
 /// `use_package` for a driver with serial ports: the component has those that a person entered, the
 /// process has all of the host.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

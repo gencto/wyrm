@@ -1135,7 +1135,8 @@ mod tests {
                 begun,
                 30_000,
             );
-            assert_eq!(got.is_err(), begun, "{got:?}");
+            let empty = !begun && got == Ok(Vec::new());
+            assert!(empty || got == Err(Status::Timeout), "{got:?}");
             assert!(took < quick, "{took:?}");
         }
     }
