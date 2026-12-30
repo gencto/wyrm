@@ -297,15 +297,12 @@ async fn a_mirror_serves_another_links_subtree() {
         state(&srv, "srv/m").as_deref() == Some("connected")
     })
     .await;
-    wait("a mirror without a read grant fails", || {
+    // the framework says the state first and the error right after it
+    wait("a mirror without a read grant fails and says why", || {
         state(&srv, "srv/nogrant").as_deref() == Some("failed")
+            && error(&srv, "srv/nogrant").contains("read grant")
     })
     .await;
-    assert!(
-        error(&srv, "srv/nogrant").contains("read grant"),
-        "{}",
-        error(&srv, "srv/nogrant")
-    );
 
     // listed, but nothing followed before a client asks
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
