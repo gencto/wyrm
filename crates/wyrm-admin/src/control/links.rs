@@ -707,12 +707,14 @@ impl Admin {
         sub: &str,
     ) -> wyrm_link_sdk::Result<()> {
         let def = self.def(id)?;
+        let edit = self.ctl.claim_edit(id)?;
         self.ctl
             .apply(Op::SetLogLevel {
                 link: Some(id.to_owned()),
                 level,
             })
             .map_err(rejected)?;
+        drop(edit);
         match def.mode {
             Mode::Embedded => {
                 if let Some(lc) = crate::logs::global() {

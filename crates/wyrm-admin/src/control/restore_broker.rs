@@ -2198,77 +2198,17 @@ pub(super) struct RestoreApply {
     pub how: ApplyHow,
 }
 
-impl Admin {
-    /// `sys/backups/~act/restore_check` and `restore_apply`. The caller holds
-    /// `Control::busy` (taken before the arguments are read).
-    pub(super) async fn restore_broker(
-        &self,
-        file: RestoreCheck,
-        apply: Option<ApplyHow>,
-        sub: &str,
-        remote: bool,
-    ) -> wyrm_link_sdk::Result<Option<Value>> {
-        let ctl = &self.ctl;
-        let upload = file.upload;
-        let passphrase = super::backups::passphrase_bytes(file.passphrase);
-        let taken = ctl.upload_take(&upload)?;
-        let path = taken.path().to_owned();
-        let r = match apply {
-            None => self.restore_check(&path, passphrase).await,
-            Some(how) => {
-                self.restore_apply(&path, how, passphrase, sub, remote)
-                    .await
-            }
-        };
-        // the file stays for the next call (a check, then an apply) until a
-        // replace took it
-        let used = matches!(&r, Ok((_, true)));
-        taken.release(used);
-        // a restore, a backup, an update or an install in flight is a reason to
-        // try again: `BrokerRestoreError::status`
-        r.map(|(v, _)| Some(v)).map_err(LinkError::from)
-    }
-
-    async fn restore_check(
-        &self,
-        path: &Path,
-        passphrase: Option<Zeroizing<Vec<u8>>>,
-    ) -> Result<(Value, bool), BrokerRestoreError> {
-        let (ctl, path) = (self.ctl.clone(), path.to_owned());
-        tokio::task::spawn_blocking(move || -> Result<(Value, bool), BrokerRestoreError> {
-            let size = std::fs::metadata(&path).map_or(0, |m| m.len());
-            let mut r = format::Reader::open(&path, MAX_UPLOAD)?;
-            let c = ctl.check_broker_backup(&mut r, passphrase.as_deref().map(|p| &p[..]))?;
-            Ok((ctl.check_report(&c, size), false))
-        })
-        .await
-        .map_err(BrokerRestoreError::Task)?
-    }
-
-    async fn restore_apply(
-        &self,
+impl Control {
+    /// `restore_apply` with `mode: replace`: all of it is staged, or nothing.
+    async fn restore_replace(
+        self: &Arc<Self>,
         path: &Path,
         how: ApplyHow,
         passphrase: Option<Zeroizing<Vec<u8>>>,
         sub: &str,
         remote: bool,
     ) -> Result<(Value, bool), BrokerRestoreError> {
-        let ctl = &self.ctl;
-        let (chosen, mode) = (how.sections, how.mode);
-        let allowed = mode.sections();
-        if let Some(s) = chosen.iter().find(|s| !allowed.contains(s)) {
-            return Err(BrokerRestoreError::Section { section: *s, mode });
-        }
-        if chosen.is_empty() {
-            return Err(BrokerRestoreError::NoSections);
-        }
-        if mode == RestoreMode::Add {
-            return self
-                .restore_add(path, &chosen, passphrase, how.accept, sub)
-                .await
-                .map(|v| (v, false));
-        }
-        let (replace_keys, accept) = (how.replace_keys, how.accept);
+        let (chosen, replace_keys, accept) = (how.sections, how.replace_keys, how.accept);
         // a caller from above is refused before the file is opened
         if remote {
             replace_gates(&Gates {
@@ -2282,10 +2222,14 @@ impl Admin {
         }
         // nothing else changes a package or a link while this is staged
         // (ADR 0048 §1.9); the claim stays until the broker stops
-        let claim = ctl.claims.broker().map_err(BrokerRestoreError::Busy)?;
-        let (ctl2, path2, sub2, chosen2) =
-            (ctl.clone(), path.to_owned(), sub.to_owned(), chosen.clone());
-        let staged = tokio::task::spawn_blocking(move || -> Result<Plan, BrokerRestoreError> {
+        let claim = self.claims.broker().map_err(BrokerRestoreError::Busy)?;
+        let (ctl2, path2, sub2, chosen2) = (
+            self.clone(),
+            path.to_owned(),
+            sub.to_owned(),
+            chosen.clone(),
+        );
+        tokio::task::spawn_blocking(move || -> Result<Plan, BrokerRestoreError> {
             let ctl = ctl2;
             let pass = passphrase.as_deref().map(|p| &p[..]);
             let mut r = format::Reader::open(&path2, MAX_UPLOAD)?;
@@ -2349,15 +2293,19 @@ impl Admin {
             )?;
             info!(backup = %job.id, "what the restore replaces is backed up");
             let plan = ctl.stage_replace(&mut r, &c, &chosen2, accept, &sub2)?;
-            // here, not after the wait: who asked may be gone
-            claim.keep();
+            ctl.stop_for_replace(claim, &plan, &sub2);
             Ok(plan)
         })
         .await
-        .map_err(BrokerRestoreError::Task)
-        .and_then(|r| r);
-        let plan = staged?;
-        ctl.record(
+        .map_err(BrokerRestoreError::Task)?
+        .map(|plan| Self::replace_answer(&chosen, &plan))
+    }
+
+    /// What `plan` names is staged: the broker stops, and the next start applies it. Called where
+    /// the staging ends, not where its answer is waited for: who asked may be gone.
+    fn stop_for_replace(self: &Arc<Self>, claim: claims::BrokerClaim, plan: &Plan, sub: &str) {
+        claim.keep();
+        self.record(
             sub,
             AuditOp::RestoreApply,
             &plan.backup,
@@ -2370,11 +2318,14 @@ impl Admin {
         );
         warn!(by = sub, sections = %format::section_names(&plan.sections), "restore staged: the broker stops and applies it at the next start");
         // answer first, then stop: the supervisor starts the broker again
-        let stop = ctl.clone();
+        let stop = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(500)).await;
             stop.request_stop();
         });
+    }
+
+    fn replace_answer(chosen: &[SectionName], plan: &Plan) -> (Value, bool) {
         let mut answer = BTreeMap::from([
             ("mode".to_owned(), Value::from("replace")),
             ("sections".to_owned(), section_values(&plan.sections)),
@@ -2389,7 +2340,82 @@ impl Admin {
                 )]),
             );
         }
-        Ok((Value::Map(answer), true))
+        (Value::Map(answer), true)
+    }
+}
+
+impl Admin {
+    /// `sys/backups/~act/restore_check` and `restore_apply`. The caller holds
+    /// `Control::busy` (taken before the arguments are read).
+    pub(super) async fn restore_broker(
+        &self,
+        file: RestoreCheck,
+        apply: Option<ApplyHow>,
+        sub: &str,
+        remote: bool,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        let ctl = &self.ctl;
+        let upload = file.upload;
+        let passphrase = super::backups::passphrase_bytes(file.passphrase);
+        let taken = ctl.upload_take(&upload)?;
+        let path = taken.path().to_owned();
+        let r = match apply {
+            None => self.restore_check(&path, passphrase).await,
+            Some(how) => {
+                self.restore_apply(&path, how, passphrase, sub, remote)
+                    .await
+            }
+        };
+        // the file stays for the next call (a check, then an apply) until a
+        // replace took it
+        let used = matches!(&r, Ok((_, true)));
+        taken.release(used);
+        // a restore, a backup, an update or an install in flight is a reason to
+        // try again: `BrokerRestoreError::status`
+        r.map(|(v, _)| Some(v)).map_err(LinkError::from)
+    }
+
+    async fn restore_check(
+        &self,
+        path: &Path,
+        passphrase: Option<Zeroizing<Vec<u8>>>,
+    ) -> Result<(Value, bool), BrokerRestoreError> {
+        let (ctl, path) = (self.ctl.clone(), path.to_owned());
+        tokio::task::spawn_blocking(move || -> Result<(Value, bool), BrokerRestoreError> {
+            let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+            let mut r = format::Reader::open(&path, MAX_UPLOAD)?;
+            let c = ctl.check_broker_backup(&mut r, passphrase.as_deref().map(|p| &p[..]))?;
+            Ok((ctl.check_report(&c, size), false))
+        })
+        .await
+        .map_err(BrokerRestoreError::Task)?
+    }
+
+    async fn restore_apply(
+        &self,
+        path: &Path,
+        how: ApplyHow,
+        passphrase: Option<Zeroizing<Vec<u8>>>,
+        sub: &str,
+        remote: bool,
+    ) -> Result<(Value, bool), BrokerRestoreError> {
+        let (chosen, mode) = (&how.sections, how.mode);
+        let allowed = mode.sections();
+        if let Some(s) = chosen.iter().find(|s| !allowed.contains(s)) {
+            return Err(BrokerRestoreError::Section { section: *s, mode });
+        }
+        if chosen.is_empty() {
+            return Err(BrokerRestoreError::NoSections);
+        }
+        if mode == RestoreMode::Add {
+            return self
+                .restore_add(path, chosen, passphrase, how.accept, sub)
+                .await
+                .map(|v| (v, false));
+        }
+        self.ctl
+            .restore_replace(path, how, passphrase, sub, remote)
+            .await
     }
 
     /// `mode: add`: what does not exist yet, live.
@@ -4854,6 +4880,28 @@ mod tests {
         assert_eq!(job.status, super::super::backups::JobStatus::Failed);
         assert!(job.error.contains("a.wasm"), "{}", job.error);
         h.stop().await;
+    }
+
+    /// Who asked for a `replace` gives up while it is staged: the broker stops all the same.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_staged_replace_stops_the_broker_when_who_asked_gives_up() {
+        let ctl = exporting("restore-given-up");
+        let path = made(&ctl, "all.wyrm-backup", &[SectionName::Dataflows]);
+        let how = ApplyHow {
+            sections: vec![SectionName::Dataflows],
+            mode: RestoreMode::Replace,
+            replace_keys: false,
+            accept: true,
+        };
+        let mut asked = Box::pin(ctl.restore_replace(&path, how, None, "t", false));
+        let first =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(asked.as_mut().poll(cx).is_pending()));
+        assert!(first.await, "it is under way");
+        drop(asked);
+        let stops = tokio::time::timeout(Duration::from_secs(20), ctl.stop_requested());
+        stops.await.expect("the broker stops");
+        assert!(ctl.is_replacing() && ctl.cfg.data_dir.join(PENDING).exists());
+        assert!(ctl.claim_package("p").is_err());
     }
 
     /// The link secrets of a backup: a broker-made one is never taken, and a

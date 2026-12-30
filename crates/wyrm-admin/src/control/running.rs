@@ -922,6 +922,64 @@ mod tests {
         b.session.close().await.unwrap();
     }
 
+    /// The definition of a link stays as it is for as long as an operation holds the link, however
+    /// close an edit came before it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn nothing_edits_a_link_that_an_operation_holds() {
+        let mut far = def("far", "device", 1);
+        far.mode = Mode::External;
+        far.token_hash = "h".into();
+        let b = attached("edit-held", vec![far]).await;
+        let admin = b.admin();
+        let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let holds = std::thread::spawn({
+            let (ctl, ended) = (b.ctl.clone(), ended.clone());
+            move || {
+                let mut holds = 0;
+                while !ended.load(SeqCst) {
+                    if let Ok(_held) = ctl.claim_link("far") {
+                        let before = ctl.registry().links["far"].clone();
+                        std::thread::sleep(Duration::from_millis(2));
+                        assert_eq!(ctl.registry().links["far"], before);
+                        holds += 1;
+                    }
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+                holds
+            }
+        });
+        let busy = |r: wyrm_link_sdk::Result<()>| match r {
+            Ok(()) => 1,
+            // stored: the router has not declared the node of the value yet
+            Err(e) if e.status == Status::NotFound => 1,
+            Err(e) => {
+                assert_eq!(e.status, Status::Busy, "{e}");
+                0
+            }
+        };
+        let mut edits = [0; 3];
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        for n in 0u64.. {
+            if edits.iter().all(|n| *n >= 20) || std::time::Instant::now() > until {
+                break;
+            }
+            tokio::time::sleep(Duration::from_micros(200)).await;
+            let params = Value::Map([("n".to_owned(), Value::UInt(n))].into());
+            let edit = admin.update_params("far", params, "t", AuditOp::Update);
+            edits[0] += busy(edit.await.map(|_| ()));
+            let level = [Perm::Read, Perm::Write][n as usize % 2];
+            let edit = admin.grant("far", "wy/{site}/downstream/x", level, "t");
+            edits[1] += busy(edit.await);
+            let level = [None, Some(LogLevel::Debug)][n as usize % 2];
+            edits[2] += busy(admin.set_link_log_level("far", level, "t").await);
+        }
+        ended.store(true, SeqCst);
+        assert!(holds.join().unwrap() > 0);
+        assert!(edits.iter().all(|n| *n >= 20), "{edits:?}");
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
     /// A link's grants are those of the operation that holds the link or its package.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_grant_during_an_operation_is_busy() {

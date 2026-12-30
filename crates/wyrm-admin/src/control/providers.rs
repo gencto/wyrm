@@ -1111,13 +1111,15 @@ impl Control {
     }
 
     /// The stored link `d` onto the installed package `name`; nothing when it is not
-    /// installed, or older than the driver it replaces. `true`: it moved.
+    /// installed, or older than the driver it replaces. `true`: it moved. `busy` while an operation
+    /// has the link, or when `d` is not what it is: the next router moves it.
     fn move_link(&self, d: &LinkDef, name: &str) -> Result<bool, LinkError> {
         let Some(mode) = self.package_mode(name, least_of(name)) else {
             return Ok(false);
         };
         // on a package it has what it had; one that ran in the broker had no limit to name
         let host = self.unasked(&format!("{}{name}", packages::DRIVER_PREFIX), mode);
+        let _edit = self.edit_of(d)?;
         self.set_package(d, name, mode, host, None, "system")?;
         Ok(true)
     }
