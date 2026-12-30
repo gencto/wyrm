@@ -142,6 +142,7 @@ wyrm-gateway.workspace = true
 zeroize.workspace = true
 wyrm-link-mock = { workspace = true, optional = true }
 wyrm-link-wasm.workspace = true
+wyrm-wasm-cache.workspace = true
 wyrm-link-modbus = { workspace = true, optional = true }
 wyrm-link-s7 = { workspace = true, optional = true }
 wyrm-link-enip = { workspace = true, optional = true }
@@ -214,9 +215,10 @@ thiserror.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
-# the host name for the gateway's certificate (`uname`, no `unsafe`)
+# the host name for the gateway's certificate (`uname`), the key of the compiled code on the
+# standard input (`stdio`); no `unsafe`
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["system"] }
+rustix = { workspace = true, features = ["stdio", "system"] }
 
 # what holds a process link to its own files (ADR 0085)
 [target.'cfg(target_os = "linux")'.dependencies]

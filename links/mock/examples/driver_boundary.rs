@@ -31,6 +31,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wyrm_bench::{Lat, Perf, Usage};
 use wyrm_core::{Perm, Value};
@@ -39,12 +40,16 @@ use wyrm_link_sdk::driver::{Framework, Tree};
 use wyrm_link_sdk::{Link, TestHarness};
 use wyrm_link_wasm::driver::DriverConfig;
 use wyrm_link_wasm::DriverLink;
+use wyrm_wasm_cache::{CodeCache, Limits};
 
 wyrm_core::name_enum! {
     /// Where the driver runs.
     enum Form as "form" without codec {
         Native => "native",
         Component => "component",
+        /// The component, its compiled code kept on disk by an earlier start (ADR 0086). The
+        /// start cases only.
+        Cached => "cached",
     }
 }
 
@@ -333,6 +338,22 @@ fn store(file: &str) -> PathBuf {
     root
 }
 
+/// The compiled code of the components is kept below the store `root`, as the broker keeps it
+/// in its `data_dir`.
+fn cache(root: &str) -> Arc<CodeCache> {
+    let data = Path::new(root).join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let cache = Arc::new(CodeCache::open(&data, Limits::default(), &[7; 32]).unwrap());
+    wyrm_link_wasm::set_code_cache(Some(cache.clone()));
+    cache
+}
+
+/// The forms of a case.
+fn forms(c: &Case) -> impl Iterator<Item = Form> + '_ {
+    let all = Form::ALL.iter().copied();
+    all.filter(|f| *f != Form::Cached || matches!(c.what, What::Start | What::Tree))
+}
+
 fn child(args: &Args, form: Form, name: &str) {
     // as the broker does at its start
     wyrm_malloc::return_large_buffers();
@@ -353,7 +374,8 @@ fn child(args: &Args, form: Form, name: &str) {
                 run::<Framework<MockDev>>(case.what, case.shape, args.secs, |_| tree(), &line)
                     .await;
             }
-            Form::Component => {
+            Form::Component | Form::Cached => {
+                let kept = (form == Form::Cached).then(|| cache(&args.component));
                 wyrm_link_wasm::set_component_root(PathBuf::from(&args.component));
                 let cfg = |i| DriverConfig {
                     component: package(if case.what == What::Shared { 0 } else { i }),
@@ -363,6 +385,10 @@ fn child(args: &Args, form: Form, name: &str) {
                     tree: tree(),
                 };
                 run::<DriverLink>(case.what, case.shape, args.secs, cfg, &line).await;
+                // the figures are out: the next start finds the file
+                if let Some(c) = kept {
+                    c.settle();
+                }
             }
         }
     });
@@ -433,9 +459,13 @@ fn main() {
         if !name.contains(&a.only) {
             continue;
         }
-        for form in Form::ALL.iter() {
+        for form in forms(&c) {
+            if form == Form::Cached {
+                // the first start compiles and keeps the code; it is printed and not counted
+                spawn(&me, &root, &a, &name, form);
+            }
             let runs: Vec<BTreeMap<String, f64>> = (0..a.runs.max(1))
-                .map(|_| spawn(&me, &root, &a, &name, *form))
+                .map(|_| spawn(&me, &root, &a, &name, form))
                 .collect();
             got.insert(format!("{name}/{}", form.name()), median(&runs));
         }
@@ -515,6 +545,8 @@ fn table(names: &[(Case, String)], got: &BTreeMap<String, BTreeMap<String, f64>>
             What::Start | What::Tree => {
                 for col in ["start_ms", "first_value_ms", "cpu_ms", "peak_rss_mib"] {
                     row(&format!("{name} {col}"), both(name, col));
+                    let kept = (of(name, Form::Native, col), of(name, Form::Cached, col));
+                    row(&format!("  code kept: {col}"), kept);
                 }
             }
         }

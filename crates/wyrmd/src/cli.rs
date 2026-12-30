@@ -328,6 +328,11 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
         .await
         .map(|()| ExitCode::SUCCESS);
     }
+    if matches!(args.cmd, Some(Cmd::UpdateGuard | Cmd::GuardRefresh)) {
+        // the unit gives it the standard input of the broker
+        link_exec::keep_memory_private();
+        crate::code_cache::let_go_of_stdin()?;
+    }
     let text = std::fs::read_to_string(&args.config)
         .map_err(|e| format!("{}: {e}", args.config.display()))?;
     let mut cfg = Config::from_json5(&text)?;
@@ -435,7 +440,9 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
         }
         _ => {}
     }
-    link_exec::keep_memory_private();
+    let mut cfg = cfg;
+    let private = link_exec::keep_memory_private();
+    cfg.wasm_cache.take_key(private)?;
     if cfg.admin_keys.is_empty() {
         tracing::warn!("no admin_keys: every set/invoke will be denied");
     }

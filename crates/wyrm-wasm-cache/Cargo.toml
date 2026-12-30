@@ -1,0 +1,25 @@
+[package]
+name = "wyrm-wasm-cache"
+description = "WYRM: the compiled code of WASM components on disk, in a directory only the broker reads, each file authenticated before it is used"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+wasmtime.workspace = true
+wyrm-core = { workspace = true, features = ["rand"] }
+hmac.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+wat.workspace = true
+
+[lints]
+workspace = true

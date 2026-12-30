@@ -590,6 +590,7 @@ fn tls_files_of_site_ca() {
 const CONFIG_STRUCTS: &[(&str, &str)] = &[
     ("Config", ""),
     ("LinkIsolationSection", "link_isolation"),
+    ("WasmCacheSection", "wasm_cache"),
     ("BackupsSection", "backups"),
     ("AlarmSection", "alarm"),
     ("DqlSection", "dql"),
@@ -674,6 +675,7 @@ fn every_text_field_of_the_config_is_shown_or_masked_on_purpose() {
     let sources = [
         include_str!("config.rs"),
         include_str!("isolation.rs"),
+        include_str!("code_cache.rs"),
         include_str!("sections.rs"),
         include_str!("standby.rs"),
         include_str!("update.rs"),
@@ -688,7 +690,8 @@ fn every_text_field_of_the_config_is_shown_or_masked_on_purpose() {
         assert!(!fields.is_empty(), "{name}: no fields read");
         for (field, ty) in fields {
             // not read from the file
-            if *name == "Config" && field == "config_file" {
+            let given = [("Config", "config_file"), ("WasmCacheSection", "key")];
+            if given.contains(&(*name, field.as_str())) {
                 continue;
             }
             let path = match prefix {
@@ -888,7 +891,7 @@ fn send_links_name_a_link_and_its_folder() {
 /// binary hosts (`wyr repo check` cannot see this list).
 #[test]
 fn official_builtin_forms_are_drivers_of_wyrmd() {
-    let drivers = Drivers.drivers();
+    let drivers = Drivers::default().drivers();
     for l in &wyrm_admin::official::embedded().links {
         if let Some(d) = &l.forms.builtin {
             assert!(
@@ -1232,7 +1235,7 @@ fn builtin_rows_carry_their_links_names() {
     for (row, link) in &rows {
         assert_eq!(row, link, "the row of {link} is named {row}");
     }
-    let mut names = Drivers.drivers();
+    let mut names = Drivers::default().drivers();
     let n = names.len();
     names.sort_unstable();
     names.dedup();

@@ -9,9 +9,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use wyrm_core::hex::{is_lower_hex, sha256_hex};
-use wyrm_wasm_host::{Host, NodeArtifact, NodeWorld};
+use wyrm_wasm_host::{CacheSlot, CodeCache, Host, NodeArtifact, NodeWorld};
 
 /// Why a component was not stored or not loaded. The texts are the ones
 /// these errors had as a `String`: they reach the refusals of `put_artifact`
@@ -60,6 +60,8 @@ pub enum ArtifactError {
 pub struct Artifacts {
     dir: PathBuf,
     host: OnceLock<Result<Host, wyrm_wasm_host::Error>>,
+    /// Where the host keeps compiled code on disk.
+    disk: CacheSlot,
     loaded: Mutex<HashMap<String, NodeArtifact>>,
 }
 
@@ -68,13 +70,19 @@ impl Artifacts {
         Self {
             dir: dir.into(),
             host: OnceLock::new(),
+            disk: CacheSlot::default(),
             loaded: Mutex::new(HashMap::new()),
         }
     }
 
+    /// The compiled code is kept in `cache` from now on (ADR 0086).
+    pub fn set_code_cache(&self, cache: Option<Arc<CodeCache>>) {
+        self.disk.set(cache);
+    }
+
     fn host(&self) -> Result<&Host, ArtifactError> {
         self.host
-            .get_or_init(Host::new)
+            .get_or_init(|| Host::with_cache(self.disk.clone()))
             .as_ref()
             .map_err(|e| ArtifactError::Host(e.clone()))
     }

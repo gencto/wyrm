@@ -1742,6 +1742,30 @@ pub(super) fn rollback_is_local(remote: bool) -> Result<(), LinkError> {
     Ok(())
 }
 
+/// Does the kept version `from` start with this broker's configuration? It refuses a section
+/// that it does not know, as the guard and as the broker, and nothing would then start.
+async fn takes_config(ctl: &Control, layout: &Layout, from: &str) -> Result<(), LinkError> {
+    let config = ctl.cfg.updates.config_file.as_deref();
+    let config =
+        config.ok_or_else(|| LinkError::not_supported(StageError::NoConfig.to_string()))?;
+    let keys = ctl.cfg.updates.keys.clone();
+    let (l, v) = (layout.clone(), from.to_owned());
+    // it runs here only if the guard would let it start
+    tokio::task::spawn_blocking(move || l.verify(&v, &keys))
+        .await
+        .map_err(|e| LinkError::internal(e.to_string()))?
+        .map_err(|e| layout_refusal(&e))?;
+    let argv = ["-c".into(), config.into(), "check".into()];
+    let said = release::run_binary(&layout.bin_of(from), &argv, BINARY_TIMEOUT).await;
+    said.map(drop).map_err(|e| {
+        LinkError::not_supported(format!(
+            "wyrmd {from} does not take this broker's configuration; take out of {} what is \
+             newer than that version, then ask again: {e}",
+            config.display()
+        ))
+    })
+}
+
 /// `sys/~act/rollback_update`: go back to the version before a confirmed
 /// update, on purpose. The guard does it at the next start. The caller is
 /// checked first ([`rollback_is_local`]).
@@ -1782,6 +1806,7 @@ pub(super) async fn rollback(
         )));
     }
     let _busy = ctl.busy()?;
+    takes_config(ctl, &layout, &u.from).await?;
     // held until the broker has stopped (see `update`)
     ctl.replacing(true)?;
     // Once `update.json` names who asked, the guard starts the previous version
@@ -1951,6 +1976,8 @@ pub(super) async fn declare(ctx: &LinkCtx, ctl: &Control) -> wyrm_link_sdk::Resu
         RollbackUpdate::action()
             .display("Roll back the broker update")
             .result(ActionResult::Type(TypeCode::Map))
+            // the older binary checks the configuration before the answer
+            .timeout_ms(150_000)
             .level(Perm::Config),
     )
     .await?;
@@ -2501,6 +2528,23 @@ mod tests {
         all_back(&ctl, &of(r#","apps":["alarm"]"#), &live(&[])).unwrap();
     }
 
+    /// The layout after an update from 0.0.1, whose `check` refuses a configuration with the
+    /// word `later`, and an empty configuration.
+    #[cfg(unix)]
+    fn after_an_update(prefix: &Path, me: &str) -> (Layout, PathBuf) {
+        let opt = prefix.join("opt");
+        let built = prefix.join("built");
+        let before =
+            "#!/bin/sh\nif grep -q later \"$2\"; then echo 'unknown field' >&2; exit 1; fi\n";
+        std::fs::write(&built, before).unwrap();
+        Layout::install(&opt, &built, "0.0.1", &[]).unwrap();
+        std::fs::write(&built, "this version").unwrap();
+        let l = Layout::install(&opt, &built, me, &[]).unwrap();
+        let config = prefix.join("wyrmd.json5");
+        std::fs::write(&config, "{}").unwrap();
+        (l, config)
+    }
+
     /// Audit of #152, round 2: `rollback_update` hands the files to the previous
     /// version (the guard goes back at the next start, however this process ends).
     /// Through the action itself: when it answers, `update.json` names who asked
@@ -2514,16 +2558,13 @@ mod tests {
             std::env::temp_dir().join(format!("wyrm-rollback-asked-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&prefix);
         std::fs::create_dir_all(&prefix).unwrap();
-        let built = prefix.join("built");
-        std::fs::write(&built, b"this version").unwrap();
-        let l = Layout::install(&prefix.join("opt"), &built, &me, &[]).unwrap();
-        std::fs::create_dir_all(l.versions().join("0.0.1")).unwrap();
-        std::fs::write(l.bin_of("0.0.1"), b"the version before").unwrap();
+        let (l, config) = after_an_update(&prefix, &me);
         let exe = l.bin_of(&me);
         let exe2 = exe.clone();
         let ctl = super::super::tests::control_tweaked("rollback-asked", move |c| {
             c.updates.mode = UpdateMode::SelfUpdate;
             c.link_exe = exe2;
+            c.updates.config_file = Some(config);
         });
         let d = ctl.cfg.data_dir.clone();
         release::stamp_guard(&d, &me);
@@ -2549,10 +2590,29 @@ mod tests {
         assert!(refused.is_err());
         assert!(!ctl.audit.is_one_by_one());
         let site = ctl.cfg.site.clone();
-        let answer = rollback(&ctl, RollbackUpdate { confirm_site: site }, "user:root")
-            .await
-            .unwrap();
-        assert!(answer.is_some());
+        let ask = || {
+            let confirm_site = site.clone();
+            rollback(&ctl, RollbackUpdate { confirm_site }, "user:root")
+        };
+        // so does a configuration that the version before does not take
+        let config = ctl.cfg.updates.config_file.clone().unwrap();
+        std::fs::write(&config, "{ later: {} }").unwrap();
+        let e = ask().await.unwrap_err().message;
+        assert!(
+            e.contains("does not take") && e.contains("unknown field"),
+            "{e}"
+        );
+        std::fs::write(&config, "{}").unwrap();
+        // and a binary that the guard would not start: it does not run here either
+        let before = l.bin_of("0.0.1");
+        let good = std::fs::read(&before).unwrap();
+        std::fs::write(&before, "#!/bin/sh\ntouch \"$2.ran\"\n").unwrap();
+        assert!(ask().await.is_err());
+        assert!(!config.with_extension("json5.ran").exists());
+        std::fs::write(&before, good).unwrap();
+        assert!(UpdateFile::load(&d).unwrap().rollback.is_empty());
+        assert!(!ctl.audit.is_one_by_one());
+        assert!(ask().await.unwrap().is_some());
         // at the answer: the state file, the switch, and the record written under it
         assert_eq!(UpdateFile::load(&d).unwrap().rollback, "user:root");
         assert!(
@@ -2578,11 +2638,7 @@ mod tests {
             std::env::temp_dir().join(format!("wyrm-rollback-order-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&prefix);
         std::fs::create_dir_all(&prefix).unwrap();
-        let built = prefix.join("built");
-        std::fs::write(&built, b"this version").unwrap();
-        let l = Layout::install(&prefix.join("opt"), &built, &me, &[]).unwrap();
-        std::fs::create_dir_all(l.versions().join("0.0.1")).unwrap();
-        std::fs::write(l.bin_of("0.0.1"), b"the version before").unwrap();
+        let (l, config) = after_an_update(&prefix, &me);
         let exe = l.bin_of(&me);
         let anchors = prefix.join("anchors");
         std::fs::create_dir_all(&anchors).unwrap();
@@ -2590,6 +2646,7 @@ mod tests {
         let ctl = super::super::tests::control_tweaked("rollback-order", move |c| {
             c.updates.mode = UpdateMode::SelfUpdate;
             c.link_exe = exe;
+            c.updates.config_file = Some(config);
             c.anchor_dir = Some(anchors2);
             c.anchor_init = true;
         });

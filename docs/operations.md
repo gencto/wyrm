@@ -1015,7 +1015,8 @@ The recovery time (RTO) of a restart is the sum of:
    another. One core stays free meanwhile. A flow or a schedule that
    commands such a link in the first seconds is refused, as with a process
    link that is not back yet. A rebuild of the router finds the components
-   compiled, so they start with it. On a board with little
+   compiled, so they start with it. With `wasm_cache` (below) the compiled code
+   is kept on disk, and only the first start after an install or an update compiles. On a board with little
    memory and many WASM links set `MALLOC_ARENA_MAX=2` in the broker's
    environment (`Environment=` of its unit): it held 90 MB less on a
    Raspberry Pi 4 with ten of them;
@@ -1339,6 +1340,63 @@ broker's own places. The reason names both: a `data_dir` or `wyrmd.json5` below
   that the links of the backup reach and the links here do not, and needs
   *Accept Requested Rights*.
 
+### Compiled code of WASM components (ADR 0086)
+
+The broker can keep the compiled code of `wasm` packages and of the flow node `wasm` in
+`data_dir/wasm-cache`, so that a start does not compile them again. It is off by default,
+because it needs a key that the user of the broker cannot open. Only the
+service manager can give it one:
+
+1. When this broker was just updated by `update`, restart it once first. The guard of
+   the update is one start behind: it reads `wyrmd.json5` before the broker does, and
+   an older one refuses the new section.
+2. Make the key, as root, in a directory of root alone:
+   ```bash
+   install -d -m 0700 -o root -g root /etc/wyrm-keys
+   (umask 077; { echo wyrm-wasm-cache-key/1; head -c 32 /dev/urandom; } > /etc/wyrm-keys/wasm-cache.key)
+   ```
+   The first line says what the file is; without it the file is refused.
+3. Add to the unit, under `[Service]`:
+   ```ini
+   StandardInput=file:/etc/wyrm-keys/wasm-cache.key
+   ```
+4. Add to `wyrmd.json5`:
+   ```json5
+   wasm_cache: { key_on_stdin: true },   // max_mb: 128 is the default, 1 to 4096
+   ```
+5. Run `systemctl daemon-reload` and restart the broker.
+
+**What must hold.** The broker checks these, and when one does not hold it runs without the
+cache, removes the directory, and the log says `compiled components are not kept on disk`
+and why:
+
+- The file belongs to root, has the mode 0600 and starts with the line above.
+- `wyrmd` runs as a user of its own, not as root.
+- Every process link is held to its own files (the section above).
+
+The broker cannot check these:
+
+- Only root may write to the directory of the key and to every directory above it. So the key
+  is not in `/etc/wyrm`: the broker may need to write there (it deletes `setup_file`).
+- When the broker starts, no other process runs as its user: no link started by hand, no
+  other unit with the same `User=`, no cron job, and none left from the last run (do not set
+  `KillMode=process`).
+
+The other commands of the unit (`ExecStartPre`) get the same standard input. `update-guard` and
+`guard-refresh` let go of it before they read anything. Add no command of the broker's user
+that keeps it or passes it on.
+
+- **To turn it off**, take `StandardInput=` out of the unit first, then delete the key. While the unit names a
+  file that is not there, systemd does not start the broker (`status=208/STDIN`).
+- **Disk.** At most `max_mb`, 256 files, and none when less than 64 MiB would stay free. The
+  compiled code is about three times as long as the component.
+- You can delete the directory at any time. It is in no backup and is not copied to a standby. A new key makes
+  every file of the old one void.
+- With a key, a process link that is not held to its files does not start while the broker cannot
+  remove the directory (`what only the broker may write is not removed`).
+- **Before a downgrade** to a version without it, by hand or with `rollback_update`, take `wasm_cache` out of `wyrmd.json5` (the
+  older broker and its guard refuse a section they do not know) and `StandardInput=` out of the unit. Make a new key when you turn it on again.
+
 ### A broker that updates itself (ADR 0048 §2)
 
 By default a broker is updated by hand: replace the binary, restart
@@ -1431,6 +1489,11 @@ with `status=203/EXEC` on `wyrmd-guard`. The new version cannot prevent it: the
 old guard writes the file. To repair a broker that does not start, as root:
 `chmod 0755 /opt/wyrm/bin/wyrmd-guard && systemctl restart wyrmd`. A broker
 installed with a version after 0.4.3 does not need the line; it does no harm.
+
+CAUTION: after an update, restart the broker once before you add a section to
+`wyrmd.json5` that the version before did not have. With this unit the guard is
+one start behind, and an older guard refuses a section that it does not know.
+The broker then does not start until the section is taken out.
 
 CAUTION: without `ExecStartPre` a failed update is not taken back. The
 broker checks that the guard ran before it started and refuses `update`
@@ -1592,6 +1655,9 @@ old version and the backup are kept: `keep_days` after the update was
 confirmed. A host without a clock battery may start with a wrong time, so
 one reading of the clock removes nothing: the time must be past
 `keep_until` at two starts of the broker, or for a full hour of one run.
+The older version checks `wyrmd.json5` first (`check`): when it refuses the file, for
+example for a section that it does not know, `rollback_update` is refused with its text and
+nothing changes. Take the section out, then ask again.
 `rollback_update` is refused for a session that reaches the site through
 an upstream. `update` itself is allowed through an upstream with
 `allow_config`: what may run is decided by the keys this host pinned.

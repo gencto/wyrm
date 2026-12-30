@@ -181,7 +181,11 @@ pub(super) const BUILD: &str = if CARRIES_LINKS {
 /// The drivers of this build (the rows of `builtin!` whose feature is on), embedded or as
 /// `wyrmd link <driver>`, and the three that every build has: `wasm`, `app` and `driver`,
 /// embedded only, which run the components of `wasm` packages.
-pub struct Drivers;
+#[derive(Default)]
+pub struct Drivers {
+    /// Where the broker keeps compiled code on disk (ADR 0086).
+    pub(crate) code: Arc<crate::code_cache::Code>,
+}
 
 impl EmbeddedHost for Drivers {
     fn drivers(&self) -> Vec<&'static str> {
@@ -228,6 +232,17 @@ impl EmbeddedHost for Drivers {
     fn slow_start(&self, driver: &str) -> bool {
         // every other driver runs a component
         !builtin_names().contains(&driver)
+    }
+
+    fn unheld_link(&self, id: &str) -> std::io::Result<()> {
+        self.code.close(id)
+    }
+
+    fn forget_component(&self, sha: &str) {
+        wyrm_link_wasm::forget_component(sha);
+        if let Some(c) = self.code.slot.get() {
+            c.forget(sha);
+        }
     }
 
     fn reload_package(
@@ -346,7 +361,7 @@ pub(super) fn app_component(name: &str, params: Value) -> Result<Value, LinkErro
 pub(super) fn check_links(cfg: &Config) -> Result<Vec<String>, Error> {
     let links = cfg.config_links();
     // a start gives process links their listener (`Config::listen_for_links`)
-    wyrm_admin::control::check_config_links(&Drivers, &links, true)?;
+    wyrm_admin::control::check_config_links(&Drivers::default(), &links, true)?;
     let mut wrong = Vec::new();
     for l in links.iter().filter(|l| l.mode != Mode::External) {
         if let Some(r) = builtin_check(&l.driver, &l.params) {
@@ -354,7 +369,7 @@ pub(super) fn check_links(cfg: &Config) -> Result<Vec<String>, Error> {
         }
     }
     wrong.extend(wyrm_admin::control::providers::not_here_yet(
-        &Drivers.drivers(),
+        &Drivers::default().drivers(),
         &links,
         &cfg.package_apps(),
         &std::env::current_exe()?,
