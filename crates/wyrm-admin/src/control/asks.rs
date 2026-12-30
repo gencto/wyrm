@@ -82,7 +82,13 @@ impl EmbeddedHost for Components {
 }
 
 /// The zip of package `name`: `more` is what its manifest has beside the names.
-fn zip(name: &str, version: &str, kind: PackageKind, more: Json, marks: &str) -> Vec<u8> {
+pub(super) fn zip(
+    name: &str,
+    version: &str,
+    kind: PackageKind,
+    more: Json,
+    marks: &str,
+) -> Vec<u8> {
     let mut m = json!({
         "name": name, "version": version, "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
         "kind": kind.name(),
@@ -608,6 +614,66 @@ async fn other_code_in_the_backup_of_a_link() {
     b.act("links", "install_backup", to("y")).await.unwrap();
 }
 
+/// Two components that the link runs change places in a backup: the row says what runs, and each
+/// network entry is named with the component that gets it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn components_that_change_places_in_the_backup_of_a_link() {
+    let here = Here::new("asks-swapped");
+    let p = here.package(&probe("1.0.0", "host"));
+    here.link("p", &p, &map(&[]), Vec::new());
+    let runs = |a: &str, b: &str| {
+        let connection = |code: &str, net: &str| {
+            let of = map(&[("component", code.into()), ("net", net.into())]);
+            (net.replace(':', "-"), of)
+        };
+        let all = [connection(a, "one:1"), connection(b, "two:2")];
+        let all = Value::Map(all.into());
+        encode_params(&map(&[("connections", all)])).unwrap()
+    };
+    let def = LinkDef {
+        id: "w".into(),
+        driver: "wasm".into(),
+        params: runs("second", "first"),
+        ..here.ctl.registry().links["p"].clone()
+    };
+    here.ctl.apply(Op::Install(def)).unwrap();
+    let b = here.start().await;
+    let backup = b.link_backup("w");
+    let networks = "network one:1 for component second; network two:2 for component first";
+    assert_eq!(
+        b.asks("links", "install_backup", backup.clone()).await,
+        restores_link("w", &[networks])
+    );
+    let (id, mode, params) = ("w".into(), Mode::Embedded, runs("first", "second"));
+    b.ctl.apply(Op::Update { id, mode, params }).unwrap();
+    let other = "runs other code: driver wasm with first, second";
+    assert_eq!(
+        b.asks("links", "install_backup", backup).await,
+        restores_link("w", &[other, networks])
+    );
+}
+
+/// A new link of a driver component: the params that hold an address are in the refusal, also
+/// when a version of the package is here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_marks_of_a_new_link() {
+    let host = "it may send to the address that a person enters in host";
+    for (n, (marks, ask)) in [("host", host), ("unread", UNREAD)].into_iter().enumerate() {
+        let b = Here::new(&format!("asks-new-marks-{n}")).start().await;
+        let new = |id: &str| as_link(id, probe("1.0.0", marks));
+        let refused = installs("probe 1.0.0", &[ask]);
+        assert_eq!(b.asks("links", "install_zip", new("p")).await, refused);
+        let Value::Map(mut args) = new("p") else {
+            panic!("a map")
+        };
+        args.insert("accept".into(), Value::Bool(true));
+        b.act("links", "install_zip", Value::Map(args))
+            .await
+            .unwrap();
+        assert_eq!(b.asks("links", "install_zip", new("q")).await, refused);
+    }
+}
+
 /// The marked params of a package that a backup brings, and that they are not known.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_marks_of_a_package_in_a_backup() {
@@ -852,16 +918,21 @@ const PORT_UNREAD: &str = "which params of a connection hold a serial port it ma
 /// them. The same marks are no news, another one is, and so is a larger count.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_serial_ports_of_a_component_installed_updated_and_rolled_back() {
-    let b = Here::new("asks-ports").start().await;
-    assert_eq!(
-        b.asks(
-            "links",
-            "install_zip",
-            as_link("m", meter("1.0.0", 1, "/port"))
-        )
-        .await,
-        installs("meter 1.0.0", &["1 serial port"])
-    );
+    let port = "each connection may open the serial port that a person enters in port";
+    for (n, (marks, asks)) in [
+        ("/port", &["1 serial port", port][..]),
+        ("unread", &["1 serial port", UNREAD, PORT_UNREAD]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let b = Here::new(&format!("asks-ports-new-{n}")).start().await;
+        let new = as_link("m", meter("1.0.0", 1, marks));
+        assert_eq!(
+            b.asks("links", "install_zip", new).await,
+            installs("meter 1.0.0", asks)
+        );
+    }
     let line = "each connection may open the serial port that a person enters in line";
     for (n, (serial, marks, asks)) in [
         (1, "/port /line", &[line][..]),
@@ -1102,6 +1173,26 @@ async fn a_package_of_the_project_names_what_it_reaches_on_the_host() {
     assert_eq!(asks.unwrap().words(), ["binding a TCP port"]);
 }
 
+/// The same through the action: a form of the project's names what it reaches on the host.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_to_a_package_of_the_project_names_what_it_reaches_on_the_host() {
+    let here = Here::new("asks-move-official");
+    let (component, process) = (PackageKind::Wasm, PackageKind::Process);
+    let on = here.package(&zip("snmp-wasm", "1.0.0", component, json!({}), ""));
+    let host = json!({ "host": { "listen": true } });
+    let mut to = here.package(&zip("snmp", "1.0.0", process, host, ""));
+    to.official = true;
+    here.ctl.apply(Op::PutPackage(to)).unwrap();
+    here.link("s", &on, &map(&[]), Vec::new());
+    let b = here.start().await;
+    let network = Ask::HostNetwork { net_list: false }.words();
+    assert_eq!(
+        b.asks("links/s", "use_package", map(&[("package", "snmp".into())]))
+            .await,
+        moves("snmp", &["binding a TCP port", &network])
+    );
+}
+
 /// A new link on another version of a package that links run: one refusal names what the new link
 /// gets and what each of them gets with it, and one `accept` is for all of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1147,6 +1238,29 @@ async fn a_new_link_that_brings_another_version_for_the_others() {
             .await,
         installs("relay 2.0.0", &all)
     );
+    // with `accept` each link has what its rows name, beside what it had
+    let Value::Map(mut args) = as_link("new", relay(2)) else {
+        panic!("a map")
+    };
+    args.insert("accept".into(), Value::Bool(true));
+    b.act("links", "install_zip", Value::Map(args))
+        .await
+        .unwrap();
+    let (links, packages) = b.state();
+    let host = crate::official::host_asked(&packages["relay"]);
+    for id in ["a", "b", "new"] {
+        let l = &links[id];
+        let mut grants = l.grants.clone();
+        grants.sort_by(|a, b| a.path.cmp(&b.path));
+        let both = [grant("meter", Perm::Read), grant("plc", Perm::Write)];
+        assert_eq!(grants, both, "{id}");
+        assert_eq!(l.host.as_ref(), Some(&host), "{id}");
+        let Value::Map(params) = decode_params(&l.params) else {
+            panic!("a map")
+        };
+        let net = "api.example:443,udp:bind:162,udp:10.0.0.0/8:161";
+        assert_eq!(params["net"], Value::from(net), "{id}");
+    }
 
     // the marks of the new version, for a link that runs and has nothing else to be asked
     let here = Here::new("asks-over-marks");
@@ -1154,9 +1268,16 @@ async fn a_new_link_that_brings_another_version_for_the_others() {
     here.link("p", &p, &map(&[]), Vec::new());
     let b = here.start().await;
     let new = || as_link("new", probe("2.0.0", "host proxy"));
-    let said = b.asks("links", "install_zip", new()).await;
-    let row = "link p: it may send to the address that a person enters in proxy";
-    assert!(said.contains(row), "{said}");
+    assert_eq!(
+        b.asks("links", "install_zip", new()).await,
+        installs(
+            "probe 2.0.0",
+            &[
+                "it may send to the address that a person enters in host, proxy",
+                "link p: it may send to the address that a person enters in proxy",
+            ]
+        )
+    );
     let Value::Map(mut args) = new() else {
         panic!("a map")
     };

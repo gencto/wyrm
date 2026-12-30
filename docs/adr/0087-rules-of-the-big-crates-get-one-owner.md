@@ -479,6 +479,12 @@ quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
   for this case.
   Step 5 gives it one: the health check gets no `Accepted`, but `RollbackLeave::DataComesBack`, and only
   when each link has a restore point (`Asks::answer_rollback`).
+- `Accepted` keeps the asks that it answered. `apply_rights`, `Admin::put_on` and `Accepted::gives` (the
+  host grants of a new link) give a link only what is among its asks, and end with an error for anything
+  else. The host grants and the marked params of a seed package are the choice of who made the image:
+  `Asks::by_image` puts them in without a question.
+- A new link of a driver component is asked for the marked params of the component, in the row that an
+  update has for new ones.
 - `use_package` is one more path that asks. It has no variant: its text goes straight into a
   `LinkError`.
 - `Ask` needs variants for what is asked today and is not in the sketch: marked address params, marks

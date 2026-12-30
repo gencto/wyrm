@@ -42,8 +42,9 @@ impl Control {
 }
 
 /// What the link gets with the package, beyond what it has.
-struct More {
+pub(super) struct More {
     grants: Vec<crate::registry::LinkGrant>,
+    net: Vec<String>,
     host: HostGrants,
     /// Its params on the package; `None`: they stay.
     params: Option<Value>,
@@ -211,7 +212,7 @@ impl Admin {
     }
 
     /// What `def` gets with `package`, whose code reads the params of `caps`.
-    fn more_with(
+    pub(super) fn more_with(
         &self,
         def: &LinkDef,
         package: &PackageDef,
@@ -232,6 +233,7 @@ impl Admin {
         }
         Ok(More {
             grants,
+            net,
             host,
             params,
         })
@@ -239,7 +241,7 @@ impl Admin {
 
     /// The grants first: when the package is refused after them the link stays on what it is on, and
     /// the same request does the rest.
-    fn put_on(
+    pub(super) fn put_on(
         &self,
         def: &LinkDef,
         package: &PackageDef,
@@ -247,7 +249,9 @@ impl Admin {
         accepted: &Accepted,
         sub: &str,
     ) -> Result<(), LinkError> {
-        accepted.check(&Owner::Link(def.id.clone()));
+        let of = Owner::Link(def.id.clone());
+        accepted.check(&of);
+        accepted.covers(&of, &updates::as_asks(&more.grants, &more.net, &more.host))?;
         let params = more.params.as_ref().map(encode_params).transpose()?;
         for g in more.grants {
             if self.set_grant(&def.id, &g.path, g.perm, sub)? {

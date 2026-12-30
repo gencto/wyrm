@@ -671,6 +671,82 @@ mod tests {
         asked
     }
 
+    /// The steps that give a right to a link give only what the answer was for: the asks of that
+    /// link, not those of another one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_step_gives_only_what_was_answered() {
+        let (b, _asks) = two_forms("gives-answered", "pkg:snmp-wasm", "").await;
+        b.gate.go.add_permits(5);
+        let admin = b.admin();
+        let z = b.ctl.registry().links["z"].clone();
+        let mut to = b.ctl.registry().packages["snmp"].clone();
+        let plc = crate::registry::LinkGrant::new("wy/{site}/downstream/plc", Perm::Read);
+        to.requester = vec![plc.clone()];
+        let [this, other] = ["z", "y"].map(|id| Owner::Link(id.into()));
+        let answered = |of: &Owner, row: &Owner, ask: Ask| {
+            let mut asks = Asks::default();
+            asks.each(row, [ask]);
+            asks.answer(of.clone(), true).unwrap()
+        };
+        let (shown, another) = (Ask::Grant(plc), Ask::network("one:1"));
+        let of = Owner::Package("snmp".into());
+        let links = std::slice::from_ref(&z);
+        let has = || b.ctl.registry().links["z"].grants.len();
+        for (row, ask) in [(&other, &shown), (&this, &another)] {
+            let accepted = answered(&of, row, ask.clone());
+            let e = admin.apply_rights(links, &to, None, &accepted, "t");
+            assert!(e.unwrap_err().to_string().contains("nothing is given"));
+            let accepted = answered(&this, row, ask.clone());
+            let more = admin.more_with(&z, &to, None).unwrap();
+            let e = admin.put_on(&z, &to, more, &accepted, "t").unwrap_err();
+            assert!(e.message.contains("nothing is given"), "{e}");
+            assert_eq!(b.ctl.registry().links["z"], z);
+        }
+        let accepted = answered(&of, &this, shown.clone());
+        admin
+            .apply_rights(links, &to, None, &accepted, "t")
+            .unwrap();
+        assert_eq!(has(), 1);
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// Who made the image answered for what its package reaches on the host: the link has it, and
+    /// nobody is asked. A person is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn who_made_the_image_answers_for_the_host() {
+        let gate = gate();
+        let (ctl, _asks) = control_asking("image-host", Arc::new(Slow(gate.clone())));
+        let b = attached_to(ctl, gate, Vec::new()).await;
+        let admin = b.admin();
+        let host = serde_json::json!({ "host": { "listen": true } });
+        let zip = super::super::asks::zip("acme", "1.0.0", PackageKind::Process, host, "");
+        let install = |trust| {
+            let source = PackageSource {
+                text: "zip".into(),
+                trust,
+            };
+            admin.install_package("a", zip.clone(), source, "t", UpdateOpts::default())
+        };
+        let e = install(Trust::Person).await.unwrap_err().to_string();
+        assert!(e.contains("binding a TCP port"), "{e}");
+        install(Trust::Image).await.unwrap();
+        let a = b.ctl.registry().links["a"].clone();
+        assert!(a.host.unwrap().listen);
+        // the same for the params of a component that hold an address or a serial port
+        let read = Reach {
+            net: vec!["host".to_owned()],
+            serial: vec!["port".to_owned()],
+        };
+        let marks = super::super::params_reach::Marks::of(Ok(read), true);
+        let def = &b.ctl.registry().packages["acme"];
+        let asks = |trust| super::super::install::asks_of_new_link(def, None, &marks, trust);
+        assert_eq!(asks(Trust::Person).rows().len(), 3);
+        assert!(asks(Trust::Image).is_empty());
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
     /// The time of the action ends while the link still stops: it goes onto the other form, comes
     /// up there, and the router is rebuilt for it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

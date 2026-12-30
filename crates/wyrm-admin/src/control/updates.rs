@@ -1647,6 +1647,17 @@ pub(super) fn missing_rights(
     (grants, net)
 }
 
+/// What a link gets with `grants`, `net` and `host`, as it was asked ([`rights_asked`]).
+pub(super) fn as_asks(
+    grants: &[LinkGrant],
+    net: &[String],
+    host: &crate::registry::HostGrants,
+) -> Vec<Ask> {
+    let grants = grants.iter().cloned().map(Ask::Grant);
+    let net = net.iter().map(Ask::network);
+    grants.chain(net).chain(Ask::of_host(host)).collect()
+}
+
 impl Admin {
     /// This responder's handles for a task that outlives the request (the
     /// health check): the same tree, control plane and embedded links.
@@ -1741,7 +1752,7 @@ impl Admin {
     /// lack (the caller accepted it): grants as `links/<id>/~act/grant`
     /// does, network entries added to the link's `net` param. `true` when a
     /// link's params changed (it must start again to read them).
-    fn apply_rights(
+    pub(super) fn apply_rights(
         &self,
         links: &[LinkDef],
         new: &PackageDef,
@@ -1750,9 +1761,17 @@ impl Admin {
         sub: &str,
     ) -> Result<bool, RightsError> {
         accepted.check(&Owner::Package(new.name.clone()));
-        let (mut granted, mut params_changed) = (false, false);
+        let mut rights = Vec::new();
         for l in links {
             let host = self.ctl.host_missing(l, new);
+            let (grants, net) = missing_rights(l, new, app);
+            accepted
+                .covers(&Owner::Link(l.id.clone()), &as_asks(&grants, &net, &host))
+                .map_err(RightsError::Grant)?;
+            rights.push((l, host, grants, net));
+        }
+        let (mut granted, mut params_changed) = (false, false);
+        for (l, host, grants, net) in rights {
             if !host.is_empty() {
                 let all = l.host.clone().unwrap_or_default().with(&host);
                 // its process starts again for the new version
@@ -1760,7 +1779,6 @@ impl Admin {
                     .set_host(&l.id, l.host.as_ref(), &all, sub)
                     .map_err(RightsError::Grant)?;
             }
-            let (grants, net) = missing_rights(l, new, app);
             for g in grants {
                 granted |= self
                     .set_grant(&l.id, &g.path, g.perm, sub)
@@ -2272,8 +2290,8 @@ impl Admin {
         }
         let mut asks = Asks::default();
         let of = Owner::Package(name.to_owned());
-        // reading them compiles both components: only to tell them
-        if !links.is_empty() && by != (RollbackBy::Person { accept: true }) {
+        // also with `accept`: the answer is for asks that are known
+        if !links.is_empty() {
             asks.each(&of, ctl.marks_back(&cur, &prev.def).await);
         }
         let all_have_points = points.iter().all(|(_, p)| p.is_some());

@@ -178,18 +178,32 @@ impl Row {
 
 /// The asks of one operation, in the order in which a person reads them.
 #[derive(Debug, Default, Clone, PartialEq)]
-pub(super) struct Asks(Vec<Row>);
+pub(super) struct Asks {
+    rows: Vec<Row>,
+    /// Answered before this operation by who made the image ([`Asks::by_image`]).
+    by_image: Vec<Row>,
+}
 
 impl Asks {
     /// Asks that are read as one; nothing for none.
     pub fn together(&mut self, of: &Owner, asks: impl IntoIterator<Item = Ask>) {
         let asks: Vec<Ask> = asks.into_iter().collect();
         if !asks.is_empty() {
-            self.0.push(Row {
+            self.rows.push(Row {
                 of: of.clone(),
                 asks,
             });
         }
+    }
+
+    /// Asks that need no answer now: who made the image that this broker started from
+    /// ([`Trust::Image`]) chose the package for what it reaches. They are not in the words of a
+    /// refusal, and the answer covers them.
+    pub fn by_image(&mut self, of: &Owner, asks: impl IntoIterator<Item = Ask>) {
+        self.by_image.extend(asks.into_iter().map(|a| Row {
+            of: of.clone(),
+            asks: vec![a],
+        }));
     }
 
     /// Asks that are read one by one.
@@ -200,27 +214,38 @@ impl Asks {
     }
 
     pub fn append(&mut self, more: Asks) {
-        self.0.extend(more.0);
+        self.rows.extend(more.rows);
+        self.by_image.extend(more.by_image);
     }
 
+    /// Nothing needs an answer.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.rows.is_empty()
     }
 
     pub fn rows(&self) -> &[Row] {
-        &self.0
+        &self.rows
     }
 
     /// Each row in words, for an operation on one package or link, which its answer names.
     pub fn words(&self) -> Vec<String> {
-        self.0.iter().map(Row::words).collect()
+        self.rows.iter().map(Row::words).collect()
+    }
+
+    fn has(&self, of: &Owner, ask: &Ask) -> bool {
+        let mut rows = self.rows.iter().chain(&self.by_image);
+        rows.any(|r| r.of == *of && r.asks.contains(ask))
     }
 }
 
-/// Proof that the asks of an operation were answered. Its field, the package or link of the
-/// operation, is private, and [`Asks::answer`] is the only way to one.
+/// Proof that the asks of an operation were answered, with those asks. Its fields are private, and
+/// [`Asks::answer`] is the only way to one.
 #[derive(Debug)]
-pub(super) struct Accepted(Owner);
+pub(super) struct Accepted {
+    /// The package or link of the operation.
+    of: Owner,
+    asks: Asks,
+}
 
 /// What a new link gets of the host, after an answer.
 #[derive(Debug)]
@@ -230,17 +255,35 @@ pub(super) struct GivenHost {
 }
 
 impl Accepted {
-    /// With this answer a new link gets `host`.
-    pub fn gives(&self, host: HostGrants) -> GivenHost {
-        GivenHost {
-            of: self.0.clone(),
+    /// With this answer a new link gets `host`, which is in the asks of `of`: its own, or those of
+    /// the package it runs.
+    pub fn gives(&self, of: &Owner, host: HostGrants) -> Result<GivenHost, LinkError> {
+        self.covers(of, &Ask::of_host(&host))?;
+        Ok(GivenHost {
+            of: self.of.clone(),
             host,
+        })
+    }
+
+    /// `asks`, which a step opens for `of`, are among those that were answered for it. An error is
+    /// a fault of the operation: it gives more than it asked for, and the step gives nothing.
+    pub fn covers<'a>(
+        &self,
+        of: &Owner,
+        asks: impl IntoIterator<Item = &'a Ask>,
+    ) -> Result<(), LinkError> {
+        match asks.into_iter().find(|a| !self.asks.has(of, a)) {
+            None => Ok(()),
+            Some(a) => Err(LinkError::internal(format!(
+                "nothing is given: the answer was not for {}",
+                a.words()
+            ))),
         }
     }
 
     /// A step for `of` takes the answer of an operation on `of`.
     pub fn check(&self, of: &Owner) {
-        debug_assert_eq!(&self.0, of, "an answer for something else");
+        debug_assert_eq!(&self.of, of, "an answer for something else");
     }
 }
 
@@ -305,29 +348,29 @@ impl Asks {
     /// or without; else the asks that are not accepted.
     pub fn answer(self, of: Owner, accept: bool) -> Result<Accepted, Asks> {
         match accept || self.is_empty() {
-            true => Ok(Accepted(of)),
+            true => Ok(Accepted { of, asks: self }),
             false => Err(self),
         }
     }
 
-    /// The answer for a rollback. A person answers as for any operation. The health check goes on
-    /// unasked only when each link has a restore point to apply (`all_have_points`): what was
-    /// entered under the version that is left goes with its data.
+    /// The answer for a rollback. A person answers as for any operation, so what is asked is told
+    /// also with `accept`. The health check never accepts: with something to ask it goes on
+    /// unasked, and only when each link has a restore point to apply (`all_have_points`): what
+    /// was entered under the version that is left goes with its data.
     pub fn answer_rollback(
         self,
         of: Owner,
         by: RollbackBy,
         all_have_points: bool,
     ) -> Result<RollbackLeave, Asks> {
-        let accept = by == RollbackBy::Person { accept: true };
-        self.answer(of, accept)
-            .map(RollbackLeave::Answered)
-            .or_else(|asks| match by {
-                RollbackBy::HealthCheck if all_have_points => {
-                    Ok(RollbackLeave::DataComesBack(Unasked(())))
-                }
-                RollbackBy::HealthCheck | RollbackBy::Person { .. } => Err(asks),
-            })
+        match by {
+            RollbackBy::Person { accept } => self.answer(of, accept).map(RollbackLeave::Answered),
+            RollbackBy::HealthCheck => match self.answer(of, false) {
+                Ok(nothing_asked) => Ok(RollbackLeave::Answered(nothing_asked)),
+                Err(_) if all_have_points => Ok(RollbackLeave::DataComesBack(Unasked(()))),
+                Err(asks) => Err(asks),
+            },
+        }
     }
 }
 
@@ -371,10 +414,40 @@ mod tests {
     fn an_answer_is_for_the_link_or_for_its_package() {
         let given = |of| {
             let accepted = Asks::default().answer(of, false).unwrap();
-            accepted.gives(HostGrants::default())
+            accepted
+                .gives(&Owner::Nobody, HostGrants::default())
+                .unwrap()
         };
         given(Owner::Link("a".into())).check("a", "localfs");
         given(Owner::Package("p".into())).check("b", "pkg:p");
+    }
+
+    #[test]
+    fn an_answer_is_for_what_was_asked_of_each() {
+        let [a, b, p] = ["a", "b", "p"].map(|n| Owner::Link(n.into()));
+        let host = |listen, serial_ports| HostGrants {
+            listen,
+            serial_ports,
+            ..HostGrants::default()
+        };
+        let mut asks = Asks::default();
+        asks.together(&a, ["one:1", "two:2"].map(Ask::network));
+        asks.each(&b, Ask::of_host(&host(true, false)));
+        asks.by_image(&p, Ask::of_host(&host(false, true)));
+        assert_eq!(asks.words().len(), 2, "the image's needs no answer");
+        let accepted = asks.answer(p.clone(), true).unwrap();
+        let covers = |of, ask: &str| accepted.covers(of, &[Ask::network(ask)]).is_ok();
+        assert!(covers(&a, "one:1") && covers(&a, "two:2"));
+        assert!(!covers(&a, "three:3") && !covers(&b, "one:1"));
+        assert!(accepted.gives(&b, host(true, false)).is_ok());
+        assert!(accepted.gives(&p, host(false, true)).is_ok());
+        assert!(accepted.gives(&b, host(true, true)).is_err());
+        assert!(accepted.gives(&a, host(true, false)).is_err());
+
+        let mut only = Asks::default();
+        only.by_image(&p, Ask::of_host(&host(true, false)));
+        let accepted = only.answer(p.clone(), false).unwrap();
+        assert!(accepted.gives(&p, host(true, false)).is_ok());
     }
 
     #[test]

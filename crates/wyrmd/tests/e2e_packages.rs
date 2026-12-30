@@ -2697,13 +2697,12 @@ async fn a_serial_link_goes_from_process_to_component_and_back() {
     let (ok, msg) = install_zip(&c, "other", wasm(None)).await;
     assert!(!ok && msg.contains("serial"), "{msg}");
     let (ok, msg) = install_zip_with(&c, "other", wasm(Some(1)), false).await;
-    assert!(!ok && msg.contains("asks for: 1 serial port."), "{msg}");
+    let port = "may open the serial port that a person enters in port of rs485_connection";
+    let asks = "asks for: 1 serial port; each connection ";
+    assert!(!ok && msg.contains(asks) && msg.contains(port), "{msg}");
     let (ok, msg) = install_zip(&c, "other", wasm(Some(1))).await;
     assert!(ok, "{msg}");
-    assert!(
-        msg.contains("may open the serial port that a person enters in port of rs485_connection"),
-        "{msg}"
-    );
+    assert!(msg.contains(port), "{msg}");
     let other = format!("wy/{SITE}/sys/links/other");
     c.invoke_one(&other, "remove", map(&[])).await.unwrap();
 
