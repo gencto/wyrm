@@ -47,6 +47,7 @@ use wyrm_link_snmp::ber::{Oid, SnmpValue};
 use wyrm_link_snmp::{sim, Snmp};
 use wyrm_link_wasm::driver::DriverConfig;
 use wyrm_link_wasm::DriverLink;
+use wyrm_wasm_cache::{CodeCache, Limits};
 use wyrm_wasm_host::NetPolicy;
 use zenoh::Session;
 
@@ -56,6 +57,9 @@ wyrm_core::name_enum! {
         Embedded => "embedded",
         Process => "process",
         Component => "component",
+        /// The component, its compiled code kept on disk by an earlier start (ADR 0086). The
+        /// start cases only.
+        Cached => "cached",
     }
 }
 
@@ -607,6 +611,7 @@ async fn run(a: &Args, case: &Case, form: Form, name: &str) {
     let port: u16 = agent.line().trim().parse().unwrap();
     let (session, endpoint) = router(&dir).await;
     wyrm_link_wasm::set_component_root(PathBuf::from(&a.component));
+    let kept = (form == Form::Cached).then(|| cache(&a.component));
 
     let seen: Arc<Mutex<HashSet<String>>> = Arc::default();
     let of = seen.clone();
@@ -632,7 +637,7 @@ async fn run(a: &Args, case: &Case, form: Form, name: &str) {
                 let cfg = Tree::from_params(&tree).unwrap();
                 here.push(start::<Snmp>(&session, i, cfg).await);
             }
-            Form::Component => {
+            Form::Component | Form::Cached => {
                 let cfg = DriverConfig {
                     component: package(i),
                     memory_mb: 64,
@@ -717,6 +722,10 @@ async fn run(a: &Args, case: &Case, form: Form, name: &str) {
         }
     };
     println!("{perf}");
+    // the figures are out: the next start finds the file
+    if let Some(c) = kept {
+        c.settle();
+    }
     drop(procs);
     drop(agent);
     if let Err(e) = std::fs::remove_dir_all(&dir) {
@@ -757,6 +766,22 @@ fn store(file: &str) -> PathBuf {
         std::fs::write(root.join(format!("{}.wasm", package(i))), own).unwrap();
     }
     root
+}
+
+/// The compiled code of the components is kept below the store `root`, as the broker keeps it
+/// in its `data_dir`.
+fn cache(root: &str) -> Arc<CodeCache> {
+    let data = Path::new(root).join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let cache = Arc::new(CodeCache::open(&data, Limits::default(), b"bench").unwrap());
+    wyrm_link_wasm::set_code_cache(Some(cache.clone()));
+    cache
+}
+
+/// The forms of a case.
+fn forms(c: &Case) -> impl Iterator<Item = Form> + '_ {
+    let all = Form::ALL.iter().copied();
+    all.filter(|f| *f != Form::Cached || c.what == What::Start)
 }
 
 fn child(a: Args, form: Form, name: &str) {
@@ -856,9 +881,13 @@ fn main() -> std::process::ExitCode {
         if !name.contains(&a.only) {
             continue;
         }
-        for form in Form::ALL {
+        for form in forms(&c) {
+            if form == Form::Cached {
+                // the first start compiles and keeps the code; it is printed and not counted
+                spawn(&me, &root, &a, &name, form);
+            }
             let runs: Vec<BTreeMap<String, f64>> = (0..a.runs.max(1))
-                .map(|_| spawn(&me, &root, &a, &name, *form))
+                .map(|_| spawn(&me, &root, &a, &name, form))
                 .collect();
             got.insert(format!("{name}/{}", form.name()), median(&runs));
         }
@@ -924,6 +953,17 @@ fn table(names: &[(Case, String)], got: &BTreeMap<String, BTreeMap<String, f64>>
                 w / e,
                 w / p
             );
+            if c.what == What::Start {
+                let k = of(Form::Cached);
+                println!(
+                    "{:<44} {:>10} {:>10} {k:>10.2} {:>12.2} {:>12.2}",
+                    "  code kept",
+                    "",
+                    "",
+                    k / e,
+                    k / p
+                );
+            }
         }
     }
 }

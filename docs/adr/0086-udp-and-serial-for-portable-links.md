@@ -1,7 +1,7 @@
 # ADR 0086: UDP and serial ports for portable links, and drivers as components
 
 - Status: accepted 2026-12-28; steps 1 to 3 are built ("Step 1 as built", "Step 2 as built",
-  "Step 3 as built"), steps 4 to 8 are not
+  "Step 3 as built") and the cache of compiled code ("Compiled-code cache as built"), steps 4 to 8 are not
 - Asked by: the owner, after ADR 0083 made every link a package
 - Touches: ADR 0004 (driver framework), 0010 and 0012 (WASM host, `net`; 0012 and 0023 left UDP and
   serial out as "another explicit import"), 0023 and 0030 (portable
@@ -1049,7 +1049,7 @@ a reason to stop: 1.9 MiB is half of what the process form takes, and 77 µs a p
 100 polls a second. On ARMv7 the CPU gate is not met on the hardware that was measured, so by the rule of
 "Gates" the process package would stay there. Whether step 3 starts is the owner's decision.
 
-**A cache of compiled code (a proposal, not built).** Nearly all of the 1.6 s of a start on the Pi is the
+**A cache of compiled code (a proposal; built later, see "Compiled-code cache as built").** Nearly all of the 1.6 s of a start on the Pi is the
 compile, and the compiler's memory is most of what the first component costs. wasmtime can store compiled
 code (`Component::serialize`) and read it back in milliseconds. It is cheap to build: one file for each
 component, named by the hash of the component, the wasmtime version, the engine settings and the features
@@ -1292,3 +1292,136 @@ requests a second, and 102 from the other forms.
 | No poll missed | **Holds**: the same requests in the three forms |
 
 The ARMv7 figures confirm the decision that ARMv7 boards keep the process package.
+
+## Compiled-code cache as built
+
+A start of the broker does not compile a component that it compiled before. The code is in
+`data_dir/wasm-cache` (crate `crates/wyrm-wasm-cache`), and wasmtime reads it back.
+
+### What proves a file
+
+`Component::deserialize` runs what it reads as native code of the broker and does not check it. So the
+rule is: **only code that this broker compiled may be read back.** No link process, component, package, backup,
+restore, copy to a standby or other user may be the source of it.
+
+Process links run as the user of the broker. While the kernel holds them (ADR 0085) they reach no file of the broker.
+But a cache lives longer than one run, and in an earlier run a link may not have been held: `link_isolation.mode` was
+`off`, the kernel had no Landlock, or the broker was an older version. Such a link reads and writes all that the user of the broker does.
+So **nothing in the reach of that user proves anything about an earlier run**: not the mode of a directory, not a mark in
+`data_dir`, not a tag made with `state.key`, not `state_anchor_dir`, which the broker writes as the same user.
+So a key beside the files and a tag made with `state.key` were rejected.
+
+What is left is a secret that the broker has and its user cannot open: **a file of root, mode 0600, that the
+service manager opens and gives to the broker as its standard input.**
+
+| Step | Rule |
+|---|---|
+| The file | A plain file, of another user than the broker's, with no bit for group or others (an ACL entry shows there), 32 to 4096 bytes. A broker that runs as root has no such file and no cache |
+| The read | After the broker closed its memory to its user (`PR_SET_DUMPABLE`), once, before it starts any process. The secret is in memory only. A plain file on the standard input is let go of at each start, before any process is started and also when `key_on_stdin` is off: its place takes `/dev/null`. If that fails, the broker does not start |
+| The tag | Each file of the cache starts with an HMAC-SHA-256 over the format, the SHA-256 of the component, the target and all of the code, each with its length. The key is made from the secret for this use alone. The file is read once into memory, the tag is checked, and those same bytes go to wasmtime: there is no moment between check and use |
+
+Who can write to the directory can then remove a file, cut it or put an old one back under its own name, and gets a compile or
+the same code. It cannot make a file that is used.
+
+Two more walls stand before it. They are not what the proof rests on:
+
+- **Place.** `data_dir/wasm-cache` has the mode 0700, its files 0600. Owner and mode are checked at each use, and
+  that the open directory is still the one at its path. Nothing is opened through a symbolic link.
+- **Isolation.** The cache is there only while every process link is held (`Isolation::unheld`: the level of the
+  host, and that of each link in `link_isolation.extra`). A link that comes out as `none` later ends the cache before
+  its process starts (`EmbeddedHost::unheld_link`): the directory is removed and the removal is synced. If that fails, the link does
+  not start. A second link that starts at the same moment waits for the removal.
+
+**Which hosts have it.** Linux with Landlock, with the key. macOS, the BSDs, Windows and a kernel without Landlock cannot hold a process link, so there
+is no cache there. Embedded links are not "held" in this sense: they are code of the broker itself, or components in the sandbox of
+wasmtime, which has no file. One of them reads files for people: `localfs`, with the directories that the administrator lists; it
+does not come to the secret either.
+
+**Outside this model:** root, which can replace the broker, and a process that outlives the broker it was started
+by and is there when the next one starts. The service manager must end all processes of the unit (systemd does, `KillMode=control-group`).
+
+A backup, a restore and the copy to a standby name what they take (`place_of`, `is_file_name`), and the
+cache is not there.
+
+### What makes a file the right one
+
+The name is the SHA-256 of the component and the first half of the target's hash; the tag covers both in full. The
+target is a hash over:
+
+- the version of `wyrmd` and the exact version of wasmtime (wasmtime itself compares only the major one; a test holds
+  the constant to `Cargo.lock`);
+- architecture, system and pointer width;
+- `Engine::precompile_compatibility_hash`: the target triple, the compiler's settings, the CPU features that
+  were found, the tunables (fuel, epochs, memory) and the WASM features.
+
+An update of the broker, another CPU or another engine setting is a miss. When the first file for the new target is
+written, all files of another target are removed.
+
+### When something is wrong
+
+A file that fails a check is removed, a line in the log says why, and the component is compiled and
+kept again. A key that is not good gives a warning and no cache. Neither stops the broker. A directory that was open to others is emptied. A directory of another user is not used. A disk that is full or read-only means that nothing more is kept.
+
+### Limits
+
+| Limit | Value |
+|---|---|
+| All files | `wasm_cache.max_mb`, 128 MiB |
+| Files | 256 |
+| One file | 64 MiB |
+| Free space that stays on the disk | 64 MiB |
+
+SNMP takes 1.7 MiB (its component 0.55). The file that was not used for longest goes first; a use sets the file's time. The
+files of a package go when the package is removed. After an update of a package the code of the old version stays
+until the limits or the next broker version remove it.
+
+A file is written under another name, synced and renamed, by a thread of its own: a start does not wait for the disk.
+Links that start together still compile a component once (`Host::load`). Two hosts of one broker (links and
+flows) share the cache; when both compile the same component, the later file replaces the earlier one.
+
+### Who compiles
+
+The broker, as before. Components run only in the broker (the drivers `wasm`, `app`, `driver` and the flow node), so a
+process link needs neither the compiler nor the cache, and `wyrmd link-exec` never sees either. A separate process
+for the compile would only move the question of who may hand the broker its code.
+
+### Configuration
+
+```json5
+wasm_cache: { key_on_stdin: true, max_mb: 128 },   // max_mb: 1 to 4096
+```
+
+and in the unit `StandardInput=file:/etc/wyrm/wasm-cache.key` ([operations.md](../operations.md)).
+
+**It is off by default**, since a default installation has no such file and the broker cannot make one: what it can
+make, its user can open. Without `key_on_stdin` the directory is removed at the start and each start compiles as before.
+A broker before this change refuses a `wyrmd.json5` with this section.
+
+Within one run the cache adds nothing: the host keeps compiled code in memory, so a restarted link or a rebuilt
+router never compiled again. The gain is the start of the broker.
+
+### What was measured
+
+The benches of steps 2 and 3 with the form `cached` (a process of its own for each start; the first one, which compiles,
+is not counted; medians of three). First value after the start of the link, ms:
+
+| Case | Embedded | Process | Component, compiled (no key: the default) | Component, code kept |
+|---|---|---|---|---|
+| MacBook, SNMP, 50 points | 9.5 | 18.8 | 449 | 12.7 |
+| MacBook, SNMPv3, 50 points | 12.1 | 20.8 | 473 | 19.7 |
+| MacBook, SNMP, 10 000 points | 404 | 394 | 952 | 502 |
+| MacBook, `mockdev`, 50 points | 7.9 | - | 210 | 9.8 |
+| Container, linux/arm64, SNMP, 50 points | 12.8 | 26.4 | 483 | 39.3 |
+| Container, SNMPv3, 50 points | 16.0 | 27.3 | 488 | 38.3 |
+| Container, SNMP, 10 000 points | 401 | 446 | 969 | 553 |
+| Container, `mockdev`, 50 points | 9.4 | - | 260 | 32.4 |
+
+The peak of the resident memory falls too, since the compiler does not run: 57 to 21 MiB (MacBook) and 36 to 17 MiB (container) for
+SNMP with 50 points. The benches open the cache themselves, so the MacBook figures say what the reading costs, not
+that a broker there has a cache. A board was not measured with the cache; its processor has no instructions for SHA-256, which
+the tag needs over the whole file.
+
+### Not done
+
+- The first start after an install or an update of the broker compiles as before.
+- Compiling at the install, or shipping compiled code in a package: the second would be code from outside.

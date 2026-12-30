@@ -51,6 +51,9 @@ pub struct Config {
     /// What holds process links to their own files (ADR 0085).
     #[serde(default)]
     pub link_isolation: crate::isolation::LinkIsolationSection,
+    /// The compiled code of WASM components, kept on disk (ADR 0086).
+    #[serde(default)]
+    pub wasm_cache: crate::code_cache::WasmCacheSection,
     /// WAL head anchors of the control-plane state and the audit journal,
     /// on another medium than `data_dir` (e.g. a separate mount): a WAL cut
     /// at the end or rolled back is refused at start.
@@ -335,6 +338,7 @@ impl Config {
         cfg.backups.checked_send_links()?;
         cfg.updates.validate()?;
         cfg.link_isolation.validate()?;
+        cfg.wasm_cache.validate()?;
         // `downstream/<d>` is the broker node of downstream site d (ADR 0007).
         for d in &cfg.peers.downstream {
             if cfg.links.contains_key(&d.site) {

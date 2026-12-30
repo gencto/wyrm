@@ -435,7 +435,9 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
         }
         _ => {}
     }
-    link_exec::keep_memory_private();
+    let mut cfg = cfg;
+    let private = link_exec::keep_memory_private();
+    cfg.wasm_cache.take_key(private)?;
     if cfg.admin_keys.is_empty() {
         tracing::warn!("no admin_keys: every set/invoke will be denied");
     }

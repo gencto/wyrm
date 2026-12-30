@@ -67,6 +67,7 @@ use wyrm_core::hex::sha256_hex;
 use wyrm_core::DecodeBudget;
 use wyrm_link_api::buffer::{BufferHost, Counts, Services};
 use wyrm_link_api::{AppError, ConnId, Handle};
+pub use wyrm_wasm_cache::{CacheSlot, CodeCache};
 
 mod flow_world {
     wasmtime::component::bindgen!({ path: "wit/flow", world: "node" });
@@ -562,10 +563,19 @@ pub struct Host {
     loading: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     /// How many components this host compiled.
     compiles: Arc<std::sync::atomic::AtomicUsize>,
+    /// Compiled code on disk, when the embedder has a safe place for it (ADR 0086).
+    disk: CacheSlot,
 }
 
 impl Host {
+    /// A host that compiles each component once in its life.
     pub fn new() -> Result<Self, Error> {
+        Self::with_cache(CacheSlot::default())
+    }
+
+    /// A host that takes the code of a component from the cache in `disk`, when there is one,
+    /// and keeps there what it compiles.
+    pub fn with_cache(disk: CacheSlot) -> Result<Self, Error> {
         let mut cfg = Config::new();
         cfg.consume_fuel(true)
             .epoch_interruption(true)
@@ -589,10 +599,11 @@ impl Host {
             compiled: Arc::new(Mutex::new(HashMap::new())),
             loading: Arc::default(),
             compiles: Arc::default(),
+            disk,
         })
     }
 
-    /// Compile (or take from the cache), reject any import, check the
+    /// Compile (or take from the cache, in memory or on disk), reject any import, check the
     /// exports against world `W`.
     pub fn load<W: World>(&self, bytes: &[u8]) -> Result<Artifact<W>, Error> {
         if bytes.len() > MAX_ARTIFACT_BYTES {
@@ -608,7 +619,9 @@ impl Host {
         let turn = self.turn(&sha);
         let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
         let cached = self.cache().get(&sha).cloned();
-        let component = match &cached {
+        let known = cached.is_some();
+        let kept = cached.or_else(|| self.disk.load(&self.engine, &sha));
+        let component = match &kept {
             Some(c) => c.clone(),
             None => {
                 self.compiles
@@ -629,7 +642,10 @@ impl Host {
         let linker = W::linker(&self.engine).map_err(|e| Error::Invalid(format!("{e:#}")))?;
         let pre = W::pre(&linker, &component).map_err(|e| Error::Invalid(format!("{e:#}")))?;
         // Only components that passed every check stay compiled.
-        if cached.is_none() {
+        if kept.is_none() {
+            self.disk.store(&self.engine, &sha, &component);
+        }
+        if !known {
             self.cache().insert(sha.clone(), component);
         }
         Ok(Artifact {
@@ -639,7 +655,8 @@ impl Host {
         })
     }
 
-    /// Drop a compiled component from the cache.
+    /// Drop a compiled component from the cache in memory. Its code on disk is the affair of
+    /// [`CodeCache::forget`].
     pub fn forget(&self, sha: &str) {
         self.cache().remove(sha);
     }

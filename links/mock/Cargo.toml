@@ -53,6 +53,7 @@ wit-component.workspace = true
 # `examples/driver_boundary.rs`, the bench of ADR 0086
 wyrm-bench.workspace = true
 wyrm-malloc.workspace = true
+wyrm-wasm-cache.workspace = true
 wyrm-wasm-host.workspace = true
 
 [[bin]]

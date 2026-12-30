@@ -275,7 +275,7 @@ pub(super) fn control_asking(
     .unwrap()
 }
 
-fn control_on(
+pub(super) fn control_on(
     name: &str,
     scheduler: bool,
     prep: impl FnOnce(&std::path::Path),

@@ -136,6 +136,14 @@ pub trait EmbeddedHost: Send + Sync + 'static {
     fn reload_package(&self, _name: &str) -> BoxFut<'static, Result<Vec<String>, LinkError>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+    /// Process link `id` starts now, and it is not held to its own files (ADR 0085): what only
+    /// the broker may write, and trusts for that, must be gone when this returns. `Err`: it is
+    /// not, and the link does not start.
+    fn unheld_link(&self, _id: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+    /// The package with the component of SHA-256 `sha` is removed. It may wait for the disk.
+    fn forget_component(&self, _sha: &str) {}
     /// The addresses that `connections`, those of the params of a link on the component of
     /// package `name`, open to it: a person typed them (ADR 0086, "Grants").
     fn typed_addresses(&self, _name: &str, _connections: &Value) -> Typed {

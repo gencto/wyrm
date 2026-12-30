@@ -1015,7 +1015,8 @@ The recovery time (RTO) of a restart is the sum of:
    another. One core stays free meanwhile. A flow or a schedule that
    commands such a link in the first seconds is refused, as with a process
    link that is not back yet. A rebuild of the router finds the components
-   compiled, so they start with it. On a board with little
+   compiled, so they start with it. With `wasm_cache` (below) the compiled code
+   is kept on disk, and only the first start after an install or an update compiles. On a board with little
    memory and many WASM links set `MALLOC_ARENA_MAX=2` in the broker's
    environment (`Environment=` of its unit): it held 90 MB less on a
    Raspberry Pi 4 with ten of them;
@@ -1338,6 +1339,42 @@ broker's own places. The reason names both: a `data_dir` or `wyrmd.json5` below
 - **Backup.** A restore shows the serial ports, the listener and each directory
   that the links of the backup reach and the links here do not, and needs
   *Accept Requested Rights*.
+
+### Compiled code of WASM components (ADR 0086)
+
+The broker can keep the compiled code of `wasm` packages and of the flow node `wasm` in
+`data_dir/wasm-cache`, so that a start does not compile them again. It is off by default,
+because it needs a key that the user of the broker cannot open. Only the
+service manager can give it one:
+
+1. Make the key, as root:
+   ```bash
+   (umask 077; head -c 32 /dev/urandom > /etc/wyrm/wasm-cache.key)
+   ```
+2. Add to the unit, under `[Service]`:
+   ```ini
+   StandardInput=file:/etc/wyrm/wasm-cache.key
+   ```
+3. Add to `wyrmd.json5`:
+   ```json5
+   wasm_cache: { key_on_stdin: true },   // max_mb: 128 is the default, 1 to 4096
+   ```
+4. Run `systemctl daemon-reload` and restart the broker.
+
+- **What must hold.** The file belongs to root and has the mode 0600, and `wyrmd` runs as a user of its own, not
+  as root. Every process link is held to its own files (the section above). When one of these does not hold, the broker runs without the cache, removes the
+  directory, and the log says `compiled components are not kept on disk` and why.
+- **To turn it off**, take `StandardInput=` out of the unit first, then delete the key. While the unit names a
+  file that is not there, systemd does not start the broker (`status=208/STDIN`).
+- Do not set `KillMode=process` in the unit: a process of the last run must not be there at the next start.
+- **Disk.** At most `max_mb`, 256 files, and none when less than 64 MiB would stay free. The
+  compiled code is about three times as long as the component.
+- You can delete the directory at any time. It is in no backup and is not copied to a standby. A new key makes
+  every file of the old one void.
+- A process link that is not held to its files does not start while the broker cannot
+  remove the directory (`what only the broker may write is not removed`).
+- **Before a downgrade** to a version without it, take `wasm_cache` out of `wyrmd.json5` (the
+  older broker refuses a section it does not know) and `StandardInput=` out of the unit. Make a new key when you turn it on again.
 
 ### A broker that updates itself (ADR 0048 §2)
 
