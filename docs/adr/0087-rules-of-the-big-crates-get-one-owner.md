@@ -459,3 +459,44 @@ change of order:
 function names in front, so they can be inlined again. `Accepted` is the one
 that costs: if a caller of those steps has no answer to give, the model of who
 decides is wrong, and step 5 stops there while steps 3 and 4 stay useful.
+
+## After PR #304 and step 1 (2026-12-30)
+
+Facts for whoever builds the next steps, read in the code at `fe67dd55`. The text above is as it was
+accepted.
+
+**Step 1 is done** (PR #305). The six dispatch modules are in `control/{install,links,updates,
+quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
+
+**Consent (steps 3 to 5).**
+
+- A rollback asks too: `marks_back` finds the params that hold an address for the kept version and
+  not for the present one, and `RollbackError::Asks` says them. So "a rollback adds no right" holds no
+  more, and the variants `Asks` are five: install, update, rollback, link backup, broker restore.
+- The rollback of the health check has nobody to ask (`accept: None`). It is refused when a link has no
+  restore point to apply; else it goes on with `PendingRollback::unasked`, and a link whose data does
+  not come back is held. `Accepted` needs a rule for this case.
+- `use_package` is one more path that asks. It has no variant: its text goes straight into a
+  `LinkError`.
+- `Ask` needs variants for what is asked today and is not in the sketch: marked address params, marks
+  that are not known, connections whose addresses cannot be told (`untold`), the network of this host,
+  params that cannot be read, and a count of serial ports (a package names no path).
+- The network of this host has two texts, by what the process reads: a driver has no net list; a
+  portable app has one, and its own code keeps to it.
+- `&Accepted` belongs on `Admin::put_on`, not on `Control::set_package`: `move_link` calls that one
+  for the system, with nobody to ask.
+- `use_package` reads the net list of a link through `updates::missing_rights`, so the change of
+  `StoredParams::net_list` to `ParamsReach` reaches it.
+- The table test of step 3 covers a rollback and `use_package` too, the latter for a driver and for a
+  portable app.
+
+**Claims (step 6).**
+
+- `use_package.rs` has a private `struct Claims`; one of the two needs another name.
+- It holds a long step, one link and one or two packages, taken in that order. They go into a task that
+  outlives the request, so the guards must be owned.
+- `Control` has 48 fields now (`package_in_config` came). Six leave and `claims` comes: 43, not 42.
+
+**Replacing a version (step 7).** `use_package` takes no restore point and writes no `PreviousDef`:
+both packages stay installed, and the way back is the same action. As it stands it is not the third
+user of `control/replace.rs`.
