@@ -641,3 +641,32 @@ fn a_directory_that_its_user_cannot_open_is_removed() {
         assert!(!data.dir().exists(), "{mode:o}");
     }
 }
+
+/// What a link in the place of the directory leads to keeps its mode.
+#[test]
+fn the_mode_is_changed_through_no_link() {
+    let data = Data::new();
+    let (other, link) = (data.0.join("other"), data.0.join("link"));
+    std::fs::create_dir(&other).unwrap();
+    mode(&other, 0o500);
+    symlink(&other, &link).unwrap();
+    // Linux refuses the link; elsewhere it is the link that gets the mode
+    let done = crate::own_mode(&link);
+    assert_eq!(done.is_err(), cfg!(target_os = "linux"), "{done:?}");
+    assert_eq!(mode_of(&other), 0o500);
+    crate::own_mode(&other).unwrap();
+    assert_eq!(mode_of(&other), 0o700);
+}
+
+/// Its mode cannot be changed when it is another user's: an empty one goes all the same.
+#[test]
+fn a_mode_that_stays_does_not_stop_the_removal() {
+    let data = Data::new();
+    std::fs::create_dir(data.dir()).unwrap();
+    crate::clear(
+        &data.dir(),
+        Err(std::io::ErrorKind::PermissionDenied.into()),
+    )
+    .unwrap();
+    assert!(!data.dir().exists());
+}

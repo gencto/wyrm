@@ -1490,10 +1490,12 @@ old guard writes the file. To repair a broker that does not start, as root:
 `chmod 0755 /opt/wyrm/bin/wyrmd-guard && systemctl restart wyrmd`. A broker
 installed with a version after 0.4.3 does not need the line; it does no harm.
 
-CAUTION: after an update, restart the broker once before you add a section to
-`wyrmd.json5` that the version before did not have. With this unit the guard is
-one start behind, and an older guard refuses a section that it does not know.
-The broker then does not start until the section is taken out.
+CAUTION: after an update, restart the broker once before you add a section or a
+field to `wyrmd.json5` that the version before did not have. This holds for
+every new one, not for one feature: with this unit the guard is one start
+behind, it reads the whole file, and it refuses what it does not know. The
+broker then does not start until the section is taken out. For the same reason
+take it out before you go back to an older version.
 
 CAUTION: without `ExecStartPre` a failed update is not taken back. The
 broker checks that the guard ran before it started and refuses `update`
@@ -1657,10 +1659,29 @@ one reading of the clock removes nothing: the time must be past
 `keep_until` at two starts of the broker, or for a full hour of one run.
 The older version checks `wyrmd.json5` first (`check`): when it refuses the file, for
 example for a section that it does not know, `rollback_update` is refused with its text and
-nothing changes. Take the section out, then ask again.
+nothing changes. Take the section out, then ask again. There is no way around this
+refusal: the older version reads the same file at its start and would not start.
+When the check gives no answer (`did not run to its end`), nothing changes either: ask again,
+or go back by hand (below).
 `rollback_update` is refused for a session that reaches the site through
 an upstream. `update` itself is allowed through an upstream with
 `allow_config`: what may run is decided by the keys this host pinned.
+
+**A rollback by hand.** For a broker whose `rollback_update` is refused though the older version
+is kept, for example on a slow host where its check takes too long. The guard does the same as
+after `rollback_update`, the control plane from the pre-update backup included.
+
+CAUTION: do step 1 to its end. When the older version refuses the file, it does not start, and
+the guard is then that version too.
+
+1. Run the check as the user of the broker: `sudo -u wyrm <prefix>/versions/<old>/wyrmd -c
+   /etc/wyrm/wyrmd.json5 check`. It must say `ok`. If it refuses the file, take out what it names.
+2. Stop the broker: `systemctl stop wyrmd`. Let it end by itself; do not kill it.
+3. In `data_dir/update.json`, `state` must be `confirmed` and `from` the older version. Write who
+   asks into `rollback`, which is empty:
+   `sudo -u wyrm sed -i 's/"rollback": ""/"rollback": "by hand"/' <data_dir>/update.json`.
+4. Start the broker: `systemctl start wyrmd`. `sys/update_state` shows `rolled_back`; with
+   `failed`, `sys/update_last` says why.
 
 An update is refused with `busy` while a backup is made or sent, a
 restore is staged, a package or a link is being installed, updated or

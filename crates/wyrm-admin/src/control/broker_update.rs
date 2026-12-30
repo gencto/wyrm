@@ -1757,33 +1757,44 @@ async fn takes_config(ctl: &Control, layout: &Layout, from: &str) -> Result<(), 
         .map_err(|e| layout_refusal(&e))?;
     let argv = ["-c".into(), config.into(), "check".into()];
     let said = release::run_binary(&layout.bin_of(from), &argv, BINARY_TIMEOUT).await;
-    said.map(drop).map_err(|e| {
-        LinkError::not_supported(format!(
-            "wyrmd {from} does not take this broker's configuration; take out of {} what is \
-             newer than that version, then ask again: {e}",
-            config.display()
-        ))
-    })
+    said.map(drop).map_err(|e| check_refusal(from, config, &e))
 }
 
-/// `sys/~act/rollback_update`: go back to the version before a confirmed
-/// update, on purpose. The guard does it at the next start. The caller is
-/// checked first ([`rollback_is_local`]).
-pub(super) async fn rollback(
-    ctl: &Arc<Control>,
-    a: RollbackUpdate,
-    sub: &str,
-) -> wyrm_link_sdk::Result<Option<Value>> {
-    let d = &ctl.cfg.data_dir;
-    let me = &release::identity().version;
-    let confirmed = |u: &UpdateFile| u.state == release::UpdateState::Confirmed && &u.to == me;
-    let u = UpdateFile::load(d)
+/// What the caller is told when the `check` of version `from` did not end well: it refused the
+/// file, or it gave no answer (it did not start, took too long or was killed).
+fn check_refusal(from: &str, config: &Path, e: &release::RunError) -> LinkError {
+    match e {
+        release::RunError::Failed { status, .. } if status.code().is_some() => {
+            LinkError::not_supported(format!(
+                "wyrmd {from} does not take this broker's configuration; take out of {} what \
+                 is newer than that version, then ask again: {e}",
+                config.display()
+            ))
+        }
+        _ => LinkError::internal(format!(
+            "the check of {} by wyrmd {from} did not run to its end, so it is not known whether \
+             that version starts; nothing is changed. Ask again, or go back by hand \
+             (docs/operations.md, \"A rollback by hand\"): {e}",
+            config.display()
+        )),
+    }
+}
+
+/// The update that runs here is confirmed.
+fn confirmed(u: &UpdateFile) -> bool {
+    u.state == release::UpdateState::Confirmed && u.to == release::identity().version
+}
+
+/// The confirmed update that can be rolled back now, and the layout. What this looks at may
+/// change at any time.
+fn may_go_back(ctl: &Control, confirm: &str) -> Result<(UpdateFile, Layout), LinkError> {
+    let u = UpdateFile::load(&ctl.cfg.data_dir)
         .filter(confirmed)
         .ok_or_else(|| LinkError::not_found("no confirmed update to roll back"))?;
     gates(&Gate {
         mode: ctl.cfg.updates.mode,
         site: &ctl.cfg.site,
-        confirm: &a.confirm_site,
+        confirm,
         other_job: ctl.other_job(),
         layout: ctl.layout().map(|_| ()),
         guard_ran: ctl.guard_ran(),
@@ -1805,8 +1816,22 @@ pub(super) async fn rollback(
             u.moved().join(", ")
         )));
     }
+    Ok((u, layout))
+}
+
+/// `sys/~act/rollback_update`: go back to the version before a confirmed
+/// update, on purpose. The guard does it at the next start. The caller is
+/// checked first ([`rollback_is_local`]).
+pub(super) async fn rollback(
+    ctl: &Arc<Control>,
+    a: RollbackUpdate,
+    sub: &str,
+) -> wyrm_link_sdk::Result<Option<Value>> {
+    let (u, layout) = may_go_back(ctl, &a.confirm_site)?;
     let _busy = ctl.busy()?;
     takes_config(ctl, &layout, &u.from).await?;
+    // that took a while: a backup may have begun, or what is gone back to may be gone
+    let (u, _) = may_go_back(ctl, &a.confirm_site)?;
     // held until the broker has stopped (see `update`)
     ctl.replacing(true)?;
     // Once `update.json` names who asked, the guard starts the previous version
@@ -2529,13 +2554,14 @@ mod tests {
     }
 
     /// The layout after an update from 0.0.1, whose `check` refuses a configuration with the
-    /// word `later`, and an empty configuration.
+    /// word `later` and goes on while `<config>.wait` is there, and an empty configuration.
     #[cfg(unix)]
     fn after_an_update(prefix: &Path, me: &str) -> (Layout, PathBuf) {
         let opt = prefix.join("opt");
         let built = prefix.join("built");
         let before =
-            "#!/bin/sh\nif grep -q later \"$2\"; then echo 'unknown field' >&2; exit 1; fi\n";
+            "#!/bin/sh\nif grep -q later \"$2\"; then echo 'unknown field' >&2; exit 1; fi\n\
+             while [ -e \"$2.wait\" ]; do touch \"$2.asked\"; sleep 0.02; done\n";
         std::fs::write(&built, before).unwrap();
         Layout::install(&opt, &built, "0.0.1", &[]).unwrap();
         std::fs::write(&built, "this version").unwrap();
@@ -2622,6 +2648,109 @@ mod tests {
         let last = ctl.audit_tail(1).pop().unwrap();
         assert_eq!(last.op, AuditOp::UpdateRollback.into());
         let _ = std::fs::remove_dir_all(&prefix);
+    }
+
+    /// The check of the older version takes a while. What was looked at before it is looked at
+    /// again: another job began, the older version is gone, the backup is gone.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_rollback_looks_again_after_the_check_of_the_older_version() {
+        let me = release::identity().version.clone();
+        let prefix =
+            std::env::temp_dir().join(format!("wyrm-rollback-again-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&prefix);
+        std::fs::create_dir_all(&prefix).unwrap();
+        let (l, config) = after_an_update(&prefix, &me);
+        let beside = |what: &str| prefix.join(format!("wyrmd.json5.{what}"));
+        let (exe, file) = (l.bin_of(&me), config.clone());
+        let ctl = super::super::tests::control_tweaked("rollback-again", move |c| {
+            c.updates.mode = UpdateMode::SelfUpdate;
+            c.link_exe = exe;
+            c.updates.config_file = Some(file);
+        });
+        let d = ctl.cfg.data_dir.clone();
+        release::stamp_guard(&d, &me);
+        let good = UpdateFile {
+            from: "0.0.1".into(),
+            to: me.clone(),
+            state: release::UpdateState::Confirmed,
+            ..Default::default()
+        };
+        let moved = UpdateFile {
+            from_schemas: BTreeMap::from([("registry".to_owned(), 1)]),
+            to_schemas: BTreeMap::from([("registry".to_owned(), 2)]),
+            backup_id: "gone".into(),
+            ..good.clone()
+        };
+        let versions = l.versions().join("0.0.1");
+        for (what, says) in [
+            ("job", "is being prepared"),
+            ("version", "no longer kept"),
+            ("backup", "backup gone is gone"),
+        ] {
+            good.save(&d).unwrap();
+            std::fs::write(beside("wait"), "").unwrap();
+            let _ = std::fs::remove_file(beside("asked"));
+            let confirm_site = ctl.cfg.site.clone();
+            let ask = rollback(&ctl, RollbackUpdate { confirm_site }, "user:root");
+            let meanwhile = async {
+                while !beside("asked").exists() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                match what {
+                    "job" => ctl.update.running.store(true, Ordering::SeqCst),
+                    "version" => std::fs::rename(&versions, prefix.join("away")).unwrap(),
+                    _ => moved.save(&d).unwrap(),
+                }
+                std::fs::remove_file(beside("wait")).unwrap();
+            };
+            let both = async { tokio::join!(ask, meanwhile).0 };
+            let answer = tokio::time::timeout(Duration::from_secs(60), both).await;
+            let e = answer.unwrap().unwrap_err().message;
+            assert!(e.contains(says), "{what}: {e}");
+            assert!(UpdateFile::load(&d).unwrap().rollback.is_empty(), "{what}");
+            ctl.update.running.store(false, Ordering::SeqCst);
+            if what == "version" {
+                std::fs::rename(prefix.join("away"), &versions).unwrap();
+            }
+        }
+        let _ = std::fs::remove_dir_all(&prefix);
+    }
+
+    /// A check that gave no answer is not told as a refusal of the configuration.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_check_without_an_answer_is_no_refusal_of_the_configuration() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("wyrm-check-says-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("tool");
+        let said = |text: &'static str, mode: u32| {
+            std::fs::write(&bin, text).unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(mode)).unwrap();
+            let bin = bin.clone();
+            async move {
+                let limit = Duration::from_secs(5);
+                let e = release::run_binary(&bin, &[], limit).await.unwrap_err();
+                check_refusal("0.0.1", Path::new("/c.json5"), &e)
+            }
+        };
+        let refused = said("#!/bin/sh\necho 'unknown field' >&2\nexit 1\n", 0o755).await;
+        assert_eq!(refused.status, Status::NotSupported);
+        assert!(refused.message.contains("does not take"), "{refused}");
+        for (text, mode) in [
+            ("#!/bin/sh\n", 0o644),
+            ("#!/bin/sh\nexec sleep 30\n", 0o755),
+            ("#!/bin/sh\nkill -9 $$\n", 0o755),
+        ] {
+            let e = said(text, mode).await;
+            assert_eq!(e.status, Status::InternalError);
+            assert!(
+                e.message.contains("did not run to its end") && !e.message.contains("take out"),
+                "{e}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Audit of #152, round 3: the order. At the moment `update.json` with
