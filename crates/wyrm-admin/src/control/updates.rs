@@ -170,6 +170,16 @@ pub enum RollbackError {
         link: String,
         prev: String,
     },
+    /// The kept version takes params for addresses that the present one does not.
+    #[error(
+        "{name} {prev} asks for: {asks}. What is entered there now counts too. Nothing is \
+         rolled back: read it, then ask again with accept: true"
+    )]
+    Asks {
+        name: String,
+        prev: String,
+        asks: String,
+    },
     /// The record of the rollback was not written.
     #[error(transparent)]
     Record(FileError),
@@ -334,6 +344,13 @@ pub(super) struct RollbackPackage {
                 end well (links or nodes gone); else the links keep the data they have"
     )]
     pub restore_data: Option<bool>,
+    #[param(
+        display = "Accept requested rights",
+        desc = "The kept version takes params of a connection for addresses that the present \
+                version does not: a rollback without this shows them and changes nothing",
+        absent = false
+    )]
+    pub accept: bool,
 }
 
 fn map(pairs: Vec<(&str, Value)>) -> Value {
@@ -859,8 +876,8 @@ impl Drop for PackageClaim {
     }
 }
 
-/// One restore that replaces a link (`install_backup`, the broker restore):
-/// nothing else stops, starts, backs up or replaces the link meanwhile.
+/// One restore that replaces a link (`install_backup`, the broker restore), or its move to another
+/// package (`use_package`): nothing else stops, starts, backs up or replaces the link meanwhile.
 pub(super) struct LinkClaim {
     ctl: Arc<Control>,
     id: String,
@@ -905,6 +922,11 @@ pub(super) struct PendingRollback {
     #[n(7)]
     #[cbor(default)]
     keep_data: bool,
+    /// The kept version takes params for addresses that the rolled back one does not, and nobody
+    /// was asked: a link whose data does not come back must not run it.
+    #[n(8)]
+    #[cbor(default)]
+    unasked: bool,
 }
 
 /// What [`Control::finish_rollback`] did.
@@ -1006,8 +1028,8 @@ impl Control {
         Ok(())
     }
 
-    /// Take link `id` for a restore that replaces it; `busy` while another
-    /// restore has it or a backup copies its data.
+    /// Take link `id` for a restore that replaces it or for its move to another package; `busy`
+    /// while another operation has it or a backup copies its data.
     pub(super) fn claim_link(self: &Arc<Self>, id: &str) -> Result<LinkClaim, LinkError> {
         if !self
             .link_ops
@@ -1015,10 +1037,7 @@ impl Control {
             .unwrap_or_else(|p| p.into_inner())
             .insert(id.to_owned())
         {
-            return Err(LinkError::new(
-                Status::Busy,
-                format!("link {id} is being restored; try again when it ends"),
-            ));
+            return Err(LinkError::new(Status::Busy, link_held(id)));
         }
         let claim = LinkClaim {
             ctl: self.clone(),
@@ -1056,10 +1075,7 @@ impl Control {
             .unwrap_or_else(|p| p.into_inner())
             .contains(id)
         {
-            return Some(LinkError::new(
-                Status::Busy,
-                format!("link {id} is being restored; try again when it ends"),
-            ));
+            return Some(LinkError::new(Status::Busy, link_held(id)));
         }
         self.link_updating(id)
     }
@@ -1169,14 +1185,21 @@ impl Control {
                     self.release_hold(id);
                     out.restored.push(format!("{id} ({pid})"));
                 }
-                Err(e) if p.changes_state => {
+                Err(e) if p.changes_state || p.unasked => {
+                    let but = match p.changes_state {
+                        true => format!("cannot read the store format {} wrote", p.from),
+                        false => format!(
+                            "may send to addresses in params that were none for {}",
+                            p.from
+                        ),
+                    };
                     let why = format!(
                         "the rollback of {} {} to {} did not restore this link's data ({e}), \
-                         and {} cannot read the store format {} wrote. The link is not \
+                         and {} {but}. The link is not \
                          started: restore it with Add a link ▸ From backup (a restore point \
                          of data_dir/restore/{id} or a backup), or start it as it is with \
                          start {{force: true}}",
-                        p.name, p.from, p.to.version, p.to.version, p.from
+                        p.name, p.from, p.to.version, p.to.version
                     );
                     self.hold_link(id, &why);
                     out.held.push(id.clone());
@@ -1368,7 +1391,7 @@ impl Control {
 
     /// A long step of a background check (its rollback, its end): `None`
     /// while the broker closes for a rebuild, as [`Control::busy`].
-    fn busy_owned(self: &Arc<Self>) -> Option<BusyOwned> {
+    pub(super) fn busy_owned(self: &Arc<Self>) -> Option<BusyOwned> {
         use std::sync::atomic::Ordering::SeqCst;
         self.inflight.fetch_add(1, SeqCst);
         let b = BusyOwned(self.clone());
@@ -1405,6 +1428,10 @@ fn restores_data(
         return Err(());
     }
     Ok(restore)
+}
+
+fn link_held(id: &str) -> String {
+    format!("link {id} is being restored or moved to another package; try again when it ends")
 }
 
 /// The `busy` of a package that an operation holds.
@@ -1574,7 +1601,7 @@ pub(super) fn missing_rights(
 impl Admin {
     /// This responder's handles for a task that outlives the request (the
     /// health check): the same tree, control plane and embedded links.
-    fn worker(&self) -> Admin {
+    pub(super) fn worker(&self) -> Admin {
         Admin {
             ctx: self.ctx.clone(),
             ctl: self.ctl.clone(),
@@ -2053,7 +2080,7 @@ impl Admin {
             Some(reason) => {
                 // the update did not end well: what the new version wrote goes
                 if let Err(e) = self
-                    .roll_back(&name, &plan.sub, &reason, report.clone(), Some(true))
+                    .roll_back(&name, &plan.sub, &reason, report.clone(), Some(true), None)
                     .await
                 {
                     report.result = UpdateResult::Failed;
@@ -2122,6 +2149,10 @@ impl Admin {
     /// update, the links start. `report` (of the update that is undone)
     /// becomes `last_update` with `rolled_back` and `reason`. Nothing changes
     /// on `Err`.
+    ///
+    /// `accept`: what the person who asks for it said of the addresses that the kept version opens
+    /// beyond the present one; `None` for the health check, which has nobody to ask. No params of a
+    /// link are edited during the check, so then only data that is not restored can have some.
     async fn roll_back(
         &self,
         name: &str,
@@ -2129,6 +2160,7 @@ impl Admin {
         reason: &str,
         mut report: UpdateReport,
         restore_data: Option<bool>,
+        accept: Option<bool>,
     ) -> Result<String, RollbackError> {
         let ctl = &self.ctl;
         let cur = ctl
@@ -2176,6 +2208,20 @@ impl Admin {
             }
             points.push((l.id.clone(), p.map(|p| p.id)));
         }
+        let asks = match links.is_empty() || accept == Some(true) {
+            true => None,
+            false => ctl.marks_back(&cur, &prev.def).await,
+        };
+        let unasked = asks.is_some();
+        if let Some(asks) =
+            asks.filter(|_| accept.is_some() || points.iter().any(|(_, p)| p.is_none()))
+        {
+            return Err(RollbackError::Asks {
+                name: name.to_owned(),
+                prev: prev.def.version.clone(),
+                asks,
+            });
+        }
         report.result = UpdateResult::RolledBack;
         report.reason = if restore_data {
             format!("{reason}; the links' data is restored from before the update")
@@ -2196,6 +2242,7 @@ impl Admin {
             sub: sub.to_owned(),
             reason: reason.to_owned(),
             keep_data: !restore_data,
+            unasked,
         };
         ctl.write_rollback(&pending)?;
         for l in &links {
@@ -2361,6 +2408,7 @@ impl Admin {
                 &format!("rolled back by {sub}"),
                 report,
                 restore_data,
+                Some(a.accept),
             )
             .await;
         Ok(Some(outcome(r)))
@@ -2729,6 +2777,7 @@ mod tests {
             sub: "user:a".into(),
             reason: "test".into(),
             keep_data: false,
+            unasked: false,
         };
         let rollbacks = |ctl: &Control| {
             ctl.audit_tail(20)
@@ -2787,6 +2836,14 @@ mod tests {
         ctl.write_rollback(&soft).unwrap();
         ctl.complete_rollbacks();
         assert!(ctl.link_hold("l1").is_none());
+        // but not when the kept version may take what is in it for an address
+        let mut unasked = pending("19700101T000000Z");
+        (unasked.changes_state, unasked.unasked) = (false, true);
+        ctl.write_rollback(&unasked).unwrap();
+        ctl.complete_rollbacks();
+        let why = ctl.link_hold("l1").expect("held");
+        assert!(why.contains("may send to addresses"), "{why}");
+        assert!(ctl.release_hold("l1"));
         // the links keep their data (`restore_data: false`): nothing is
         // applied and nothing is a problem
         std::fs::write(data.join("store"), b"kept").unwrap();

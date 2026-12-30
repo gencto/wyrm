@@ -1118,18 +1118,19 @@ impl Control {
         };
         // on a package it has what it had; one that ran in the broker had no limit to name
         let host = self.unasked(&format!("{}{name}", packages::DRIVER_PREFIX), mode);
-        self.set_package(d, name, mode, host, "system")?;
+        self.set_package(d, name, mode, host, None, "system")?;
         Ok(true)
     }
 
     /// The link `d` runs from package `name` in `mode` from its next start, with `host` beside
-    /// what it has of the host.
+    /// what it has of the host and with `params`, when they change. All of it or nothing.
     pub(super) fn set_package(
         &self,
         d: &LinkDef,
         name: &str,
         mode: Mode,
         host: HostGrants,
+        params: Option<Vec<u8>>,
         sub: &str,
     ) -> Result<(), LinkError> {
         let internal = |e: String| LinkError::internal(e);
@@ -1152,6 +1153,7 @@ impl Control {
             mode,
             token_hash,
             host: Some(host.clone()),
+            params: params.filter(|p| *p != d.params),
         })
         .map_err(|e| internal(e.to_string()))?;
         if !host.is_empty() {

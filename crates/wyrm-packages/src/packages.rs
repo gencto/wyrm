@@ -560,6 +560,19 @@ pub fn capabilities_in(dir: &Path) -> Option<Capabilities> {
     manifest_in(dir).map(|m| m.capabilities.unwrap_or_default())
 }
 
+/// The bytes of the driver of the framework (ADR 0086) that the installed package in `dir` has as
+/// its `entry`; `None` when that is a component of another world.
+pub fn framework_component_in(dir: &Path, entry: &str) -> Option<std::io::Result<Vec<u8>>> {
+    match std::fs::read(dir.join(entry)) {
+        Ok(b) => match wyrm_wasm_host::component_world(&b) {
+            Ok(ComponentWorld::FrameworkDriver) => Some(Ok(b)),
+            Ok(_) => None,
+            Err(e) => Some(Err(std::io::Error::other(e.to_string()))),
+        },
+        Err(e) => Some(Err(e)),
+    }
+}
+
 /// `capabilities.net` parses as the link will parse it.
 fn check_net(caps: &Capabilities) -> Result<(), PackageError> {
     wyrm_wasm_host::NetPolicy::parse(&caps.net.join(","))

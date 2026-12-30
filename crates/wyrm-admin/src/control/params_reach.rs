@@ -92,13 +92,34 @@ impl Control {
         }
     }
 
-    /// Those of the installed package `def`, whose next version is a driver component.
+    /// Those of the installed package `def`, or of a version of it that is kept.
     pub(super) async fn marks_here(self: &Arc<Self>, def: &PackageDef) -> Marks {
         if def.kind != PackageKind::Wasm {
             return Marks::default();
         }
-        let file = packages::dir(&self.packages_root(), def).join(&def.entry);
-        self.marks(def.name.clone(), std::fs::read(file)).await
+        let dir = packages::dir(&self.packages_root(), def);
+        let entry = def.entry.clone();
+        let read = move |_: &Control| packages::framework_component_in(&dir, &entry);
+        match self.looks(read).await {
+            Ok(Some(bytes)) => self.marks(def.name.clone(), bytes).await,
+            Ok(None) => Marks::default(),
+            Err(e) => Marks {
+                names: BTreeSet::new(),
+                unknown: Some(e.message),
+            },
+        }
+    }
+
+    /// What the links of a package are asked for when it goes from version `from` back to `to`: a
+    /// text that was entered under `from` may be an address for `to`.
+    pub(super) async fn marks_back(
+        self: &Arc<Self>,
+        from: &PackageDef,
+        to: &PackageDef,
+    ) -> Option<String> {
+        let marks = self.marks_here(to).await;
+        marks.in_words()?;
+        marks.beyond(&self.marks_here(from).await).in_words()
     }
 }
 

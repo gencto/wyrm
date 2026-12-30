@@ -47,6 +47,87 @@ struct More {
     params: Option<Value>,
 }
 
+/// The move of a link, with all it holds. It runs in a task of its own: who asked may stop waiting
+/// while the link stops, which takes as long as a start that is under way.
+struct Move {
+    admin: Admin,
+    def: LinkDef,
+    package: PackageDef,
+    more: More,
+    sub: String,
+    _claims: Claims,
+}
+
+/// The router stays, and nothing else stops, starts or edits the link, or updates one of its
+/// packages.
+struct Claims {
+    _router: BusyOwned,
+    _link: updates::LinkClaim,
+    _packages: Vec<updates::PackageClaim>,
+}
+
+impl Claims {
+    /// For the move of link `id` to `package`.
+    fn of(ctl: &Arc<Control>, id: &str, package: &str) -> Result<Self, LinkError> {
+        let router = ctl
+            .busy_owned()
+            .ok_or_else(|| LinkError::new(Status::Busy, "the broker is restarting; try again"))?;
+        let link = ctl.claim_link(id)?;
+        // read after the claim: from here on nothing else changes it
+        let driver = ctl.registry().links.get(id).map(|d| d.driver.clone());
+        let on = driver
+            .as_deref()
+            .and_then(|d| d.strip_prefix(packages::DRIVER_PREFIX));
+        let packages = on
+            .filter(|p| *p != package)
+            .into_iter()
+            .chain([package])
+            .map(|p| ctl.claim_package(p))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            _router: router,
+            _link: link,
+            _packages: packages,
+        })
+    }
+}
+
+impl Move {
+    async fn run(self) -> wyrm_link_sdk::Result<Option<Value>> {
+        let (admin, id, sub) = (&self.admin, self.def.id.as_str(), self.sub.as_str());
+        // the other form opens the same data directory
+        admin.stop_link(id, sub).await?;
+        // an edit that was under way when the link was claimed is not lost
+        let moved = match admin.def(id)? == self.def {
+            true => admin.put_on(&self.def, &self.package, self.more, sub),
+            false => Err(LinkError::new(
+                Status::Busy,
+                format!("link {id} was changed meanwhile; try again"),
+            )),
+        };
+        // the trust lists and the ACL know a process link by its certificate
+        if moved.is_ok() {
+            admin.ctl.schedule_reload(Rebuild::Links, id);
+        }
+        // On what it is on now, also after a refusal. It stops once more: a start that was under
+        // way when the link was claimed may have brought up what it was on.
+        let started = admin.restart_link(id, sub).await;
+        moved?;
+        let mut said = format!("link {id} runs from package {}", self.package.name);
+        if let Err(e) = started {
+            said.push_str(&format!("; it did not start: {}", e.message));
+        }
+        if let Err(e) = declare_link(&admin.ctx, &admin.def(id)?).await {
+            // the rebuild shows it
+            debug!(link = %id, "values after use_package: {e}");
+        }
+        Ok(Some(Value::Map(BTreeMap::from([
+            ("success".to_owned(), Value::Bool(true)),
+            ("message".to_owned(), Value::Str(said)),
+        ]))))
+    }
+}
+
 impl Admin {
     pub(super) async fn use_package(
         &self,
@@ -54,6 +135,7 @@ impl Admin {
         a: UsePackage,
         sub: &str,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
+        let claims = Claims::of(&self.ctl, id, &a.package)?;
         let def = self.def(id)?;
         let refused = LinkError::invalid_parameter;
         if def.mode == Mode::External {
@@ -75,18 +157,22 @@ impl Admin {
                 "wyrmd.json5 names the package of this link; change it there",
             ));
         }
-        // no update of the package, and none of this link, while it moves
-        let _claim = self.ctl.claim_package(&a.package)?;
-        let package = self
-            .ctl
-            .registry()
-            .packages
-            .get(&a.package)
-            .cloned()
-            .ok_or_else(|| {
-                LinkError::not_found(format!("package {} is not installed", a.package))
-            })?;
-        let (more, asks) = self.more_with(&def, &package)?;
+        let packages = self.ctl.registry().packages;
+        let package = packages.get(&a.package).cloned().ok_or_else(|| {
+            LinkError::not_found(format!("package {} is not installed", a.package))
+        })?;
+        let (more, mut asks) = self.more_with(&def, &package)?;
+        let on = def.driver.strip_prefix(packages::DRIVER_PREFIX);
+        let was_component = on
+            .and_then(|p| packages.get(p))
+            .is_some_and(|p| p.kind == PackageKind::Wasm);
+        if was_component && package.kind == PackageKind::Process {
+            asks.push(
+                "the network of this host: as a process the link has no net list. It may send to \
+                 any address, also to those that came with an import"
+                    .into(),
+            );
+        }
         if !asks.is_empty() && !a.accept {
             return Err(refused(format!(
                 "package {} asks for: {}. The link stays as it is: read it, then ask again with \
@@ -100,24 +186,15 @@ impl Admin {
                 "process mode needs a tls/ listener",
             ));
         }
-        // the other form opens the same data directory
-        self.stop_link(id, sub).await?;
-        let moved = self.put_on(&def, &package, more, sub);
-        // on what it is on now, also after a refusal
-        let started = self.resume_link(id, sub).await;
-        moved?;
-        let now = self.def(id)?;
-        declare_link(&self.ctx, &now).await?;
-        // the trust lists and the ACL know a process link by its certificate
-        self.ctl.schedule_reload(Rebuild::Links, id);
-        let mut said = format!("link {id} runs from package {}", a.package);
-        if let Err(e) = started {
-            said.push_str(&format!("; it did not start: {}", e.message));
-        }
-        Ok(Some(Value::Map(BTreeMap::from([
-            ("success".to_owned(), Value::Bool(true)),
-            ("message".to_owned(), Value::Str(said)),
-        ]))))
+        let work = Move {
+            admin: self.worker(),
+            def,
+            package,
+            more,
+            sub: sub.to_owned(),
+            _claims: claims,
+        };
+        to_the_end(work.run()).await
     }
 
     /// What `def` gets with `package`, and the part that a person is asked, in words.
@@ -167,6 +244,8 @@ impl Admin {
         Ok((more, asks))
     }
 
+    /// The grants first: when the package is refused after them the link stays on what it is on, and
+    /// the same request does the rest.
     fn put_on(
         &self,
         def: &LinkDef,
@@ -174,24 +253,15 @@ impl Admin {
         more: More,
         sub: &str,
     ) -> Result<(), LinkError> {
-        let mode = package.kind.mode();
         let params = more.params.as_ref().map(encode_params).transpose()?;
-        self.ctl
-            .set_package(def, &package.name, mode, more.host, sub)?;
-        if let Some(params) = params.filter(|p| *p != def.params) {
-            let id = def.id.clone();
-            self.ctl
-                .apply(Op::Update { id, mode, params })
-                .map_err(rejected)?;
-        }
-        let mut granted = false;
         for g in more.grants {
-            granted |= self.set_grant(&def.id, &g.path, g.perm, sub)?;
+            if self.set_grant(&def.id, &g.path, g.perm, sub)? {
+                self.ctl.schedule_reload(Rebuild::Grants, &def.id);
+            }
         }
-        if granted {
-            self.ctl.schedule_reload(Rebuild::Grants, &def.id);
-        }
-        Ok(())
+        let mode = package.kind.mode();
+        self.ctl
+            .set_package(def, &package.name, mode, more.host, params, sub)
     }
 }
 

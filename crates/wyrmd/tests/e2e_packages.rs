@@ -2624,8 +2624,14 @@ async fn a_link_goes_from_process_to_component_and_back() {
         ("pkg:snmp-wasm", wyrm_admin::Mode::Embedded)
     );
     assert_eq!(now.grants, was.grants);
-    // the typed address is loopback: nothing reaches the agent
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // The typed address is loopback, so nothing reaches the agent. The component runs and was
+    // refused: that is said on the connection, and a value of before is not.
+    let refused = format!("{root}/c1/error");
+    eventually("the component is refused its send", 40, || async {
+        let v = last_val(&c, &refused).await?;
+        matches!(&v, Value::Str(s) if s.contains("net list")).then_some(())
+    })
+    .await;
     let asked = agent.lock().unwrap().requests;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(agent.lock().unwrap().requests, asked);
@@ -2634,7 +2640,10 @@ async fn a_link_goes_from_process_to_component_and_back() {
     call(node.clone(), "update", params).await;
     reads(2, "the component reads the agent with the sealed passwords").await;
 
-    let r = invoke_rebuilt(&env, &node, "use_package", to("snmp")).await;
+    let e = c.invoke_one(&node, "use_package", to("snmp")).await;
+    assert!(e.unwrap_err().to_string().contains("no net list"));
+    let back = map(&[("package", "snmp".into()), ("accept", Value::Bool(true))]);
+    let r = invoke_rebuilt(&env, &node, "use_package", back).await;
     r.unwrap();
     let back = env.ctl.registry().links["s1"].clone();
     assert_eq!(
@@ -2676,5 +2685,59 @@ async fn an_update_with_other_default_addresses_asks() {
     // the same component again asks for nothing
     let (ok, msg) = install_zip_with(&c, "f1", zip("1.0.1", &old), false).await;
     assert!(ok, "{msg}");
+    env.stop().await;
+}
+
+/// ADR 0086: a rollback to a version that takes a param for an address, which the present one does
+/// not, asks: a text may be there that nobody entered as an address.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rollback_to_other_addresses_asks() {
+    let built = |feature: &str| component_with(DRIVER_FIXTURE, &["--features", feature]);
+    let (Some(old), Some(new)) = (built("later"), built("moved")) else {
+        eprintln!("SKIP a_rollback_to_other_addresses_asks: no wasm32-unknown-unknown target");
+        return;
+    };
+    let env = Env::start("backmarks", "").await;
+    let c = env.client().await.with_timeout(Duration::from_secs(60));
+    let zip = |version: &str, component: &[u8]| {
+        let caps = wyrm_link_sdk::package::Capabilities::default();
+        echo_app_zip_of_world("fwback", version, component, caps, "wyrm:driver@0.1.0")
+    };
+    let (ok, msg) = install_zip(&c, "f1", zip("1.0.0", &old)).await;
+    assert!(ok, "{msg}");
+    let (ok, msg) = install_zip(&c, "f1", zip("1.1.0", &new)).await;
+    assert!(ok, "{msg}");
+    eventually("the update ended well", 60, || async {
+        let p = env.ctl.registry().packages["fwback"].clone();
+        (p.last_update?.result.name() == "ok").then_some(())
+    })
+    .await;
+    let node = format!("wy/{SITE}/sys/packages/fwback");
+    let back = |accept: bool| {
+        let args = Value::Map([("accept".to_owned(), Value::Bool(accept))].into());
+        let (c, node) = (&c, &node);
+        // busy until the check of the update has let the package go
+        eventually("rollback", 40, move || {
+            let args = args.clone();
+            async move {
+                match c.invoke_one(node, "rollback", args).await {
+                    Err(e) if e.is(wyrm_core::Status::Busy) => None,
+                    r => Some(format!("{:?}", r.unwrap())),
+                }
+            }
+        })
+    };
+    let said = back(false).await;
+    assert!(
+        said.contains("third") && said.contains("accept: true"),
+        "{said}"
+    );
+    assert_eq!(env.ctl.registry().packages["fwback"].version, "1.1.0");
+    let said = back(true).await;
+    assert_eq!(
+        env.ctl.registry().packages["fwback"].version,
+        "1.0.0",
+        "{said}"
+    );
     env.stop().await;
 }
