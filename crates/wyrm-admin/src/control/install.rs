@@ -206,6 +206,16 @@ pub(super) fn rights_of(
     asks
 }
 
+/// The asks of an install in words: those of the new link by themselves, those of a link that
+/// goes onto the new version with its name.
+fn in_words(asks: &Asks) -> Vec<String> {
+    let row = |r: &consent::Row| match &r.of {
+        Owner::Link(id) => format!("link {id}: {}", r.words()),
+        Owner::Package(_) | Owner::Nobody => r.words(),
+    };
+    asks.rows().iter().map(row).collect()
+}
+
 pub(super) async fn declare_package(
     ctx: &LinkCtx,
     ctl: &Control,
@@ -555,6 +565,12 @@ impl Admin {
                 });
             }
         }
+        // another version is installed: its links go onto this one (ADR 0048)
+        let old = reg.packages.get(&def.name);
+        let change = match old.filter(|p| p.version != def.version) {
+            Some(old) => Some(self.change_to(old, &unpacked, marks.clone()).await?),
+            None => None,
+        };
         // A new link gets the package's network allowlist and grants: only when the installer
         // saw them and said so (security review WASM-1: a compromised repository or URL could
         // ship egress and PLC writes that applied unasked). Nothing is installed without it.
@@ -567,16 +583,24 @@ impl Admin {
                 if trust != Trust::Image {
                     asks.each(&of, Ask::of_host(&crate::official::host_asked(&def)));
                 }
+                // one answer for the new link and for those that change with it
+                if let Some(c) = &change {
+                    asks.append(c.asks.clone());
+                }
                 let accepted = asks.answer(of, accept).map_err(|asks| InstallError::Asks {
                     name: def.name.clone(),
                     version: def.version.clone(),
-                    asks: asks.words(),
+                    asks: in_words(&asks),
                 })?;
                 Some(accepted)
             }
         };
-        let mut message = match reg.packages.get(&def.name) {
-            Some(old) if old.version == def.version => {
+        let mut message = match (old, change) {
+            (Some(old), Some(change)) => {
+                self.update_package(old, unpacked, change, opts, sub, claim)
+                    .await?
+            }
+            (Some(old), None) => {
                 if old.sha256 != def.sha256 {
                     return Err(InstallError::OtherContent {
                         name: def.name,
@@ -588,12 +612,7 @@ impl Admin {
                 }
                 format!("package {} {} is installed", def.name, def.version)
             }
-            // another version is installed: an update (ADR 0048)
-            Some(old) => {
-                self.update_package(old, unpacked, app.as_ref(), opts, sub, claim)
-                    .await?
-            }
-            None => {
+            (None, _) => {
                 // no version is installed: a directory of this one is what
                 // an install that ended before its registry record left
                 let left = packages::dir(&root, &def);

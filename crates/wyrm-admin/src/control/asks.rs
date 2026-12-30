@@ -806,3 +806,70 @@ async fn a_package_of_the_project_names_what_it_reaches_on_the_host() {
         .await;
     assert_eq!(asks.unwrap().words(), ["binding a TCP port"]);
 }
+
+/// A new link on another version of a package that links run: one refusal names what the new link
+/// gets and what each of them gets with it, and one `accept` is for all of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_link_that_brings_another_version_for_the_others() {
+    let here = Here::new("asks-over");
+    let p = here.package(&relay(1));
+    let on = |dirs: &str| map(&[("net", "api.example:443".into()), ("dirs", dirs.into())]);
+    here.link("a", &p, &on("/nowhere/a"), Vec::new());
+    here.link("b", &p, &on("/nowhere/b"), vec![grant("plc", Perm::Write)]);
+    let b = here.start().await;
+    let of_a = [
+        "link a: write on wy/{site}/downstream/plc",
+        "link a: read on wy/{site}/downstream/meter",
+        "link a: network udp:bind:162",
+        "link a: network udp:10.0.0.0/8:161",
+        "link a: serial ports of this host",
+        "link a: binding a TCP port",
+        "link a: reading and writing the directories in dirs",
+        "link a: reading and writing /nowhere/a",
+    ];
+    let of_b = [
+        "link b: read on wy/{site}/downstream/meter",
+        "link b: network udp:bind:162",
+        "link b: network udp:10.0.0.0/8:161",
+        "link b: serial ports of this host",
+        "link b: binding a TCP port",
+        "link b: reading and writing the directories in dirs",
+        "link b: reading and writing /nowhere/b",
+    ];
+    let own = [
+        "network api.example:443, udp:bind:162, udp:10.0.0.0/8:161",
+        "2 serial ports",
+        "write on wy/{site}/downstream/plc",
+        "read on wy/{site}/downstream/meter",
+        "serial ports of this host",
+        "binding a TCP port",
+        "reading and writing the directories in dirs",
+    ];
+    let ports = ["link a: 2 serial ports", "link b: 2 serial ports"];
+    let all = [&own[..], &of_a, &of_b, &ports].concat();
+    assert_eq!(
+        b.asks("links", "install_zip", as_link("new", relay(2)))
+            .await,
+        installs("relay 2.0.0", &all)
+    );
+
+    // the marks of the new version, for a link that runs and has nothing else to be asked
+    let here = Here::new("asks-over-marks");
+    let p = here.package(&probe("1.0.0", "host"));
+    here.link("p", &p, &map(&[]), Vec::new());
+    let b = here.start().await;
+    let new = || as_link("new", probe("2.0.0", "host proxy"));
+    let said = b.asks("links", "install_zip", new()).await;
+    let row = "link p: it may send to the address that a person enters in proxy";
+    assert!(said.contains(row), "{said}");
+    let Value::Map(mut args) = new() else {
+        panic!("a map")
+    };
+    args.insert("accept".into(), Value::Bool(true));
+    b.act("links", "install_zip", Value::Map(args))
+        .await
+        .unwrap();
+    let (links, packages) = b.state();
+    assert!(links.contains_key("new"));
+    assert_eq!(packages["probe"].version, "2.0.0");
+}

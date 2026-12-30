@@ -26,7 +26,7 @@ pub(super) struct ParamsReach {
 }
 
 /// The connection params of a driver component in which an address is a grant.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Marks {
     /// In words, each with its transport and port.
     names: BTreeSet<String>,

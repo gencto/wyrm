@@ -52,7 +52,7 @@ An address in a connection of a driver component is a grant too when the compone
 
 `control/use_package.rs`: `sys/links/<id> ▸ use_package` puts a link on the other form of its driver, process or component, and back. Two packages are one driver only when `links/official.json` names both for one link. What a config link's file says of the package wins, so such a link is refused. The claims (`Claims`: the router, the link, both packages) come before the read of the definition, and everything from the stop on is one task (`Move`), because the SDK drops the handler of an action at its timeout. `Op::SetLinkPackage` takes the params with the package. Whether a process reads `net`, `memory_mb` and `call_ms` is told by `capabilities` in its manifest, as at an install: a portable app does and keeps them, a driver of the framework does not and loses them.
 
-What links are asked for to run another package or version is `Control::asks_of_change`: an update and `use_package` share it.
+What links are asked for to run another package or version is `Control::asks_of_change`: an update and `use_package` share it. Each of its rows is of a link. An install that brings another version appends them (`updates::Change`) to the asks of its new link, so one answer is for both.
 
 `control/asks.rs` (tests only) pins the exact text of the asks by path. A change of a row is a change of what a person reads: the commit says which.
 
