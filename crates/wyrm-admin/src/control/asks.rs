@@ -26,8 +26,13 @@ impl EmbeddedHost for Components {
     fn drivers(&self) -> Vec<&'static str> {
         vec!["wasm"]
     }
-    fn validate(&self, _: &str, _: &Value) -> Result<(), LinkError> {
-        Ok(())
+    fn validate(&self, _: &str, params: &Value) -> Result<(), LinkError> {
+        match params {
+            Value::Map(p) if p.get("memory_mb") == Some(&Value::UInt(0)) => {
+                Err(LinkError::invalid_parameter("params.memory_mb: 1 to 256"))
+            }
+            _ => Ok(()),
+        }
     }
     fn start(
         &self,
@@ -595,6 +600,23 @@ async fn a_driver_by_the_name_of_its_package() {
     // a driver of the build
     let args = map(&[("id", "w".into()), ("driver", "wasm".into())]);
     b.act("links", "install", args).await.unwrap();
+}
+
+/// The params that a person gives for a component are checked before there is a link.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn params_that_a_component_does_not_take() {
+    let here = Here::new("asks-driver-params");
+    here.package(&probe("1.0.0", ""));
+    let b = here.start().await;
+    let args = map(&[
+        ("id", "p".into()),
+        ("driver", "pkg:probe".into()),
+        ("params", map(&[("memory_mb", Value::UInt(0))])),
+        ("accept", true.into()),
+    ]);
+    let e = b.act("links", "install", args).await.unwrap_err();
+    assert!(e.contains("params.memory_mb"), "{e}");
+    assert!(b.state().0.is_empty());
 }
 
 /// `upstream ▸ add_output` of a driver on a package: the same asks, also when it is not known

@@ -439,9 +439,15 @@ impl Admin {
         let dir = packages::dir(&self.ctl.packages_root(), &p);
         let mut caps = packages::capabilities_in(&dir, p.kind)
             .map_err(|e| LinkError::internal(format!("package {}: {e}", p.name)))?;
-        if let Some(caps) = &mut caps {
-            params = params_on_package(&dir, &p, params, caps)
+        if let Some(mut c) = caps {
+            // it reads the component
+            let of = p.clone();
+            let read = move |_: &Control| {
+                params_on_package(&dir, &of, params, &mut c).map(|params| (params, c))
+            };
+            let (all, c) = (self.ctl.looks(read).await?)
                 .map_err(|e| LinkError::internal(format!("package {}: {e}", p.name)))?;
+            (params, caps) = (all, Some(c));
         }
         let marks = self.ctl.marks_here(&p).await;
         let accepted = asks_of_new_link(&p, caps.as_ref(), &marks, Trust::Person)
@@ -580,11 +586,22 @@ impl Admin {
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let ctl = &self.ctl;
         let id = new.id().to_owned();
-        let RunsOn { driver, mode, .. } = on;
+        let (driver, mode) = (on.driver, on.mode);
         let LinkRights { host, grants } = rights;
         let grants = checked_grants(grants)?;
         let (of, new) = (host.clone(), params.clone());
-        ctl.looks(move |ctl| ctl.check_roots(&of, &new)).await??;
+        // the params of a component, as an edit checks them; `runs_on` checked a driver's
+        let component = on
+            .package
+            .filter(|p| p.kind == PackageKind::Wasm)
+            .map(|_| driver.clone());
+        ctl.looks(move |ctl| {
+            if let Some(driver) = component {
+                ctl.host.validate(&driver, &new)?;
+            }
+            ctl.check_roots(&of, &new)
+        })
+        .await??;
         ctl.clear_link_dir(&id, sub)?;
         let (token_hash, token) = ctl.new_token_for(&id, mode)?;
         let def = LinkDef {
