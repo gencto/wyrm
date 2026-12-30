@@ -398,6 +398,11 @@ impl Claims {
         Some(busy(format!("link {l} is being changed; try again")))
     }
 
+    #[cfg(test)]
+    pub fn is_edited(&self, id: &str) -> bool {
+        lock(&self.edits).contains_key(id)
+    }
+
     /// Who asked to stop the check of package `name` and roll back.
     pub fn stop_requested(&self, name: &str) -> Option<String> {
         match lock(&self.packages).get(name) {

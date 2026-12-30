@@ -922,60 +922,47 @@ mod tests {
         b.session.close().await.unwrap();
     }
 
-    /// The definition of a link stays as it is for as long as an operation holds the link, however
-    /// close an edit came before it.
+    /// Whatever a person changes in the definition of a link is written under `Edit`, and the move
+    /// of a stored link onto the package of its driver too.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn nothing_edits_a_link_that_an_operation_holds() {
+    async fn a_link_is_written_under_its_edit() {
         let mut far = def("far", "device", 1);
         far.mode = Mode::External;
         far.token_hash = "h".into();
-        let b = attached("edit-held", vec![far]).await;
+        let (b, _asks) = two_forms("written-under", "pkg:snmp-wasm", "").await;
+        b.gate.go.add_permits(5);
+        b.until("it runs", |b| b.up() == 1).await;
+        b.ctl.apply(Op::Install(far)).unwrap();
+        let written = || std::mem::take(&mut *b.ctl.edited.lock().unwrap());
+        let under = |id: &str| vec![(id.to_owned(), true)];
+        written();
         let admin = b.admin();
-        let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let holds = std::thread::spawn({
-            let (ctl, ended) = (b.ctl.clone(), ended.clone());
-            move || {
-                let mut holds = 0;
-                while !ended.load(SeqCst) {
-                    if let Ok(_held) = ctl.claim_link("far") {
-                        let before = ctl.registry().links["far"].clone();
-                        std::thread::sleep(Duration::from_millis(2));
-                        assert_eq!(ctl.registry().links["far"], before);
-                        holds += 1;
-                    }
-                    std::thread::sleep(Duration::from_millis(3));
-                }
-                holds
-            }
-        });
-        let busy = |r: wyrm_link_sdk::Result<()>| match r {
-            Ok(()) => 1,
-            // stored: the router has not declared the node of the value yet
-            Err(e) if e.status == Status::NotFound => 1,
-            Err(e) => {
-                assert_eq!(e.status, Status::Busy, "{e}");
-                0
-            }
-        };
-        let mut edits = [0; 3];
-        let until = std::time::Instant::now() + Duration::from_secs(20);
-        for n in 0u64.. {
-            if edits.iter().all(|n| *n >= 20) || std::time::Instant::now() > until {
-                break;
-            }
-            tokio::time::sleep(Duration::from_micros(200)).await;
-            let params = Value::Map([("n".to_owned(), Value::UInt(n))].into());
-            let edit = admin.update_params("far", params, "t", AuditOp::Update);
-            edits[0] += busy(edit.await.map(|_| ()));
-            let level = [Perm::Read, Perm::Write][n as usize % 2];
-            let edit = admin.grant("far", "wy/{site}/downstream/x", level, "t");
-            edits[1] += busy(edit.await);
-            let level = [None, Some(LogLevel::Debug)][n as usize % 2];
-            edits[2] += busy(admin.set_link_log_level("far", level, "t").await);
+        let to = Value::Map([("n".to_owned(), Value::UInt(2))].into());
+        admin
+            .update_params("far", to, "t", AuditOp::Update)
+            .await
+            .unwrap();
+        assert_eq!(written(), under("far"));
+        let path = "wy/{site}/downstream/x";
+        admin.grant("far", path, Perm::Read, "t").await.unwrap();
+        assert_eq!(written(), under("far"));
+        // the node of the value is not declared here: the level is stored before
+        let level = Some(LogLevel::Debug);
+        if let Err(e) = admin.set_link_log_level("far", level, "t").await {
+            assert_eq!(e.status, Status::NotFound, "{e}");
         }
-        ended.store(true, SeqCst);
-        assert!(holds.join().unwrap() > 0);
-        assert!(edits.iter().all(|n| *n >= 20), "{edits:?}");
+        assert_eq!(written(), under("far"));
+
+        // `snmp-wasm` is what a link on `snmp` would move onto, were it the driver's package
+        let z = b.ctl.registry().links["z"].clone();
+        assert!(b.ctl.move_link(&z, "snmp-wasm").unwrap());
+        assert_eq!(written(), under("z"));
+        let held = b.ctl.claim_link("z").unwrap();
+        let z = b.ctl.registry().links["z"].clone();
+        let e = b.ctl.move_link(&z, "snmp-wasm").unwrap_err();
+        assert_eq!(e.status, Status::Busy);
+        assert!(written().is_empty());
+        drop(held);
         b.at.stop().await;
         b.session.close().await.unwrap();
     }
@@ -1054,7 +1041,9 @@ mod tests {
         drop(held);
         assert!(has().is_empty());
 
+        b.ctl.edited.lock().unwrap().clear();
         accept().await.unwrap();
+        assert_eq!(*b.ctl.edited.lock().unwrap(), [("a".to_owned(), true)]);
         assert!(has().listen && !has().serial_ports);
         drop(b.ctl.claim_link("a").unwrap());
         b.at.stop().await;

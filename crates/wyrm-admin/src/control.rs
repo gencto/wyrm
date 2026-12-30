@@ -379,6 +379,9 @@ pub struct Control {
     /// The registry takes no package.
     #[cfg(test)]
     refuses: std::sync::atomic::AtomicBool,
+    /// The links whose definition was written, each with: under an [`claims::Edit`] of it.
+    #[cfg(test)]
+    edited: Mutex<Vec<(String, bool)>>,
     /// Package files that are not tried again, by package.
     failed_installs: Mutex<BTreeMap<String, providers::FailedInstall>>,
     /// One look at the package files at a time ([`Control::settle`]).
@@ -555,6 +558,8 @@ impl Control {
             fetch_tries: Mutex::default(),
             #[cfg(test)]
             refuses: Default::default(),
+            #[cfg(test)]
+            edited: Mutex::default(),
             failed_installs: Mutex::default(),
             settling: Mutex::default(),
             unbuilt: Mutex::default(),
@@ -708,6 +713,16 @@ impl Control {
         if self.refuses.load(std::sync::atomic::Ordering::SeqCst) && matches!(op, Op::PutPackage(_))
         {
             return Err(StateError::Rejected("refused by the test".into()));
+        }
+        #[cfg(test)]
+        if let Op::Update { id, .. }
+        | Op::SetLinkGrant { id, .. }
+        | Op::SetHostGrants { id, .. }
+        | Op::SetLinkPackage { id, .. }
+        | Op::SetLogLevel { link: Some(id), .. } = &op
+        {
+            let under = (id.clone(), self.claims.is_edited(id));
+            self.edited.lock().unwrap().push(under);
         }
         let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
         *self.snapshot.lock().unwrap_or_else(|p| p.into_inner()) = None;

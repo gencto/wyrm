@@ -1113,7 +1113,7 @@ impl Control {
     /// The stored link `d` onto the installed package `name`; nothing when it is not
     /// installed, or older than the driver it replaces. `true`: it moved. `busy` while an operation
     /// has the link, or when `d` is not what it is: the next router moves it.
-    fn move_link(&self, d: &LinkDef, name: &str) -> Result<bool, LinkError> {
+    pub(super) fn move_link(&self, d: &LinkDef, name: &str) -> Result<bool, LinkError> {
         let Some(mode) = self.package_mode(name, least_of(name)) else {
             return Ok(false);
         };
