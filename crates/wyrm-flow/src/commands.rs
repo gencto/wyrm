@@ -27,11 +27,13 @@
 //! would send to the probe, fires `sent` and `last_run`, and never `ok`, `error` or `result`.
 
 use crate::def::Map;
+use crate::family::{Build, Family, NodeFamily, ReadFields, Runs};
 use crate::modes::{InvokeOn, SetOn};
 use crate::nodes::{
-    b, command_target, f, only, pick_of, req_s, truthy, ConfigError, Core, Io, Mode, Msg, Node,
-    Out, Payload, PortType, Ports, SinkOp,
+    b, f, only, pick_of, req_s, truthy, ConfigError, Io, Mode, Msg, Node, Out, Payload, PortType,
+    Ports, SinkOp,
 };
+use crate::trigger::{Fires, Reply};
 use crate::watch::Probe;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -41,6 +43,58 @@ use wyrm_core::decode::{item, Record};
 use wyrm_core::status::StatusCode;
 use wyrm_core::{Quality, Status, Value};
 use wyrm_link_sdk::now_us;
+
+wyrm_core::name_enum! {
+    /// The command blocks.
+    pub(crate) enum Kind as "command block" without codec {
+        Invoke => "invoke",
+        Set => "set",
+    }
+}
+
+pub(crate) const FAMILY: Family = Family::new::<Kind>();
+
+impl NodeFamily for Kind {
+    fn of(ty: &str) -> Option<Self> {
+        Self::from_name(ty)
+    }
+    fn fixed(self) -> Ports {
+        fixed(self)
+    }
+    fn ports(self, cfg: &Map) -> Result<Ports, ConfigError> {
+        ports(self, cfg)
+    }
+    fn check_script(self, _cfg: &Map) -> Result<(), ConfigError> {
+        Ok(())
+    }
+    fn build(self, b: &Build<'_>) -> Result<Box<dyn Node>, ConfigError> {
+        build(self, b.id, b.cfg, b.mode)
+    }
+    fn fires(self) -> Fires {
+        Fires::on(&["trigger"], Reply::NAMES)
+    }
+    fn reads(self) -> ReadFields {
+        &[]
+    }
+    fn runs(self) -> Option<Runs> {
+        Some(Runs::Command)
+    }
+}
+
+impl Kind {
+    /// The key a command of this block acts on, as written (`<path>/~act/<action>`,
+    /// `<path>/~set`); `None` when the config does not name it.
+    pub(crate) fn target(self, cfg: &Map) -> Option<String> {
+        let mut r = Record::of(cfg.clone());
+        let mut text = |k: &str| item::<String>("", r.present(k)?).ok();
+        let path = text("path")?;
+        let path = path.trim_end_matches('/');
+        Some(match self {
+            Kind::Invoke => format!("{path}/~act/{}", text("action")?),
+            Kind::Set => format!("{path}/~set"),
+        })
+    }
+}
 
 wyrm_core::name_enum! {
     /// The parameters of `invoke`.
@@ -141,7 +195,7 @@ pub(crate) fn places(cfg: &Map) -> bool {
 
 /// The ports of `invoke` and `set` that no config changes ([`crate::nodes::fixed_ports`]): the
 /// arguments of an `invoke` (`arg.<name>`) come after them.
-pub(crate) fn fixed(ty: Core) -> Ports {
+fn fixed(ty: Kind) -> Ports {
     use PortType::*;
     let inputs = [
         ("in", Any),
@@ -155,7 +209,7 @@ pub(crate) fn fixed(ty: Core) -> Ports {
     let state = [("running", Bool), ("last_run", Number)];
     let outputs: Vec<(&str, PortType)> = answer
         .iter()
-        .filter(|_| ty == Core::Invoke)
+        .filter(|_| ty == Kind::Invoke)
         .chain(&events)
         .chain(&state)
         .copied()
@@ -164,10 +218,10 @@ pub(crate) fn fixed(ty: Core) -> Ports {
 }
 
 /// Ports and config check of `invoke` and `set`.
-pub(crate) fn ports(ty: Core, cfg: &Map) -> Result<Ports, ConfigError> {
+fn ports(ty: Kind, cfg: &Map) -> Result<Ports, ConfigError> {
     req_s(cfg, "path")?;
     b(cfg, "allow_bad", false)?;
-    b(cfg, "auto_run", ty == Core::Set)?;
+    b(cfg, "auto_run", ty == Kind::Set)?;
     b(cfg, "enabled", true)?;
     b(cfg, "run_on_start", false)?;
     // ADR 0076: the step it reports into (checked to name a step at compiler step 7b)
@@ -176,7 +230,7 @@ pub(crate) fn ports(ty: Core, cfg: &Map) -> Result<Ports, ConfigError> {
         return Err(ConfigError::Interval);
     }
     let mut p = fixed(ty);
-    if ty == Core::Invoke {
+    if ty == Kind::Invoke {
         only(cfg, InvokeParam::NAMES)?;
         req_s(cfg, "action")?;
         pick_of(cfg, "on", InvokeOn::Any)?;
@@ -283,20 +337,9 @@ pub(crate) struct Command {
 }
 
 /// An `invoke` or `set` node (config checked by [`ports`]), for a deployed flow or a preview.
-pub(crate) fn build(
-    ty: &str,
-    id: &str,
-    cfg: &Map,
-    mode: &Mode,
-) -> Result<Box<dyn Node>, ConfigError> {
-    // any type but `invoke` is built as a `set`, as before the ports took the typed name
-    let core = if ty == Core::Invoke.name() {
-        Core::Invoke
-    } else {
-        Core::Set
-    };
-    ports(core, cfg)?;
-    let what = if core == Core::Invoke {
+fn build(kind: Kind, id: &str, cfg: &Map, mode: &Mode) -> Result<Box<dyn Node>, ConfigError> {
+    ports(kind, cfg)?;
+    let what = if kind == Kind::Invoke {
         What::Invoke {
             action: req_s(cfg, "action")?.to_owned(),
             args: args_of(cfg)?,
@@ -320,23 +363,26 @@ pub(crate) fn build(
         Mode::Preview(sb) => Sink::Capture {
             probe: sb.probe.clone(),
             node: id.to_owned(),
-            key: sb
-                .full_key(&command_target(ty, cfg).ok_or_else(|| ConfigError::required("path"))?),
+            key: sb.full_key(
+                &kind
+                    .target(cfg)
+                    .ok_or_else(|| ConfigError::required("path"))?,
+            ),
         },
     };
     Ok(Box::new(Command {
         what,
         path: req_s(cfg, "path")?.to_owned(),
         interval_ms: f(cfg, "interval_ms")?.unwrap_or(0.0),
-        auto_run: b(cfg, "auto_run", ty == "set")?,
+        auto_run: b(cfg, "auto_run", kind == Kind::Set)?,
         enabled: b(cfg, "enabled", true)?,
         allow_bad: b(cfg, "allow_bad", false)?,
-        fixed_def: core == Core::Invoke && places(cfg),
+        fixed_def: kind == Kind::Invoke && places(cfg),
         trigger: crate::trigger::Port::default(),
         seq: 0,
         running: false,
         events: 0,
-        params: crate::catalog::effective_params(ty, cfg),
+        params: crate::catalog::effective_params(kind.name(), cfg),
         rev: 0,
         sink,
         io: None,

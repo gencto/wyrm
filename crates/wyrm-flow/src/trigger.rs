@@ -116,66 +116,71 @@ wyrm_core::name_enum! {
     }
 }
 
-fn moves() -> &'static [&'static str] {
-    Move::NAMES
+/// The ports of a type that fire it, those that send events, and how it works: the answer of
+/// its family ([`crate::family`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Fires {
+    /// The inputs that fire it (role `trigger`).
+    pub inputs: &'static [&'static str],
+    /// The outputs that send events `{event, id, …}` (role `event`).
+    pub events: &'static [&'static str],
+    pub kind: Kind,
 }
 
-fn replies() -> &'static [&'static str] {
-    Reply::NAMES
+impl Fires {
+    /// Bindings only: no trigger port, no event.
+    pub(crate) const NONE: Self = Self::on(&[], &[]);
+
+    /// These ports beside bindings that calculate ([`Kind::Mixed`]); with none of either it
+    /// is [`Kind::Binding`].
+    pub(crate) const fn on(
+        inputs: &'static [&'static str],
+        events: &'static [&'static str],
+    ) -> Self {
+        let kind = if inputs.is_empty() && events.is_empty() {
+            Kind::Binding
+        } else {
+            Kind::Mixed
+        };
+        Self {
+            inputs,
+            events,
+            kind,
+        }
+    }
+
+    /// Its work waits for a trigger port, and its other inputs are passive
+    /// ([`Kind::Trigger`]).
+    pub(crate) const fn waits(
+        inputs: &'static [&'static str],
+        events: &'static [&'static str],
+    ) -> Self {
+        Self {
+            inputs,
+            events,
+            kind: Kind::Trigger,
+        }
+    }
 }
 
-fn answers() -> &'static [&'static str] {
-    Answered::NAMES
-}
-
-fn run_ends() -> &'static [&'static str] {
-    RunEnd::NAMES
+/// [`Fires`] of type `ty`; a name that is no type has no such port.
+fn of(ty: &str) -> Fires {
+    crate::family::ask(|f| (f.fires)(ty)).unwrap_or(Fires::NONE)
 }
 
 /// The inputs of type `ty` that fire it (role `trigger`).
 pub fn inputs(ty: &str) -> &'static [&'static str] {
-    match ty {
-        t if crate::edits::is_editor(t) => &["trigger"],
-        "invoke" | "set" | "load_value" | "list_children" | "load_history" | "get_node"
-        | "sample_and_hold" => &["trigger"],
-        "counter" | "toggle" | "stopwatch" | "event_gate" | "table_recorder" => &["reset"],
-        "table_page" => moves(),
-        "date_range" => moves().get(..2).unwrap_or_default(),
-        "run" => &["start"],
-        _ => &[],
-    }
+    of(ty).inputs
 }
 
 /// The outputs of type `ty` that send events `{event, id, …}` (role `event`).
 pub fn events(ty: &str) -> &'static [&'static str] {
-    match ty {
-        "invoke" | "set" => replies(),
-        "load_value" | "list_children" | "load_history" | "get_node" => answers(),
-        t if crate::edits::is_editor(t) => answers(),
-        "changed" | "hub" => &["on_change"],
-        "rising_edge" | "falling_edge" => &["on_edge"],
-        "stopwatch" => &["on_loop"],
-        "event_gate" => &["on_finish"],
-        "catch_error" => &["on_error"],
-        "run" => run_ends(),
-        "step" => &["changed"],
-        _ => &[],
-    }
+    of(ty).events
 }
 
 /// How type `ty` works.
 pub fn kind(ty: &str) -> Kind {
-    let waits = match ty {
-        "sample_and_hold" | "run" => true,
-        t => crate::edits::is_editor(t),
-    };
-    if waits {
-        Kind::Trigger
-    } else if inputs(ty).is_empty() && events(ty).is_empty() {
-        Kind::Binding
-    } else {
-        Kind::Mixed
-    }
+    of(ty).kind
 }
 
 #[cfg(test)]

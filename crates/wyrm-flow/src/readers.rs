@@ -13,11 +13,13 @@
 
 use crate::commands::{MAX_INTERVAL_MS, MIN_INTERVAL_MS};
 use crate::def::Map;
+use crate::family::{Build, Family, NodeFamily, ReadFields, Runs};
 use crate::nodes::{
     b, f, only, read_field, truthy, ConfigError, Io, Msg, Node, Out, PortType, Ports, Tasks,
 };
 use crate::scope;
 use crate::sources::{DynKey, Switch};
+use crate::trigger::{Answered, Fires};
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -51,30 +53,52 @@ pub const ROLLUPS: &[&str] = {
     ]
 };
 
-/// What a reader reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum What {
-    Value,
-    Children,
-    History,
-    Node,
-}
-
-fn what(ty: &str) -> What {
-    match ty {
-        "list_children" => What::Children,
-        "load_history" => What::History,
-        "get_node" => What::Node,
-        _ => What::Value,
+wyrm_core::name_enum! {
+    /// The readers, by what they read.
+    enum What as "reader" without codec {
+        Value => "load_value",
+        Children => "list_children",
+        History => "load_history",
+        Node => "get_node",
     }
 }
 
-/// The read field of a reader type and its scope parameter.
-fn field(ty: &str) -> (&'static str, &'static str) {
-    if ty == "list_children" {
-        ("path", "path_scope")
-    } else {
-        ("key", "key_scope")
+impl What {
+    /// The read field of the reader and its scope parameter.
+    const fn field(self) -> &'static (&'static str, &'static str) {
+        match self {
+            What::Children => &("path", "path_scope"),
+            What::Value | What::History | What::Node => &("key", "key_scope"),
+        }
+    }
+}
+
+pub(crate) const FAMILY: Family = Family::new::<What>();
+
+impl NodeFamily for What {
+    fn of(ty: &str) -> Option<Self> {
+        Self::from_name(ty)
+    }
+    fn fixed(self) -> Ports {
+        fixed(self)
+    }
+    fn ports(self, cfg: &Map) -> Result<Ports, ConfigError> {
+        ports(self, cfg)
+    }
+    fn check_script(self, _cfg: &Map) -> Result<(), ConfigError> {
+        Ok(())
+    }
+    fn build(self, b: &Build<'_>) -> Result<Box<dyn Node>, ConfigError> {
+        build(self, b.cfg)
+    }
+    fn fires(self) -> Fires {
+        Fires::on(&["trigger"], Answered::NAMES)
+    }
+    fn reads(self) -> ReadFields {
+        std::slice::from_ref(self.field())
+    }
+    fn runs(self) -> Option<Runs> {
+        Some(Runs::Read)
     }
 }
 
@@ -186,16 +210,16 @@ fn interval_ok(x: f64) -> bool {
     x == 0.0 || (MIN_INTERVAL_MS..=MAX_INTERVAL_MS).contains(&x)
 }
 
-/// Ports and config check of `load_value` and `list_children`.
-pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
-    let (key, key_scope) = field(ty);
+/// Ports and config check of a reader.
+fn ports(what: What, cfg: &Map) -> Result<Ports, ConfigError> {
+    let &(key, key_scope) = what.field();
     let mut known = vec![key, key_scope, "interval_ms", "auto_run", "enabled"];
-    if what(ty) == What::History {
+    if what == What::History {
         known.extend(HistoryParam::NAMES);
     }
     only(cfg, &known)?;
     read_field(cfg, key, key_scope)?;
-    if what(ty) == What::History {
+    if what == What::History {
         let mut r = Record::of(cfg.clone());
         // texts; `null` is refused as any other type
         let mut text = |k: &str| r.present(k).map(|v| item::<String>(k, v)).transpose();
@@ -220,7 +244,7 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
         {
             return Err(ConfigError::Limit);
         }
-        let p = crate::catalog::effective_params(ty, cfg);
+        let p = crate::catalog::effective_params(what.name(), cfg);
         history_query(&p, now_us() as i64)?;
     }
     b(cfg, "auto_run", true)?;
@@ -228,13 +252,13 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     if !interval_ok(f(cfg, "interval_ms")?.unwrap_or(0.0)) {
         return Err(ConfigError::Interval);
     }
-    Ok(fixed(ty))
+    Ok(fixed(what))
 }
 
 /// The ports of a reader type ([`crate::nodes::fixed_ports`]): no config changes them.
-pub(crate) fn fixed(ty: &str) -> Ports {
+fn fixed(what: What) -> Ports {
     use PortType::*;
-    let (key, _) = field(ty);
+    let &(key, _) = what.field();
     let mut p = Ports::new(
         &[
             ("trigger", Any),
@@ -245,7 +269,7 @@ pub(crate) fn fixed(ty: &str) -> Ports {
         ],
         &[("out", Any)],
     );
-    match what(ty) {
+    match what {
         What::History => {
             p.inputs.extend(HistoryParam::ALL.iter().map(|p| {
                 let t = if *p == HistoryParam::Limit {
@@ -292,11 +316,11 @@ pub(crate) struct Reader {
     tasks: Tasks,
 }
 
-pub(crate) fn build(ty: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
-    ports(ty, cfg)?;
-    let (key, key_scope) = field(ty);
+fn build(what: What, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
+    ports(what, cfg)?;
+    let &(key, key_scope) = what.field();
     Ok(Box::new(Reader {
-        what: what(ty),
+        what,
         field: key,
         start: crate::nodes::text_field(cfg, key),
         key: DynKey::new(cfg, key_scope),
@@ -309,7 +333,7 @@ pub(crate) fn build(ty: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
         again: false,
         last: None,
         events: 0,
-        params: crate::catalog::effective_params(ty, cfg),
+        params: crate::catalog::effective_params(what.name(), cfg),
         rev: 0,
         io: None,
         tasks: Tasks::default(),
@@ -920,12 +944,12 @@ mod tests {
                 .chain([("key".to_owned(), Value::from("downstream/l/t"))])
                 .collect()
         };
-        assert!(ports("load_history", &cfg(&[("window", "5x".into())])).is_err());
-        assert!(ports("load_history", &cfg(&[("rollup", "median".into())])).is_err());
-        assert!(ports("load_history", &cfg(&[("limit", Value::UInt(10_001))])).is_err());
-        let p = ports("load_history", &cfg(&[])).unwrap();
+        assert!(ports(What::History, &cfg(&[("window", "5x".into())])).is_err());
+        assert!(ports(What::History, &cfg(&[("rollup", "median".into())])).is_err());
+        assert!(ports(What::History, &cfg(&[("limit", Value::UInt(10_001))])).is_err());
+        let p = ports(What::History, &cfg(&[])).unwrap();
         assert!(p.inputs.iter().any(|(n, _)| n == "in.time_range"));
-        let p = ports("get_node", &cfg(&[])).unwrap();
+        let p = ports(What::Node, &cfg(&[])).unwrap();
         assert_eq!(p.outputs[1].0, "actions");
     }
 }
