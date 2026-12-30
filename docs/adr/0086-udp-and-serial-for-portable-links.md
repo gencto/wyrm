@@ -1130,7 +1130,8 @@ cases take about ten minutes; `--only memory` and `--runs 1` make it shorter.
 
 **The other package.** `use_package {package, accept?}` stops the link, puts it on the other form and
 starts it. Its id, tree, sealed passwords and grants stay. It asks for what the package wants and the
-link has not got, unless `accept` is set. On the way back to the process the params of the component go
+link has not got, unless `accept` is set, with the asks of an update: also the params that hold an
+address, the serial ports and what a package of the project reaches on the host. On the way back to the process the params of the component go
 (`net`, `memory_mb`, `call_ms`), and it always asks: a process has no `net` list and may send to any
 address, also to one that came with an import. (Corrected 2026-12-30: that is so for a driver. The
 process of a portable app reads these params, as its manifest says with `capabilities`: they stay, and

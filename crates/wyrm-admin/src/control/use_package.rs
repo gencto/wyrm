@@ -167,12 +167,16 @@ impl Admin {
         let caps = packages::capabilities_in(&dir, package.kind)
             .map_err(|e| LinkError::internal(format!("package {}: {e}", package.name)))?;
         let keeps_net = caps.is_some();
-        let (more, mut asks) = self.more_with(&def, &package, caps.as_ref())?;
+        let more = self.more_with(&def, &package, caps.as_ref())?;
         let on = def.driver.strip_prefix(packages::DRIVER_PREFIX);
-        let was_component = on
-            .and_then(|p| packages.get(p))
-            .is_some_and(|p| p.kind == PackageKind::Wasm);
-        if was_component && package.kind == PackageKind::Process {
+        let on = on.and_then(|p| packages.get(p));
+        let marks = self.ctl.marks_here(&package).await;
+        let links = std::slice::from_ref(&def);
+        let mut asks = self
+            .ctl
+            .asks_of_change(links, on, &package, caps.as_ref(), marks)
+            .await?;
+        if on.is_some_and(|p| p.kind == PackageKind::Wasm) && package.kind == PackageKind::Process {
             let network = Ask::HostNetwork {
                 net_list: keeps_net,
             };
@@ -205,25 +209,15 @@ impl Admin {
         to_the_end(work.run()).await
     }
 
-    /// What `def` gets with `package`, whose code reads the params of `caps`, and the part that a
-    /// person is asked.
+    /// What `def` gets with `package`, whose code reads the params of `caps`.
     fn more_with(
         &self,
         def: &LinkDef,
         package: &PackageDef,
         caps: Option<&Capabilities>,
-    ) -> Result<(More, Asks), LinkError> {
+    ) -> Result<More, LinkError> {
         let (grants, net) = updates::missing_rights(def, package, caps);
         let host = self.ctl.host_missing(def, package);
-        let of = Owner::Link(def.id.clone());
-        let mut asks = Asks::default();
-        asks.each(&of, grants.iter().cloned().map(Ask::Grant));
-        asks.each(&of, net.iter().map(Ask::network));
-        let unasked = crate::official::host_unasked(package);
-        let ask = host.beyond(&unasked);
-        if !ask.is_empty() {
-            asks.each(&of, self.ctl.with_more(def, &ask));
-        }
         let params = match def.origin {
             // the file has them
             Origin::Config => None,
@@ -235,12 +229,11 @@ impl Admin {
                 net.join(",")
             )));
         }
-        let more = More {
+        Ok(More {
             grants,
             host,
             params,
-        };
-        Ok((more, asks))
+        })
     }
 
     /// The grants first: when the package is refused after them the link stays on what it is on, and

@@ -2616,7 +2616,17 @@ async fn a_link_goes_from_process_to_component_and_back() {
     c.invoke_one(&other, "remove", map(&[])).await.unwrap();
     assert!(!env.ctl.registry().links.contains_key("other"));
 
-    let r = invoke_rebuilt(&env, &node, "use_package", to("snmp-wasm")).await;
+    let e = c.invoke_one(&node, "use_package", to("snmp-wasm")).await;
+    let e = e.unwrap_err().to_string();
+    assert!(
+        e.contains("host of snmp_v3 (udp to the port in port"),
+        "{e}"
+    );
+    let on = map(&[
+        ("package", "snmp-wasm".into()),
+        ("accept", Value::Bool(true)),
+    ]);
+    let r = invoke_rebuilt(&env, &node, "use_package", on).await;
     r.unwrap();
     let now = env.ctl.registry().links["s1"].clone();
     assert_eq!(
