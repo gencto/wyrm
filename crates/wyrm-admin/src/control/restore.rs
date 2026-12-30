@@ -1591,13 +1591,17 @@ impl Admin {
         sub: &str,
     ) -> Result<String, RestoreError> {
         let mut message = String::new();
+        let host = r.def.host.clone().unwrap_or_default();
+        let given = accepted
+            .gives(&Owner::Link(r.def.id.clone()), host)
+            .map_err(RestoreError::Install)?;
         let reply = self
             .install_link(
                 id.to_owned(),
                 r.def.driver.clone(),
                 Some(r.def.mode),
                 params,
-                HostAsk::Given(accepted.gives(r.def.host.clone().unwrap_or_default())),
+                HostAsk::Given(given),
                 sub,
             )
             .await

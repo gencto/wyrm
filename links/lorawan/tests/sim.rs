@@ -530,7 +530,12 @@ async fn a_silent_device_goes_stale_then_bad_and_comes_back() {
         "the value kept"
     );
     wait("bad", || qual(&h, "c1/d1/temp") == Some(Quality::Bad)).await;
-    h.wait_failed("c1/d1", "no uplink").await;
+    wait("failed", || state(&h, "c1/d1").as_deref() == Some("failed")).await;
+    let err = val(&h, "c1/d1/error");
+    assert!(
+        matches!(&err, Some(Value::Str(e)) if e.contains("no uplink")),
+        "{err:?}"
+    );
     assert_eq!(
         state(&h, "c1").as_deref(),
         Some("connected"),
@@ -631,7 +636,13 @@ async fn a_wrong_password_fails_the_connection() {
         d1("0101010101010101", &[], points),
     ))
     .await;
-    h.wait_failed("c1", "connect").await;
+    wait("failed", || state(&h, "c1").as_deref() == Some("failed")).await;
+    wait("error", || val(&h, "c1/error").is_some()).await;
+    let err = val(&h, "c1/error");
+    assert!(
+        matches!(&err, Some(Value::Str(e)) if e.contains("connect")),
+        "{err:?}"
+    );
     // the device's state follows its connection's
     wait("the device is stopped by its parent", || {
         state(&h, "c1/d1").as_deref() == Some("stopped_by_parent")
@@ -780,8 +791,12 @@ async fn a_wrong_loriot_token_fails_the_connection() {
         d1("0101010101010101", &[], map(&[("rssi", pt("rssi", &[]))])),
     ))
     .await;
-    let err = h.wait_failed("c1", "401").await;
-    assert!(!err.contains("wrong"), "the token is not shown: {err}");
+    wait("failed", || state(&h, "c1").as_deref() == Some("failed")).await;
+    let err = val(&h, "c1/error");
+    assert!(
+        matches!(&err, Some(Value::Str(e)) if e.contains("401") && !e.contains("wrong")),
+        "{err:?}"
+    );
     h.stop().await;
 }
 

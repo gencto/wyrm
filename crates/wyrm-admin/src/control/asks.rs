@@ -65,7 +65,13 @@ impl EmbeddedHost for Components {
 }
 
 /// The zip of package `name`: `more` is what its manifest has beside the names.
-fn zip(name: &str, version: &str, kind: PackageKind, more: Json, marks: &str) -> Vec<u8> {
+pub(super) fn zip(
+    name: &str,
+    version: &str,
+    kind: PackageKind,
+    more: Json,
+    marks: &str,
+) -> Vec<u8> {
     let mut m = json!({
         "name": name, "version": version, "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
         "kind": kind.name(),
@@ -875,6 +881,26 @@ async fn a_package_of_the_project_names_what_it_reaches_on_the_host() {
     assert_eq!(asks.unwrap().words(), ["binding a TCP port"]);
 }
 
+/// The same through the action: a form of the project's names what it reaches on the host.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_to_a_package_of_the_project_names_what_it_reaches_on_the_host() {
+    let here = Here::new("asks-move-official");
+    let (component, process) = (PackageKind::Wasm, PackageKind::Process);
+    let on = here.package(&zip("snmp-wasm", "1.0.0", component, json!({}), ""));
+    let host = json!({ "host": { "listen": true } });
+    let mut to = here.package(&zip("snmp", "1.0.0", process, host, ""));
+    to.official = true;
+    here.ctl.apply(Op::PutPackage(to)).unwrap();
+    here.link("s", &on, &map(&[]), Vec::new());
+    let b = here.start().await;
+    let network = Ask::HostNetwork { net_list: false }.words();
+    assert_eq!(
+        b.asks("links/s", "use_package", map(&[("package", "snmp".into())]))
+            .await,
+        moves("snmp", &["binding a TCP port", &network])
+    );
+}
+
 /// A new link on another version of a package that links run: one refusal names what the new link
 /// gets and what each of them gets with it, and one `accept` is for all of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -920,6 +946,29 @@ async fn a_new_link_that_brings_another_version_for_the_others() {
             .await,
         installs("relay 2.0.0", &all)
     );
+    // with `accept` each link has what its rows name, beside what it had
+    let Value::Map(mut args) = as_link("new", relay(2)) else {
+        panic!("a map")
+    };
+    args.insert("accept".into(), Value::Bool(true));
+    b.act("links", "install_zip", Value::Map(args))
+        .await
+        .unwrap();
+    let (links, packages) = b.state();
+    let host = crate::official::host_asked(&packages["relay"]);
+    for id in ["a", "b", "new"] {
+        let l = &links[id];
+        let mut grants = l.grants.clone();
+        grants.sort_by(|a, b| a.path.cmp(&b.path));
+        let both = [grant("meter", Perm::Read), grant("plc", Perm::Write)];
+        assert_eq!(grants, both, "{id}");
+        assert_eq!(l.host.as_ref(), Some(&host), "{id}");
+        let Value::Map(params) = decode_params(&l.params) else {
+            panic!("a map")
+        };
+        let net = "api.example:443,udp:bind:162,udp:10.0.0.0/8:161";
+        assert_eq!(params["net"], Value::from(net), "{id}");
+    }
 
     // the marks of the new version, for a link that runs and has nothing else to be asked
     let here = Here::new("asks-over-marks");

@@ -526,7 +526,15 @@ async fn a_station_of_another_common_address_is_refused() {
     .unwrap();
     let points = map(&[("flt_4201", pt("float", 4201, &[]))]);
     let h = H::start(client_tree(&sim, &[], map(&[("d1", dev(1, &[], points))]))).await;
-    h.wait_failed("c1/d1", "unknown common address").await;
+    wait("d1 failed", || {
+        state(&h, "c1/d1").as_deref() == Some("failed")
+    })
+    .await;
+    let err = val(&h, "c1/d1/error");
+    assert!(
+        format!("{err:?}").contains("unknown common address"),
+        "{err:?}"
+    );
     assert_eq!(state(&h, "c1").as_deref(), Some("connected"));
     h.stop().await;
 }
