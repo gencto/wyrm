@@ -1329,8 +1329,8 @@ change: `wyrm:driver@0.1.0` had `wyrm:io/serial` from the start, and until now t
 | A fixed tick of 10 ms ends a guest's time | The thread sleeps until the first deadline of a store and raises the epoch then (`wyrm-wasm-host/src/deadline.rs`), for every world | The tick alone cost 1.2 ms per second in a broker with one component, half of what an M-Bus line costs in all |
 
 **What a person is asked.** The number of ports of the package at an install and when an update raises it, as for an app.
-New: the install says which params of a connection hold a port, an update and a rollback ask when the version marks
-others, and a backup that brings the package asks for them. A link backup and a
+New: the install of a new link asks for the params of a connection that hold a port, an update and a rollback ask when
+the version marks others, and a backup that brings the package asks for them. A link backup and a
 broker restore list the ports in the connections of a driver component, or the names of the connections when nobody
 here can tell what they hold. The last is asked for packages that want serial ports. `use_package` asks as an
 update to the other package does: for the component its number of ports and the marked params, for the process
@@ -1343,7 +1343,9 @@ than a status; the log of the broker has the path and the reason.
 **What breaks.**
 
 - The native `mbus` (built in and as a process) opens a path only when it is the name of a serial device. A udev name of
-  one's own (`/dev/meter`) and a pseudo-terminal are refused: enter the `/dev/serial/by-id/` name.
+  one's own (`/dev/meter`) and a pseudo-terminal are refused: enter the `/dev/serial/by-id/` name. `/dev/serial0` and
+  `/dev/serial1` of a Raspberry Pi are taken, and a `by-id` or `by-path` name may have each character that udev leaves in
+  it (`#+-.:=@_`). The rule is one for all links, so Modbus takes these names too.
 - Nothing else that is installed. `mbus-wasm` needs a broker of this version (`wasm_min_broker`).
 
 **Not tested:** a real adapter and the turn of RTS on a line (a pseudo-terminal has neither a baud rate nor modem
@@ -1412,11 +1414,44 @@ Memory at rest, in the container, MiB, four meters with 20 values each on a line
 A further link with its own component costs 3.4 to 4.1 MiB, as a process 3.5 to 3.7 (anonymous). There is no gate for memory since
 2026-12-30.
 
-The ARMv7 binary was built and has not run: qemu-user does not have the ioctl `TCGETS2`, so no form opens a serial
-port there. A Linux kernel has it.
+The ARMv7 binary does not run in the container: qemu-user does not have the ioctl `TCGETS2`, so no form opens a serial
+port there. It ran on the board.
 
-**Raspberry Pi 4B, 64-bit: not measured yet.** Its figures and the reading of the gates on the board go here, and
-those of the ARMv7 binary for comparison.
+**On a Raspberry Pi 4B**, with the same binaries of commit 30ae76aa. These are **single runs** (`--runs 1`), not medians: small
+differences say little. CPU, ms per second:
+
+| Case | 64-bit: embedded / process / component | of the process | ARMv7 binary: embedded / process / component | of the process |
+|---|---|---|---|---|
+| 1×1×4×20, 10 s, 2 400 baud, 16 ms | 2.94 / 4.71 / 5.84 | 1.24 | 3.54 / 5.72 / 21.42 | 3.74 |
+| the same, each character by itself | 8.00 / 9.80 / 17.65 | **1.80** | 10.04 / 12.30 / 65.72 | 5.34 |
+| 1×1×8×38, 10 s, 2 400 baud, 16 ms | 6.16 / 10.02 / 11.46 | 1.14 | 7.86 / 12.44 / 40.59 | 3.26 |
+| 1×4×8×38, 10 s, 2 400 baud, 16 ms | 21.83 / 28.19 / 43.85 | **1.56** | 26.47 / 34.49 / 152.68 | 4.43 |
+| 1×1×8×38, 5 s, 9 600 baud, 16 ms | 6.38 / 12.79 / 10.30 | 0.80 | 7.83 / 16.08 / 34.72 | 2.16 |
+| 1×1×8×38, 10 s, a subscriber on all values | 6.90 / 10.06 / 12.70 | 1.26 | not run | |
+
+| Figure, 64-bit | Embedded / process / component |
+|---|---|
+| `read_register_book` at 2 400 baud, p50, ms | 1 203 / 1 205 / 1 204 |
+| The same at 38 400 baud, p50 and p99 | 85 / 87 / 86 and 87 / 88 / 88 |
+| First value after the start, one meter, ms | 1 246 / 1 267 / 4 881, code kept 1 283 |
+| First value of every meter, eight meters, ms | 9 909 / 9 991 / 13 601, code kept 9 952 and 10 012 |
+| CPU of the start with one meter, ms | 79 / 128 / 3 698, code kept 124 |
+| Peak resident memory of that start, MiB | 13.6 / 26.3 / 35.5, code kept 19.5 |
+| Private memory at rest, one link, MiB | 10.5 / 6.4 / 19.9 |
+| The same, four links, for the component four components | 14.0 / 15.3 / 30.7 |
+
+| Gate | Reading on the board, 64-bit, single runs |
+|---|---|
+| CPU at most 1.5 times the process form | **Holds in four of six cases, and is passed in two**: 1.80 when the adapter hands over each character by itself, 1.56 with four lines |
+| First value at most 5 s later than the process form | Holds: 3.6 s, and 0.02 s with the code kept |
+| No poll missed | Holds, also for the ARMv7 binary |
+
+In absolute terms the case with the highest ratio costs 17.6 ms of CPU per second, 7.8 ms more than the process form, which is
+under 1 % of one core. The four lines cost 43.9 ms, 15.7 ms more, which is 1.6 % of one core.
+
+**Open, for the owner:** whether the CPU gate is a ratio alone or gets an absolute floor under which the ratio does not count.
+Until that is decided a new M-Bus link gets the process form (`prefer: process`), as built. ARMv7 boards keep process packages,
+as decided before; the figures above agree with that.
 
 **The same on a board.** Build as in step 2, with `-p wyrm-link-mbus --example mbus_forms`, and the component with
 `cargo build --release -p wyrm-link-mbus --lib --no-default-features --features wasm --target
