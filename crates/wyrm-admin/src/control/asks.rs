@@ -1,0 +1,751 @@
+//! What a person reads before a link or a package gets a right (ADR 0087, step 3): the exact text
+//! by path, for the same packages and links. The words differ by path on purpose.
+
+use super::tests::{component, control_asking};
+use super::*;
+use crate::backup::SectionName;
+use crate::packages::testkit::zip_of;
+use crate::registry::{LinkGrant, PreviousDef, UpdateReport, UpdateResult};
+use serde_json::{json, Value as Json};
+use tokio::sync::mpsc::UnboundedReceiver;
+use wyrm_link_sdk::TestHarness;
+
+/// It runs every component. `host` of a connection is an address, but for the package `cold`, whose
+/// component is not loaded. The marks of a component are at its end, after `marks:`.
+struct Components;
+
+struct Runs;
+
+impl RunningLink for Runs {
+    fn stop(self: Box<Self>) -> BoxFut<'static, ()> {
+        Box::pin(async {})
+    }
+}
+
+impl EmbeddedHost for Components {
+    fn drivers(&self) -> Vec<&'static str> {
+        Vec::new()
+    }
+    fn validate(&self, _: &str, _: &Value) -> Result<(), LinkError> {
+        Ok(())
+    }
+    fn start(
+        &self,
+        _: Session,
+        _: LinkConfig,
+        _: String,
+        _: Value,
+    ) -> BoxFut<'static, Result<Box<dyn RunningLink>, LinkError>> {
+        Box::pin(async { Ok(Box::new(Runs) as Box<dyn RunningLink>) })
+    }
+    fn typed_addresses(&self, name: &str, connections: &Value) -> Typed {
+        let Value::Map(all) = connections else {
+            return Typed::Nothing;
+        };
+        let host = |c: &Value| match c {
+            Value::Map(c) => match c.get("host") {
+                Some(Value::Str(h)) => Some(format!("udp:{h}:161")),
+                _ => None,
+            },
+            _ => None,
+        };
+        match name {
+            "cold" => Typed::Unknown,
+            _ => Typed::Known(all.values().filter_map(host).collect()),
+        }
+    }
+    fn marked_params(&self, _: &str, bytes: &[u8]) -> Result<Vec<String>, LinkError> {
+        let text = String::from_utf8_lossy(bytes);
+        match text.rsplit_once("marks:").map(|(_, m)| m) {
+            Some("unread") => Err(LinkError::internal("it does not describe itself")),
+            Some(m) => Ok(m.split(' ').map(str::to_owned).collect()),
+            None => Ok(Vec::new()),
+        }
+    }
+}
+
+/// The zip of package `name`: `more` is what its manifest has beside the names.
+fn zip(name: &str, version: &str, kind: PackageKind, more: Json, marks: &str) -> Vec<u8> {
+    let mut m = json!({
+        "name": name, "version": version, "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
+        "kind": kind.name(),
+    });
+    match kind {
+        PackageKind::Process => m["entries"] = json!({ packages::platform(): "run" }),
+        PackageKind::Wasm => m["entry"] = "run".into(),
+    }
+    let (Json::Object(m), Json::Object(more)) = (&mut m, more) else {
+        panic!("a manifest is an object")
+    };
+    m.extend(more);
+    let run = match kind {
+        PackageKind::Process => version.into(),
+        PackageKind::Wasm => component(FRAMEWORK, marks),
+    };
+    let m = serde_json::to_vec(m).unwrap();
+    zip_of(&[(packages::MANIFEST, &m, 0o644), ("run", &run, 0o755)]).unwrap()
+}
+
+/// What a driver of the framework exports.
+const FRAMEWORK: &[&str] = &[
+    "describe",
+    "check",
+    "convert",
+    "open",
+    "set-plan",
+    "drop-plan",
+    "ping",
+    "poll",
+    "write",
+    "invoke",
+    "idle",
+    "close",
+];
+
+/// `relay`, a portable app as a process: its first version asks for one address, the second for
+/// all that such a package can ask for.
+fn relay(version: u8) -> Vec<u8> {
+    let more = match version {
+        1 => json!({ "capabilities": { "net": ["api.example:443"] }, "host": {} }),
+        _ => json!({
+            "capabilities": {
+                "net": ["api.example:443", "udp:bind:162", "udp:10.0.0.0/8:161"],
+                "serial": 2,
+            },
+            "requester": [
+                { "path": "wy/{site}/downstream/plc", "level": "write" },
+                { "path": "wy/{site}/downstream/meter", "level": "read" },
+            ],
+            "host": { "serial_ports": true, "listen": true, "paths_param": "dirs" },
+        }),
+    };
+    let version = format!("{version}.0.0");
+    zip("relay", &version, PackageKind::Process, more, "")
+}
+
+/// `probe`, a driver component whose versions differ in their marks.
+fn probe(version: &str, marks: &str) -> Vec<u8> {
+    let marks = format!("marks:{marks}");
+    zip("probe", version, PackageKind::Wasm, json!({}), &marks)
+}
+
+fn map(pairs: &[(&str, Value)]) -> Value {
+    let own = |(k, v): &(&str, Value)| ((*k).to_owned(), v.clone());
+    Value::Map(pairs.iter().map(own).collect())
+}
+
+/// A control plane before its responder starts: what is put here is here with nobody asked.
+struct Here {
+    ctl: Arc<Control>,
+    rebuilds: UnboundedReceiver<RebuildAsk>,
+}
+
+impl Here {
+    fn new(name: &str) -> Self {
+        let (ctl, rebuilds) = control_asking(name, Arc::new(Components));
+        Self { ctl, rebuilds }
+    }
+
+    fn package(&self, zip: &[u8]) -> PackageDef {
+        let root = self.ctl.packages_root();
+        let unpacked = packages::unpack(zip, &root, "zip", 1).unwrap();
+        let def = unpacked.def.clone();
+        unpacked.commit(&root).unwrap();
+        if def.kind == PackageKind::Wasm {
+            self.ctl.publish_component(&def).unwrap();
+        }
+        self.ctl.apply(Op::PutPackage(def.clone())).unwrap();
+        def
+    }
+
+    /// Link `id` on package `p`. It has `grants`, and of the host all that the package asks for.
+    fn link(&self, id: &str, p: &PackageDef, params: &Value, grants: Vec<LinkGrant>) {
+        let mode = p.kind.mode();
+        let def = LinkDef {
+            id: id.into(),
+            driver: format!("{}{}", packages::DRIVER_PREFIX, p.name),
+            mode,
+            params: encode_params(params).unwrap(),
+            token_hash: if mode.is_remote() { "h" } else { "" }.into(),
+            rev: 1,
+            origin: Origin::Runtime,
+            created: 1,
+            display: None,
+            granted: None,
+            log_level: None,
+            grants,
+            host: Some(crate::official::host_asked(p)),
+        };
+        self.ctl.apply(Op::Install(def)).unwrap();
+    }
+
+    async fn start(self) -> Broker {
+        let start = AdminStart {
+            ctl: self.ctl.clone(),
+            embedded: Default::default(),
+        };
+        let h = TestHarness::<Admin>::start_with(start, |c| {
+            c.root = Some("wy/s/sys".into());
+            c.open_actions = vec!["hello".into(), "enroll".into()];
+            c.overlays = false;
+            c.audit = false;
+        })
+        .await;
+        Broker {
+            ctl: self.ctl,
+            h,
+            _rebuilds: self.rebuilds,
+        }
+    }
+}
+
+struct Broker {
+    ctl: Arc<Control>,
+    h: TestHarness<Admin>,
+    _rebuilds: UnboundedReceiver<RebuildAsk>,
+}
+
+impl Broker {
+    /// The links and the packages.
+    fn state(&self) -> (BTreeMap<String, LinkDef>, BTreeMap<String, PackageDef>) {
+        let r = self.ctl.registry();
+        (
+            r.links.into_iter().collect(),
+            r.packages.into_iter().collect(),
+        )
+    }
+
+    async fn act(&self, path: &str, action: &str, args: Value) -> Result<Value, String> {
+        let token = Some(self.h.ptok(Perm::Config));
+        let r = self.h.invoke(path, action, args, token).await;
+        let r = r.first().expect("an answer");
+        if let Some(e) = &r.att.err {
+            return Err(e.clone());
+        }
+        match r.value() {
+            Some(Value::Map(m)) if m.get("success") == Some(&Value::Bool(false)) => {
+                Err(text(&m["message"]))
+            }
+            Some(v) => Ok(v),
+            None => panic!("no value: {r:?}"),
+        }
+    }
+
+    /// What the refusal of an action says, which changes nothing.
+    async fn asks(&self, path: &str, action: &str, args: Value) -> String {
+        let before = self.state();
+        let said = self.act(path, action, args).await.unwrap_err();
+        assert!(self.state() == before, "changed: {said}");
+        assert!(!self.ctl.cfg.data_dir.join("restore.pending").exists());
+        said
+    }
+
+    /// The upload of a backup of `sections` made now.
+    async fn backup(&self, sections: &[SectionName]) -> Value {
+        let file = self.ctl.cfg.data_dir.join("test.wyrm-backup");
+        let req = backups::BackupRequest {
+            kind: crate::backup::Kind::Broker,
+            sections: sections.to_vec(),
+            links: None,
+            link: None,
+            history_days: None,
+            seal: backups::SealWith::None,
+            label: backups::JobKind::PreRestore,
+            pinned: false,
+            remote: false,
+        };
+        self.ctl.write_backup(&req, &file, &|_, _| {}).unwrap();
+        let bytes = std::fs::read(file).unwrap();
+        let size = map(&[("size", Value::UInt(bytes.len() as u64))]);
+        let Value::Map(m) = self.act("backups", "restore_begin", size).await.unwrap() else {
+            panic!("a map")
+        };
+        let upload = m["upload"].clone();
+        let part = map(&[
+            ("upload", upload.clone()),
+            ("offset", Value::UInt(0)),
+            ("data", Value::Bytes(bytes)),
+        ]);
+        self.act("backups", "restore_part", part).await.unwrap();
+        upload
+    }
+
+    /// The version of package `name` and the report of its update, when its check ended.
+    async fn checked(&self, name: &str) -> (String, UpdateReport) {
+        for _ in 0..200 {
+            let p = self.ctl.registry().packages[name].clone();
+            match p.last_update {
+                Some(r) if r.result != UpdateResult::Checking => return (p.version, r),
+                _ => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+        panic!("the check did not end")
+    }
+
+    fn link_backup(&self, id: &str) -> Value {
+        let file = self.ctl.cfg.data_dir.join("test.wyrm-link");
+        self.ctl.link_backup_to(id, &file).unwrap();
+        map(&[("file", Value::Bytes(std::fs::read(file).unwrap()))])
+    }
+}
+
+fn text(v: &Value) -> String {
+    match v {
+        Value::Str(s) => s.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn grant(path: &str, perm: Perm) -> LinkGrant {
+    LinkGrant::new(format!("wy/{{site}}/downstream/{path}"), perm)
+}
+
+/// The arguments of `links ▸ install_zip`: `zip` as link `id`, not accepted.
+fn as_link(id: &str, zip: Vec<u8>) -> Value {
+    map(&[("name", id.into()), ("zip", Value::Bytes(zip))])
+}
+
+/// The arguments of `backups ▸ restore_apply`, not accepted.
+fn restore(upload: &Value, mode: &str, sections: &[SectionName]) -> Value {
+    let names: Vec<Value> = sections.iter().map(|s| s.name().into()).collect();
+    map(&[
+        ("upload", upload.clone()),
+        ("mode", mode.into()),
+        ("sections", Value::Array(names)),
+    ])
+}
+
+fn installs(package: &str, asks: &[&str]) -> String {
+    format!(
+        "{package} asks for: {}. Nothing is installed: read them, then install again with \
+         Accept Requested Rights",
+        asks.join("; ")
+    )
+}
+
+fn updates(package: &str, asks: &[&str]) -> String {
+    format!(
+        "{package} asks for more than its links have: {}. Nothing is installed: read them, then \
+         update again with Accept Requested Rights",
+        asks.join("; ")
+    )
+}
+
+fn rolls_back(package: &str, asks: &str) -> String {
+    format!(
+        "{package} asks for: {asks}. What is entered there now counts too. Nothing is rolled \
+         back: read it, then ask again with accept: true"
+    )
+}
+
+fn restores_link(id: &str, asks: &[&str]) -> String {
+    format!(
+        "the link {id} of the backup asks for: {}. Nothing is installed: read them, then install \
+         again with Accept Requested Rights",
+        asks.join("; ")
+    )
+}
+
+fn restores_broker(asks: &[&str]) -> String {
+    format!(
+        "the packages of the backup ask for: {}. Nothing is restored: read them, then restore \
+         again with Accept Requested Rights",
+        asks.join("; ")
+    )
+}
+
+fn moves(package: &str, asks: &[&str]) -> String {
+    format!(
+        "package {package} asks for: {}. The link stays as it is: read it, then ask again with \
+         Accept Requested Rights",
+        asks.join("; ")
+    )
+}
+
+/// `relay` with all that it can ask for, and a link `r` on it: network, serial ports, grants and
+/// the host.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_package_and_its_link_installed_updated_and_restored() {
+    // an install on a broker that has nothing of it
+    let b = Here::new("asks-install").start().await;
+    assert_eq!(
+        b.asks("links", "install_zip", as_link("r", relay(2))).await,
+        installs(
+            "relay 2.0.0",
+            &[
+                "network api.example:443, udp:bind:162, udp:10.0.0.0/8:161",
+                "2 serial ports",
+                "write on wy/{site}/downstream/plc",
+                "read on wy/{site}/downstream/meter",
+                "serial ports of this host",
+                "binding a TCP port",
+                "reading and writing the directories in dirs",
+            ],
+        )
+    );
+
+    // an update from the version that asks for one address
+    let here = Here::new("asks-update");
+    let p = here.package(&relay(1));
+    let params = map(&[
+        ("net", "api.example:443".into()),
+        ("dirs", "/nowhere/a".into()),
+    ]);
+    here.link("r", &p, &params, Vec::new());
+    let b = here.start().await;
+    assert_eq!(
+        b.asks("links", "install_zip", as_link("r", relay(2))).await,
+        updates(
+            "relay 2.0.0",
+            &[
+                "2 serial ports",
+                "binding a TCP port",
+                "network udp:10.0.0.0/8:161",
+                "network udp:bind:162",
+                "read on wy/{site}/downstream/meter",
+                "reading and writing /nowhere/a",
+                "reading and writing the directories in dirs",
+                "serial ports of this host",
+                "write on wy/{site}/downstream/plc",
+            ],
+        )
+    );
+
+    // the backups are made here, then the link and its package go
+    let here = Here::new("asks-restore");
+    let p = here.package(&relay(2));
+    let params = map(&[
+        ("net", "api.example:443,udp:bind:162".into()),
+        ("serial", "bus=/dev/ttyUSB0,meter=/dev/ttyUSB1".into()),
+        ("dirs", "/nowhere/a".into()),
+    ]);
+    here.link("r", &p, &params, vec![grant("plc", Perm::Write)]);
+    let data = here.ctl.cfg.data_dir.join("links/r/data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("framework.tree"), "its connections").unwrap();
+    let b = here.start().await;
+    let link = b.link_backup("r");
+    let all = [
+        SectionName::Control,
+        SectionName::Links,
+        SectionName::Packages,
+    ];
+    let broker = b.backup(&all).await;
+    b.ctl.apply(Op::Remove("r".into())).unwrap();
+    b.ctl.apply(Op::RemovePackage("relay".into())).unwrap();
+    std::fs::remove_dir_all(b.ctl.packages_root().join("relay")).unwrap();
+
+    let of_link = restores_link(
+        "r",
+        &[
+            "package relay: network api.example:443, udp:bind:162, udp:10.0.0.0/8:161",
+            "package relay: 2 serial ports",
+            "package relay: write on wy/{site}/downstream/plc",
+            "package relay: read on wy/{site}/downstream/meter",
+            "package relay: serial ports of this host",
+            "binding a TCP port",
+            "reading and writing the directories in dirs",
+            "network api.example:443, udp:bind:162",
+            "serial port bus=/dev/ttyUSB0, meter=/dev/ttyUSB1",
+            "write on wy/{site}/downstream/plc",
+            "its stored data comes back, with the connections kept in it, which are not listed \
+             here",
+            "serial ports of this host",
+            "binding a TCP port",
+            "reading and writing the directories in dirs",
+            "reading and writing /nowhere/a",
+        ],
+    );
+    assert_eq!(b.asks("links", "install_backup", link).await, of_link);
+
+    let replace = restore(&broker, "replace", &all);
+    assert_eq!(
+        b.asks("backups", "restore_apply", replace).await,
+        restores_broker(&[
+            "link r: its stored data comes back, with the connections kept in it, which are not \
+             listed here",
+            "package relay: network api.example:443, udp:bind:162, udp:10.0.0.0/8:161",
+            "package relay: 2 serial ports",
+            "package relay: write on wy/{site}/downstream/plc",
+            "package relay: read on wy/{site}/downstream/meter",
+            "package relay: serial ports of this host",
+            "binding a TCP port",
+            "reading and writing the directories in dirs",
+            "link r: serial ports of this host",
+            "binding a TCP port",
+            "reading and writing the directories in dirs",
+            "reading and writing /nowhere/a",
+            "link r: runs other code: package relay 2.0.0",
+            "link r: write on wy/{site}/downstream/plc",
+            "link r: network api.example:443",
+            "link r: network udp:bind:162",
+            "link r: serial port bus=/dev/ttyUSB0",
+            "link r: serial port meter=/dev/ttyUSB1",
+        ])
+    );
+
+    // `add` answers for each link by itself
+    let before = b.state();
+    let add = restore(&broker, "add", &[SectionName::Links]);
+    let Value::Map(m) = b.act("backups", "restore_apply", add).await.unwrap() else {
+        panic!("a map")
+    };
+    assert_eq!(m["done"], Value::Array(Vec::new()));
+    assert_eq!(
+        m["skipped"],
+        Value::Array(vec![format!("link r: {of_link}").into()])
+    );
+    assert!(b.state() == before);
+}
+
+/// `links ▸ install` of a driver whose package is here: what the package needs of the host.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_driver_by_the_name_of_its_package() {
+    let here = Here::new("asks-driver");
+    let host = json!({ "host": { "serial_ports": true, "listen": true } });
+    here.package(&zip("ports", "1.0.0", PackageKind::Process, host, ""));
+    let b = here.start().await;
+    let args = map(&[("id", "p".into()), ("driver", "pkg:ports".into())]);
+    assert_eq!(
+        b.asks("links", "install", args).await,
+        "package ports asks for: serial ports of this host; binding a TCP port. Nothing is \
+         installed: read it, then install again with Accept Requested Rights"
+    );
+}
+
+/// The addresses in the connections of a driver component: by themselves when the component here
+/// tells them, else by the name of the connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_addresses_in_the_connections_of_a_backup() {
+    let here = Here::new("asks-connections");
+    let params = |host: &str| map(&[("connections", map(&[("a", map(&[("host", host.into())]))]))]);
+    for name in ["probe", "cold"] {
+        let p = here.package(&zip(name, "1.0.0", PackageKind::Wasm, json!({}), ""));
+        here.link(name, &p, &params("10.0.0.9"), Vec::new());
+    }
+    let b = here.start().await;
+    let links = ["probe", "cold"].map(|id| b.link_backup(id));
+    let broker = b.backup(&[SectionName::Control]).await;
+    for id in ["probe", "cold"] {
+        let (id, mode) = (id.to_owned(), Mode::Embedded);
+        let params = encode_params(&params("10.0.0.1")).unwrap();
+        b.ctl.apply(Op::Update { id, mode, params }).unwrap();
+    }
+    let untold = "network: the addresses that its connections name, which are not listed here: a";
+    let [probe, cold] = links;
+    assert_eq!(
+        b.asks("links", "install_backup", probe).await,
+        restores_link("probe", &["network udp:10.0.0.9:161"])
+    );
+    assert_eq!(
+        b.asks("links", "install_backup", cold).await,
+        restores_link("cold", &[untold])
+    );
+    let replace = restore(&broker, "replace", &[SectionName::Control]);
+    assert_eq!(
+        b.asks("backups", "restore_apply", replace).await,
+        restores_broker(&[
+            &format!("link cold: {untold}"),
+            "link probe: network udp:10.0.0.9:161",
+        ])
+    );
+}
+
+/// The params of a link cannot be read, so nobody knows what they open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn params_that_cannot_be_read() {
+    let here = Here::new("asks-unread");
+    let p = here.package(&relay(1));
+    here.link("r", &p, &map(&[("net", Value::UInt(5))]), Vec::new());
+    let b = here.start().await;
+    let next = json!({ "capabilities": { "net": ["api.example:443"] }, "host": {} });
+    let next = zip("relay", "1.1.0", PackageKind::Process, next, "");
+    assert_eq!(
+        b.asks("links", "install_zip", as_link("r", next)).await,
+        updates("relay 1.1.0", &["network api.example:443"])
+    );
+    let link = b.link_backup("r");
+    let broker = b.backup(&[SectionName::Control]).await;
+    b.ctl.apply(Op::Remove("r".into())).unwrap();
+    assert_eq!(
+        b.asks("links", "install_backup", link).await,
+        restores_link(
+            "r",
+            &[
+                "package relay: network api.example:443",
+                "network: net: expected text",
+            ],
+        )
+    );
+    let replace = restore(&broker, "replace", &[SectionName::Control]);
+    assert_eq!(
+        b.asks("backups", "restore_apply", replace).await,
+        restores_broker(&["link r: params: net: expected text"])
+    );
+}
+
+const UNREAD: &str = "which params of a connection hold an address it may send to is not known: \
+                      it does not describe itself";
+
+/// Another version of a driver component marks other params: an update and the way back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn other_marks_in_an_update_and_in_a_rollback() {
+    // the marks of the version here, of the other one, and what is asked for the other one
+    for (n, (here_marks, other, ask)) in [
+        (
+            "host gateway",
+            "host proxy",
+            "it may send to the address that a person enters in proxy",
+        ),
+        ("host", "unread", UNREAD),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let here = Here::new(&format!("asks-marks-{n}"));
+        let p = here.package(&probe("1.0.0", here_marks));
+        here.link("p", &p, &map(&[]), Vec::new());
+        let b = here.start().await;
+        let new = as_link("p", probe("2.0.0", other));
+        assert_eq!(
+            b.asks("links", "install_zip", new).await,
+            updates("probe 2.0.0", &[ask])
+        );
+
+        let here = Here::new(&format!("asks-marks-back-{n}"));
+        let kept = here.package(&probe("1.0.0", other));
+        let mut p = here.package(&probe("2.0.0", here_marks));
+        p.previous = Some(Box::new(PreviousDef {
+            def: kept,
+            keep_until: u64::MAX,
+            replaced: 1,
+            changes_state: false,
+            points: Vec::new(),
+        }));
+        here.ctl.apply(Op::PutPackage(p.clone())).unwrap();
+        here.link("p", &p, &map(&[]), Vec::new());
+        let b = here.start().await;
+        assert_eq!(
+            b.asks("packages/probe", "rollback", map(&[])).await,
+            rolls_back("probe 1.0.0", ask)
+        );
+    }
+}
+
+/// The rollback of the health check has nobody to ask: it goes on when the data of the links comes
+/// back from their restore points, else the new version stays and the report says the ask.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rollback_with_nobody_to_ask() {
+    for point in [true, false] {
+        let here = Here::new(&format!("asks-health-{point}"));
+        let p = here.package(&probe("1.0.0", "gateway"));
+        here.link("p", &p, &map(&[]), Vec::new());
+        let b = here.start().await;
+        let Value::Map(mut args) = as_link("p", probe("2.0.0", "proxy")) else {
+            panic!("a map")
+        };
+        // no link answers in this test, so the check ends with a rollback
+        args.extend([
+            ("accept".to_owned(), Value::Bool(true)),
+            ("restore_point".to_owned(), Value::Bool(point)),
+            ("auto_rollback_s".to_owned(), Value::UInt(1)),
+        ]);
+        b.act("links", "install_zip", Value::Map(args))
+            .await
+            .unwrap();
+        let (version, report) = b.checked("probe").await;
+        match point {
+            true => {
+                assert_eq!(version, "1.0.0");
+                assert_eq!(report.result, UpdateResult::RolledBack, "{}", report.reason);
+            }
+            false => {
+                assert_eq!(version, "2.0.0");
+                assert_eq!(report.result, UpdateResult::Failed, "{}", report.reason);
+                let ask = "it may send to the address that a person enters in gateway";
+                let asks = rolls_back("probe 1.0.0", ask);
+                let end = format!("; the rollback failed: {asks}");
+                assert!(report.reason.ends_with(&end), "{}", report.reason);
+            }
+        }
+    }
+}
+
+/// `use_package`, both ways, for a driver of the framework and for a portable app.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_other_form_of_a_driver_and_of_an_app() {
+    let here = Here::new("asks-forms");
+    let on_plc = json!([{ "path": "wy/{site}/downstream/plc", "level": "write" }]);
+    let on_meter = json!([{ "path": "wy/{site}/downstream/meter", "level": "read" }]);
+    let driver_process = json!({ "requester": on_meter, "host": { "listen": true } });
+    let driver_component = json!({
+        "capabilities": { "net": ["udp:10.0.0.0/8:161"] }, "requester": on_plc,
+    });
+    let app_process = json!({
+        "capabilities": { "net": ["api.example:443", "udp:bind:162"] }, "host": {},
+    });
+    let app_component = json!({
+        "capabilities": { "net": ["api.example:443"] }, "requester": on_plc,
+    });
+    let component = PackageKind::Wasm;
+    let process = PackageKind::Process;
+    let [snmp, snmp_wasm, telegram_process, telegram] = [
+        ("snmp", process, driver_process),
+        ("snmp-wasm", component, driver_component),
+        ("telegram-process", process, app_process),
+        ("telegram", component, app_component),
+    ]
+    .map(|(name, kind, more)| here.package(&zip(name, "1.0.0", kind, more, "")));
+    for (id, p) in [
+        ("driver-process", &snmp),
+        ("driver-component", &snmp_wasm),
+        ("app-process", &telegram_process),
+        ("app-component", &telegram),
+    ] {
+        let params = map(&[("dirs", "/nowhere/a".into())]);
+        here.link(id, p, &params, Vec::new());
+    }
+    let b = here.start().await;
+    for (id, to, asks) in [
+        (
+            "driver-process",
+            "snmp-wasm",
+            &[
+                "write on wy/{site}/downstream/plc",
+                "network udp:10.0.0.0/8:161",
+            ][..],
+        ),
+        (
+            "driver-component",
+            "snmp",
+            &[
+                "read on wy/{site}/downstream/meter",
+                "binding a TCP port",
+                "the network of this host: as a process the link has no net list. It may send to \
+                 any address, also to those that came with an import",
+            ],
+        ),
+        (
+            "app-process",
+            "telegram",
+            &[
+                "write on wy/{site}/downstream/plc",
+                "network api.example:443",
+            ],
+        ),
+        (
+            "app-component",
+            "telegram-process",
+            &[
+                "network api.example:443",
+                "network udp:bind:162",
+                "the network of this host: as a process the link is not limited by the broker, \
+                 only its own code keeps to its net list",
+            ],
+        ),
+    ] {
+        let path = format!("links/{id}");
+        let args = map(&[("package", to.into())]);
+        assert_eq!(b.asks(&path, "use_package", args).await, moves(to, asks));
+    }
+}
