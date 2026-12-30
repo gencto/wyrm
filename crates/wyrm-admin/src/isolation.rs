@@ -457,6 +457,25 @@ impl Isolation {
         }
     }
 
+    /// Why a process link may start here without being held to its own files, if one may. The
+    /// grants of a link are not looked at: a directory in its params opens no protected place,
+    /// and a start that is not held is told by its [`State`].
+    pub fn unheld(&self, data_dir: &Path) -> Option<String> {
+        let data_dir = resolved(data_dir);
+        // a link that has nothing more, and each that `extra` names; no id and no package is `-`
+        let mut ids = std::iter::once("-").chain(self.extra.keys().map(String::as_str));
+        ids.find_map(|id| {
+            let (_, state) = self.policy(&Link {
+                id,
+                data_dir: &data_dir,
+                program: &data_dir.join("packages/-/-"),
+                grants: &HostGrants::default(),
+                roots: &[],
+            });
+            (state.level == Level::None).then_some(state.reason)
+        })
+    }
+
     /// The policy of link `l` and what it comes to. The directories of the link are there
     /// already ([`crate::Control`] makes them).
     pub fn policy(&self, l: &Link<'_>) -> (Policy, State) {

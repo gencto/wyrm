@@ -118,6 +118,7 @@ impl Held {
 /// What one link process needs before each of its starts.
 struct Ready {
     isolation: Isolation,
+    host: Arc<dyn EmbeddedHost>,
     held: Arc<Held>,
     id: String,
     /// Resolved: rules and the link's settings name the same places.
@@ -160,6 +161,11 @@ impl Ready {
         );
         for left in &state.left_out {
             warn!(link = %self.id, "no access: {left}");
+        }
+        if refused.is_none() && state.level == Level::None {
+            self.host
+                .unheld_link(&self.id)
+                .map_err(files("what only the broker may write is not removed"))?;
         }
         let holds = if policy.abi > 0 { holds } else { Vec::new() };
         self.held.set(&self.id, state, holds);
@@ -221,6 +227,7 @@ impl Control {
         let grants = self.host_of(def);
         let ready = Ready {
             isolation: self.cfg.isolation.clone(),
+            host: self.host.clone(),
             held: self.held.clone(),
             id: def.id.clone(),
             data_dir: data_dir.to_owned(),

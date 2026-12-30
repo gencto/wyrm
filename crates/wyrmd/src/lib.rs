@@ -11,6 +11,7 @@
 pub mod announce;
 pub mod arbiter;
 pub mod cli;
+pub mod code_cache;
 pub mod gateway_tls;
 mod isolation;
 mod rejoin;

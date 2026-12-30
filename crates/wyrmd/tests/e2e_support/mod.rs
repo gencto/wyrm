@@ -183,7 +183,11 @@ impl Env {
         // state lock for a moment.
         let mut tries = 0;
         let daemon = loop {
-            let cfg = Config::from_json5(&text).unwrap();
+            let mut cfg = Config::from_json5(&text).unwrap();
+            // the standard input of a test is not the broker's: `e2e_isolation` starts a real one
+            if cfg.wasm_cache.key_on_stdin {
+                cfg.wasm_cache.key = Some(wyrmd::code_cache::CacheKey::new(&[7; 32]));
+            }
             match open_daemon(cfg, env!("CARGO_BIN_EXE_wyrmd").into()) {
                 Ok(d) => break d,
                 Err(e) if tries < 50 && wyrmd::store_held(&*e) => {

@@ -24,13 +24,16 @@
 use crate::client::ClientAddr;
 use crate::http::{body_map, text, ApiError, ApiResult, AppState};
 use crate::users::MAX_PASSWORD;
-use crate::{rng, Error};
+use crate::{rng, setup, write_private, AuditEvent, Error, Gateway, LoginError};
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::post;
 use axum::Router;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use tracing::{info, warn};
 use zeroize::Zeroizing;
 
 pub use wyrm_core::setup::{
@@ -90,6 +93,221 @@ pub(crate) fn read_hash(text: &str) -> Option<[u8; 32]> {
 pub(crate) fn same(a: &[u8; 32], b: &[u8; 32]) -> bool {
     use subtle::ConstantTimeEq;
     bool::from(a[..].ct_eq(&b[..]))
+}
+
+impl Gateway {
+    /// A new broker waits for its first admin (ADR 0051 §3): `setup: true`, and with the CA
+    /// it presents as `ca` the proof that the server holds the setup hash
+    /// ([`setup::setup_proof`] over the same bytes): a client checks it before it sends
+    /// the code.
+    pub(crate) fn insert_setup(
+        &self,
+        m: &mut std::collections::BTreeMap<String, wyrm_core::Value>,
+        ca: Option<&[u8]>,
+    ) {
+        use wyrm_core::Value;
+        let Some(hash) = self.pending_now() else {
+            return;
+        };
+        m.insert("setup".into(), Value::Bool(true));
+        if let Some(ca) = ca {
+            let proof = setup::setup_proof(&hash, ca);
+            m.insert("setup_proof".into(), Value::Bytes(proof.to_vec()));
+        }
+    }
+
+    /// Store the hash of a setup code (64 hex digits) as the pending setup
+    /// (ADR 0051 §3), in place of one pending before: `false`, and nothing
+    /// written, when a user exists.
+    pub fn import_setup(&self, hash_hex: &str) -> Result<bool, SetupError> {
+        let Some(hash) = setup::read_hash(hash_hex) else {
+            return Err(SetupError::Rejected(
+                "setup hash: expected 64 hex digits".into(),
+            ));
+        };
+        let _held = self.setup.lock().unwrap_or_else(|p| p.into_inner());
+        if self.any_user() {
+            return Ok(false);
+        }
+        write_private(&self.setup_file(), wyrm_core::hex::encode(hash).as_bytes())
+            .map_err(Error::Io)?;
+        info!("gateway: setup code imported");
+        Ok(true)
+    }
+
+    /// A setup is pending: its file holds a hash and no user exists. A file that cannot be
+    /// read is logged with its path (never its content), once until it is read again, and
+    /// is no setup; a damaged one is [`Gateway::settle_setup`]'s to report, once at start.
+    pub fn setup_pending(&self) -> bool {
+        self.pending_now().is_some()
+    }
+
+    /// The pending hash as [`Gateway::setup_pending`] sees it.
+    fn pending_now(&self) -> Option<Zeroizing<[u8; 32]>> {
+        if self.any_user() {
+            return None;
+        }
+        match self.pending_setup() {
+            Ok(p) => {
+                self.setup_unreadable.store(false, Ordering::Relaxed);
+                p.map(Zeroizing::new)
+            }
+            Err(SetupError::Store(Error::Io(e))) => {
+                if !self.setup_unreadable.swap(true, Ordering::Relaxed) {
+                    warn!(
+                        path = %self.setup_file().display(),
+                        error = %e,
+                        "gateway: the setup file cannot be read (told once until it is read again)"
+                    );
+                }
+                None
+            }
+            // the file was read: a damaged one is `settle_setup`'s to report, and the next
+            // read error is told again
+            Err(_) => {
+                self.setup_unreadable.store(false, Ordering::Relaxed);
+                None
+            }
+        }
+    }
+
+    /// At start, before the gateway serves (ADR 0051 §3): `true` when a setup is pending.
+    /// A setup file beside a user (a restored backup, a crash between the admin and the
+    /// removal of the file) is void and removed, whatever it holds. With no user, a file
+    /// that is not a setup hash, or cannot be read, is the error, naming the file and
+    /// never its content: the broker logs it, and the file stays for the operator.
+    pub fn settle_setup(&self) -> Result<bool, SetupError> {
+        let _held = self.setup.lock().unwrap_or_else(|p| p.into_inner());
+        if self.any_user() {
+            self.drop_setup("a user exists");
+            return Ok(false);
+        }
+        Ok(self.pending_setup()?.is_some())
+    }
+
+    /// `POST /api/setup` from `ip`: [`Gateway::complete_setup`] within the budget of
+    /// `/api/login` for `user` and `ip` (one limiter: a wrong code is a failed login, and
+    /// failed logins lock the setup). Audited: a wrong code as a failed login
+    /// (`setup_code_wrong`), the first admin as a user added by `setup`. Blocking (argon2).
+    pub(crate) fn setup_from(
+        &self,
+        code: &str,
+        user: &str,
+        password: &str,
+        ip: ClientAddr,
+    ) -> Result<(), SetupRefused> {
+        // again on this thread: requests in flight at once all passed the handler's check
+        self.check_limit(user, ip).map_err(SetupRefused::Login)?;
+        match self.complete_setup(code, user, password) {
+            Ok(()) => {
+                self.limiter.succeeded(user, ip);
+                self.audit(AuditEvent::UserChanged {
+                    by: "setup".into(),
+                    user: user.into(),
+                    change: "add",
+                });
+                Ok(())
+            }
+            Err(SetupError::WrongCode) => {
+                self.limiter.failed(user, ip);
+                self.audit(AuditEvent::LoginFailed {
+                    user: user.into(),
+                    ip,
+                    reason: "setup_code_wrong",
+                });
+                Err(SetupRefused::Setup(SetupError::WrongCode))
+            }
+            Err(e) => Err(SetupRefused::Setup(e)),
+        }
+    }
+
+    /// Make the first admin `user` with `password` when `code` is the pending
+    /// setup code, and use the code up (ADR 0051 §3). A refused user name or
+    /// password leaves the setup pending. Blocking (argon2).
+    ///
+    /// The check "no user yet" and the new admin are under the `setup` lock only, not
+    /// under the users store's lock. That is safe because no other path makes a user
+    /// without an admin while the gateway serves: the HTTP `add_user` needs an admin's
+    /// session (so a user exists, and this answers `NoSetup`), `ensure_admin` runs at
+    /// bootstrap before the gateway serves, `wyrmd user add` runs in another process that
+    /// cannot open the store this gateway holds, and a broker restore replaces the users
+    /// store only at the next start, before any store opens. A new path that makes a user
+    /// with no admin before it must take the `setup` lock.
+    pub fn complete_setup(&self, code: &str, user: &str, password: &str) -> Result<(), SetupError> {
+        let _held = self.setup.lock().unwrap_or_else(|p| p.into_inner());
+        if self.any_user() {
+            // a restored backup, or a crash between the admin and the removal: void,
+            // whatever the file holds
+            self.drop_setup("a user exists");
+            return Err(SetupError::NoSetup);
+        }
+        let Some(pending) = self.pending_setup()? else {
+            return Err(SetupError::NoSetup);
+        };
+        let Some(given) = setup::code_hash(code) else {
+            return Err(SetupError::WrongCode);
+        };
+        if !setup::same(&given, &pending) {
+            return Err(SetupError::WrongCode);
+        }
+        self.add_user(user, password, vec!["admin".into()])
+            .map_err(|e| match e {
+                Error::Rejected(m) | Error::State(wyrm_state::StateError::Rejected(m)) => {
+                    SetupError::Rejected(m)
+                }
+                e => SetupError::Store(e),
+            })?;
+        info!(user, "gateway: first admin made with the setup code");
+        self.drop_setup("the code is used");
+        Ok(())
+    }
+
+    fn any_user(&self) -> bool {
+        !self.store().state().users.is_empty()
+    }
+
+    fn setup_file(&self) -> PathBuf {
+        self.cfg.dir.join(setup::FILE)
+    }
+
+    /// The hash of the setup file; `None` without one.
+    fn pending_setup(&self) -> Result<Option<[u8; 32]>, SetupError> {
+        let path = self.setup_file();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => setup::read_hash(&text).map(Some).ok_or_else(|| {
+                SetupError::Store(Error::Config(format!(
+                    "{}: not a setup hash",
+                    path.display()
+                )))
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(SetupError::Store(Error::Io(e))),
+        }
+    }
+
+    /// Remove the setup file. A file left is logged: it is void while a user
+    /// exists, and the next setup step removes it again.
+    fn drop_setup(&self, why: &str) {
+        let path = self.setup_file();
+        match std::fs::remove_file(&path) {
+            Ok(()) => info!(why, "gateway: setup removed"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::error!(
+                path = %path.display(),
+                error = %e,
+                why,
+                "gateway: the setup file stays (void while a user exists)"
+            ),
+        }
+    }
+}
+
+/// Why `POST /api/setup` was refused: the login limiter, or the setup step itself.
+#[derive(Debug)]
+pub(crate) enum SetupRefused {
+    /// The limiter of `/api/login` (`RateLimited`).
+    Login(LoginError),
+    Setup(SetupError),
 }
 
 pub(crate) fn routes() -> Router<AppState> {

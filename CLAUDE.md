@@ -25,6 +25,7 @@ Each directory below has its own `CLAUDE.md` with its decisions, limits and trap
 |---|---|
 | Wire types, codec, URLs, TLS provider | `crates/wyrm-core` |
 | Two calls to the C allocator | `crates/wyrm-malloc` |
+| Compiled code of components on disk (ADR 0086) | `crates/wyrm-wasm-cache` |
 | Shared clients (ADR 0082) | `crates/wyrm-net` (native: addresses, TLS, dial, HTTP/1.1), `crates/wyrm-link-net` (portable: HTTP/1.1, SCRAM, SigV4), `crates/wyrm-mcp-core` |
 | Requester API | `crates/wyrm-client`, `crates/wyrm-ffi` (C ABI), `dart/` |
 | Native links | `crates/wyrm-link-sdk` (raw layer and the driver framework, ADR 0004), `crates/wyrm-link-sdk-derive`, `crates/wyrm-driver-api` (the trait `Driver`) and `crates/wyrm-link-io` (its time and tasks), native and wasm32 (ADR 0086) |

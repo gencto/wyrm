@@ -292,9 +292,15 @@ impl Daemon {
             Some(g) => Some(open_gateway(&cfg, g, true)?),
         };
         let ctl_cfg = control_config(&cfg, &flows, gateway.as_ref(), link_exe)?;
+        let drivers = Drivers {
+            code: Arc::new(crate::code_cache::Code::new(&cfg.data_dir)),
+        };
+        let code = drivers.code.clone();
         let (ctl, reload) =
-            Control::open(ctl_cfg, Arc::new(Drivers)).map_err(control_open_error)?;
+            Control::open(ctl_cfg, Arc::new(drivers)).map_err(control_open_error)?;
         wyrm_link_wasm::set_component_root(ctl.component_store());
+        code.open(&cfg.wasm_cache, &ctl.config().isolation);
+        flows.set_code_cache(code.slot.get());
         ctl.set_storage(&storage);
         ctl.set_peers(cfg.peers.peer_config());
         // a site now in wyrmd.json5 and still in the registry: json5 wins

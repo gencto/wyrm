@@ -1031,6 +1031,7 @@ mod tests {
         assert!(!is_file_name("links/plc1/data/store/0a1b.tmp"));
         assert!(!is_file_name("packages/.tmp-abc/x"));
         assert!(!is_file_name("state.key"));
+        assert!(!is_file_name("wasm-cache/key"));
         assert!(!is_file_name("links/plc1/key"));
         assert_ne!(file_key(b"a"), file_key(b"b"));
     }

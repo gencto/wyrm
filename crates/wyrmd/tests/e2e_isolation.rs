@@ -20,8 +20,29 @@ use std::time::Duration;
 use wyrm_admin::isolation::{self, Level};
 use wyrm_core::{NodeMeta, Value};
 
+#[path = "../../wyrm-wasm-host/tests/guests/mod.rs"]
+mod guests;
+
 const NO_APPS: &str =
     "scheduler: { enabled: false }, dql: { enabled: false }, alarm: { enabled: false },";
+
+/// With what [`Env`] takes for the key of the compiled code (ADR 0086).
+const CACHE: &str = "wasm_cache: { key_on_stdin: true },";
+
+/// The brokers of these tests run in one process, whose WASM links share one cache: one test
+/// with such a broker at a time.
+static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A daemon that ends with its test.
+struct Running(std::process::Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // it may have ended already
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 
 /// The level of this host.
 fn host_level() -> Level {
@@ -161,7 +182,13 @@ impl Asks {
 }
 
 /// What must be refused, below `data_dir`; `PID` is the second link's process.
-const REFUSED: [(&str, &str); 19] = [
+const REFUSED: [(&str, &str); 24] = [
+    // what the broker runs as native code (ADR 0086)
+    ("list", "wasm-cache"),
+    ("read", "wasm-cache/x"),
+    ("remove", "wasm-cache/x"),
+    ("truncate", "wasm-cache/x"),
+    ("write", "wasm-cache/planted"),
     ("read", "secrets.key"),
     ("read", "state.key"),
     ("read", "pki/ca.key"),
@@ -186,11 +213,12 @@ const REFUSED: [(&str, &str); 19] = [
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_link_reaches_its_own_files_only() {
+    let _alone = ALONE.lock().await;
     let level = host_level();
     let base = temp_dir("isolation");
     std::fs::create_dir_all(&base).unwrap();
     std::fs::write(base.join("wyrmd.json5"), "{}").unwrap();
-    let env = broker(&base, "").await;
+    let env = broker(&base, CACHE).await;
     state(&env, "probe", "connected").await;
     state(&env, "other", "connected").await;
     let meta = isolation(&env, "probe", level).await;
@@ -230,7 +258,10 @@ async fn a_link_reaches_its_own_files_only() {
     let own = [("read", "links/probe/token")];
     assert_eq!(asks.does("probe", &own).await, ["ok"]);
 
+    let cache = asks.root.join("wasm-cache");
+    assert_eq!(cache.exists(), level != Level::None);
     if level != Level::None {
+        std::fs::write(cache.join("x"), "x").unwrap();
         let pid = std::fs::read_to_string(asks.root.join("links/other/data/pid")).unwrap();
         std::fs::create_dir_all(asks.root.join("packages/.wasm")).unwrap();
         let paths: Vec<(&str, String)> = REFUSED
@@ -331,17 +362,88 @@ async fn a_daemon_holds_its_links() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The key of the compiled code comes on the standard input, from a file of root (ADR 0086). Only
+/// root can make one; the daemon runs as another user. CI runs it with `sudo`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs root and Landlock: sudo <this binary> --ignored --exact the_key_comes_from_a_file_of_root"]
+async fn the_key_comes_from_a_file_of_root() {
+    use std::os::unix::fs::{chown, PermissionsExt};
+    use std::os::unix::process::CommandExt;
+    let id = |name| std::env::var(name).map_or(1000, |v| v.parse().unwrap());
+    // who can come to the binary that cargo built
+    let (user, group): (u32, u32) = (id("SUDO_UID"), id("SUDO_GID"));
+    let root = std::process::Command::new("id").arg("-u").output().unwrap();
+    assert_eq!(root.stdout, b"0\n", "run it as root");
+    assert_ne!(user, 0, "SUDO_UID is root");
+    assert_ne!(host_level(), Level::None, "the kernel has no Landlock");
+    let key = temp_dir("isolation-key");
+    std::fs::write(&key, format!("wyrm-wasm-cache-key/1\n{}", "k".repeat(32))).unwrap();
+    // the owner of the file, the section, and whether there is a cache
+    for (owner, section, kept) in [(0, CACHE, true), (user, CACHE, false), (0, "", false)] {
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        chown(&key, Some(owner), None).unwrap();
+        let base = temp_dir(&format!("isolation-key-{owner}"));
+        let text = format!(
+            r#"{{ site: "{SITE}", data_dir: "{}", {}
+                  listen: ["tcp/127.0.0.1:{}", "tls/127.0.0.1:{}"] }}"#,
+            base.join("data").display(),
+            seeded(&base, section),
+            free_port(),
+            free_port()
+        );
+        let config = base.join("wyrmd.json5");
+        std::fs::write(&config, text).unwrap();
+        chown(&base, Some(user), Some(group)).unwrap();
+        let daemon = std::process::Command::new(env!("CARGO_BIN_EXE_wyrmd"))
+            .arg("-c")
+            .arg(&config)
+            .stdin(std::fs::File::open(&key).unwrap())
+            .uid(user)
+            .gid(group)
+            .spawn()
+            .map(Running)
+            .unwrap();
+        let pid = base.join("data/links/probe/data/pid");
+        eventually("the probe runs", 60, || async {
+            pid.exists().then_some(())
+        })
+        .await;
+        assert_eq!(
+            base.join("data/wasm-cache").exists(),
+            kept,
+            "owner {owner}, {section}"
+        );
+        // the broker has it no more, so nobody comes to it through the broker
+        let fds = PathBuf::from(format!("/proc/{}/fd", daemon.0.id()));
+        let stdin = std::fs::read_link(fds.join("0")).expect("needs CAP_SYS_PTRACE");
+        assert_eq!(stdin, Path::new("/dev/null"));
+        let mut open = std::fs::read_dir(&fds).unwrap().flatten();
+        let left = open.any(|e| std::fs::read_link(e.path()).is_ok_and(|p| p == key));
+        assert!(!left, "the file is still open");
+        drop(daemon);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    std::fs::remove_file(&key).unwrap();
+}
+
 /// The control: with the switch off the same program reads the broker's key. Without it a
 /// probe that fails for another reason would pass the test above.
 #[tokio::test(flavor = "multi_thread")]
 async fn with_the_switch_off_it_reads_the_key() {
+    let _alone = ALONE.lock().await;
     let base = temp_dir("isolation-off");
-    let env = broker(&base, r#"link_isolation: { mode: "off" }"#).await;
+    let env = broker(
+        &base,
+        &format!(r#"{CACHE} link_isolation: {{ mode: "off" }}"#),
+    )
+    .await;
     state(&env, "probe", "connected").await;
     let meta = isolation(&env, "probe", Level::None).await;
     let why = format!("{:?}", attr(&meta, "reason"));
     assert!(why.contains("mode is off"), "{why}");
     let asks = Asks::new(&base);
+    // nothing that the broker would run is kept beside such a link
+    assert!(!asks.root.join("wasm-cache").exists());
     let said = asks
         .does("probe", &[("read", "secrets.key"), ("read", "pki/ca.key")])
         .await;
@@ -354,11 +456,12 @@ async fn with_the_switch_off_it_reads_the_key() {
 /// why; the broker runs, and so does its other link where the kernel can hold it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_required_level_holds_the_link_not_the_broker() {
+    let _alone = ALONE.lock().await;
     let level = host_level();
     let base = temp_dir("isolation-required");
     std::fs::create_dir_all(&base).unwrap();
     let extra = format!(
-        r#"link_isolation: {{ mode: "required", extra: {{ probe: ["{}"] }} }}"#,
+        r#"{CACHE} link_isolation: {{ mode: "required", extra: {{ probe: ["{}"] }} }}"#,
         base.display()
     );
     let env = broker(&base, &extra).await;
@@ -393,6 +496,72 @@ async fn a_required_level_holds_the_link_not_the_broker() {
     let env = broker(&base, &extra).await;
     state(&env, "probe", "connected").await;
     isolation(&env, "probe", Level::None).await;
+    assert!(!base.join("data/wasm-cache").exists());
+    env.stop().await;
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The compiled code of a component (ADR 0086): kept by the first start, used by the second,
+/// gone with its package.
+#[tokio::test(flavor = "multi_thread")]
+async fn compiled_code_is_kept_between_starts() {
+    let _alone = ALONE.lock().await;
+    use std::os::unix::fs::MetadataExt;
+    let level = host_level();
+    let base = temp_dir("isolation-code");
+    let dir = base.join("data/wasm-cache");
+    let kept = || -> Vec<PathBuf> {
+        let all = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+        all.map(|e| e.path()).collect()
+    };
+    let one = || async {
+        match kept().as_slice() {
+            [one] => std::fs::metadata(one).ok().map(|m| (one.clone(), m.ino())),
+            _ => None,
+        }
+    };
+    let env = broker(&base, CACHE).await;
+    let links = format!("wy/{SITE}/sys/links");
+    let args = Value::Map(
+        [
+            ("name".to_owned(), Value::from("w1")),
+            ("wasm".to_owned(), Value::Bytes(guests::tcp_ping())),
+        ]
+        .into(),
+    );
+    let c = env.client().await;
+    c.invoke_one(&links, "install_wasm", args).await.unwrap();
+    state(&env, "w1", "connected").await;
+    if level == Level::None {
+        assert!(!dir.exists());
+        env.stop().await;
+        let _ = std::fs::remove_dir_all(&base);
+        return;
+    }
+    let first = eventually("the code is kept", 20, one).await;
+    env.stop().await;
+
+    let env = broker(&base, CACHE).await;
+    state(&env, "w1", "connected").await;
+    // compiled again it would be a new file, written behind the start
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(one().await, Some(first));
+
+    let c = env.client().await;
+    let none = || Value::Map(Default::default());
+    c.invoke_one(&format!("{links}/w1"), "remove", none())
+        .await
+        .unwrap();
+    let package = format!("wy/{SITE}/sys/packages/w1");
+    eventually("the package is removed", 20, || async {
+        let c = client_now(&env).await?;
+        c.invoke_one(&package, "remove", none()).await.ok()
+    })
+    .await;
+    eventually("its code is removed", 20, || async {
+        kept().is_empty().then_some(())
+    })
+    .await;
     env.stop().await;
     let _ = std::fs::remove_dir_all(&base);
 }
