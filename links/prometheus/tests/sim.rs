@@ -459,16 +459,13 @@ async fn disconnect_fails_the_connection_and_reconnects() {
     let h = H::start(simple(addr.port(), &[])).await;
     wait("good value", || good(&h, "c1/d1/t").is_some()).await;
     exporter(&e).fail = Fail::Disconnect;
-    wait("connection failed", || {
-        state(&h, "c1").as_deref() == Some("failed")
-    })
-    .await;
-    assert!(error(&h, "c1").is_some());
-    wait("device stopped by parent", || {
+    h.wait_failed("c1", "").await;
+    // the points follow the state of their device
+    wait("device stopped by parent, its point bad", || {
         state(&h, "c1/d1").as_deref() == Some("stopped_by_parent")
+            && quality(&h, "c1/d1/t") == Some(Quality::Bad)
     })
     .await;
-    assert_eq!(quality(&h, "c1/d1/t"), Some(Quality::Bad));
     exporter(&e).fail = Fail::None;
     wait("reconnected", || {
         state(&h, "c1").as_deref() == Some("connected") && good(&h, "c1/d1/t").is_some()
