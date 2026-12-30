@@ -76,7 +76,9 @@ pub fn serial_path_ok(p: &str) -> bool {
                 .strip_prefix("tty.")
                 .or_else(|| rest.strip_prefix("cu."));
             // the links of Raspberry Pi OS to the UART of the pin header and the other one
-            let alias = matches!(rest, "serial0" | "serial1");
+            let alias = rest
+                .strip_prefix("serial")
+                .is_some_and(|n| matches!(n.as_bytes(), [b'0' | b'1']));
             alias || numbered(rest) || named.is_some_and(name_ok)
         }
         Some(("serial", sub)) => match sub.split_once('/') {
