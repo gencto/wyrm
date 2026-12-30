@@ -78,6 +78,13 @@ pub enum PointApplyError {
 pub enum RightsError {
     #[error("{0}")]
     Grant(#[source] LinkError),
+    /// The params of a link cannot be read, so its new network entries have no place.
+    #[error("link {link}: params: {why}; its net is left as it is")]
+    Unread {
+        link: String,
+        #[source]
+        why: wyrm_core::decode::DecodeError,
+    },
     /// A link's params with the new network entries were not encoded.
     #[error("{0}")]
     Params(#[source] LinkError),
@@ -1815,6 +1822,7 @@ impl Admin {
     ) -> Result<bool, RightsError> {
         let rights = self.rights_to_apply(links, new, app, accepted)?;
         let (mut granted, mut params_changed) = (false, false);
+        let mut unread = None;
         for (l, host, grants, net) in rights {
             if !host.is_empty() {
                 let all = l.host.clone().unwrap_or_default().with(&host);
@@ -1837,8 +1845,10 @@ impl Admin {
             }
             let stored = match StoredParams::read(&l.params) {
                 Ok(p) => p,
-                Err(e) => {
-                    warn!(link = %l.id, "params: {e}; its net is left as it is");
+                Err(why) => {
+                    // the other links get theirs
+                    let link = l.id.clone();
+                    unread.get_or_insert(RightsError::Unread { link, why });
                     continue;
                 }
             };
@@ -1866,7 +1876,10 @@ impl Admin {
             // the router ACL and every link's trust list follow
             self.ctl.schedule_reload(Rebuild::Grants, &new.name);
         }
-        Ok(params_changed)
+        match unread {
+            Some(e) => Err(e),
+            None => Ok(params_changed),
+        }
     }
 
     /// Each of `links` with its keys, read before anything stops.

@@ -860,12 +860,41 @@ async fn params_that_cannot_be_read() {
     let next = json!({ "capabilities": { "net": ["api.example:443"] }, "host": {} });
     let next = zip("relay", "1.1.0", PackageKind::Process, next, "");
     assert_eq!(
-        b.asks("links", "install_zip", as_link("r", next)).await,
+        b.asks("links", "install_zip", as_link("r", next.clone()))
+            .await,
         updates("relay 1.1.0", &["network api.example:443"])
     );
     let link = b.link_backup("r");
     let broker = b.backup(&[SectionName::Control]).await;
+
+    // accepted: the entry has no place, and the update says that it failed
+    let Value::Map(mut args) = as_link("r", next) else {
+        panic!("a map")
+    };
+    args.extend([
+        ("accept".to_owned(), Value::Bool(true)),
+        ("auto_rollback_s".to_owned(), Value::UInt(0)),
+    ]);
+    let (id, stopped) = ("r".to_owned(), true);
+    b.ctl.apply(Op::SetLinkStopped { id, stopped }).unwrap();
+    b.act("links", "install_zip", Value::Map(args))
+        .await
+        .unwrap();
+    let (version, report) = b.checked("relay").await;
+    assert_eq!(
+        (version.as_str(), report.result),
+        ("1.1.0", UpdateResult::Failed)
+    );
+    let why = "link r: params: net: expected text; its net is left as it is";
+    assert!(report.reason.contains(why), "{}", report.reason);
+
     b.ctl.apply(Op::Remove("r".into())).unwrap();
+    b.ctl.apply(Op::RemovePackage("relay".into())).unwrap();
+    std::fs::remove_dir_all(b.ctl.packages_root().join("relay")).unwrap();
+    let old = packages::unpack(&relay(1), &b.ctl.packages_root(), "zip", 1).unwrap();
+    let def = old.def.clone();
+    old.commit(&b.ctl.packages_root()).unwrap();
+    b.ctl.apply(Op::PutPackage(def)).unwrap();
     assert_eq!(
         b.asks("links", "install_backup", link).await,
         restores_link(

@@ -491,7 +491,8 @@ quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
   package's, which is then neither asked for nor given. A driver of the build asks for nothing.
 - An update whose accepted rights are not all applied is one that failed: with an automatic rollback it
   goes back, else its report is `failed` with the reason, also when each link answers. That the answer is
-  for all that the links get is checked before anything stops.
+  for all that the links get is checked before anything stops. The network entries of a link of
+  `wyrmd.json5` are not applied and do not count: the file has them.
 - `use_package` is one more path that asks. It has no variant: its text goes straight into a
   `LinkError`.
 - `Ask` needs variants for what is asked today and is not in the sketch: marked address params, marks
