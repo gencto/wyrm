@@ -680,7 +680,8 @@ async fn run(a: &Args, case: &Case, form: Form, name: &str) {
             // 20 varbinds a request, and one ping of each device in some seconds
             let due = polls * (shape.points as f64 / 20.0).ceil();
             let done = (asks.requests - asked.requests) / wall;
-            // an edge of the window cuts one poll of a device
+            // An edge of the window cuts one poll of a device. So `missed_s` stays 0 for that much, and
+            // a ping counts as a poll: compare `requests_s` of the forms for a smaller loss.
             let slack = due * f64::from(shape.poll_ms) / 1e3 / wall;
             perf.per_s(values)
                 .field(

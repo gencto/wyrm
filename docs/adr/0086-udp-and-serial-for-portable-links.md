@@ -1141,7 +1141,9 @@ of its own that is not counted: compiled in ("embedded"), as a process of its ow
 ("process"; its figures are the sum of both processes), and as a component. The process is the bench program itself, so its program pages are not
 those of a package; its anonymous memory is the fair figure. Medians of three runs, five for the memory.
 A case is links × connections × devices × points; every point is polled once a second,
-at most 20 in a request. No poll was missed in any form.
+at most 20 in a request. A poll that is missed shows in the requests that the agent got (`requests_s`). They were
+the same in the three forms, but for one row of the ARMv7 binary below. `missed_s` of the bench is coarser: it leaves
+out one poll of each device, for the edges of the window, so with 10 s it reads 0 up to a tenth of the polls.
 
 CPU, ms per second. The Mac is an M4 Max in use, the container is linux/arm64 with the static board binary
 on the same Mac:
@@ -1159,8 +1161,9 @@ In these rows nobody subscribes to the values. With a subscriber on all of them 
 5.7 / 9.5 / 10.9 (1.15), 2 000 values/s 17.9 / 25.6 / 24.4 (0.95), 100 polls/s of one value 7.0 / 20.7 / 16.4 (0.79).
 The time of one poll (a part of figure 5) was not measured: the link does not show it from outside.
 
-The ARMv7 binary was run under qemu-user only, and there without its component form: the emulator does not have the socket
-option `IP_MULTICAST_ALL`, which the host sets on every socket of a component. A Linux kernel has it.
+Under qemu-user the ARMv7 binary runs without its component form: the emulator does not have the socket
+option `IP_MULTICAST_ALL`, which the host sets on every socket of a component. A Linux kernel has it, and on the
+board all three forms ran.
 
 An earlier run in the container on the busier machine gave 1.24, 1.07, 1.04, 1.18, 0.91 and 0.96. Single
 rows are uncertain by a quarter. Many connections with little to do each are the dearest shape of the component: each one has a
@@ -1191,11 +1194,11 @@ Memory at rest, `smaps_rollup`, in the container, MiB, 50 points for each connec
 | 2 × 1, two components | 11.1 / 3.5 | 10.5 / 8.1 | 23.5 / 10.0 |
 | 4 × 1, four components | 12.7 / 5.1 | 16.8 / 14.6 | 29.7 / 16.2 |
 
-| Gate, decided on 2026-12-29 | Reading here (a board decides) |
+| Gate, decided on 2026-12-29 | Reading here (the board is below) |
 |---|---|
-| CPU at most 1.5 times the process form | Holds here: 0.73 to 1.37, and 0.79 to 1.15 with a subscriber. The case of 20 agents (1.35 and 1.37) is within the noise of the gate, so the Pi 4B decides |
+| CPU at most 1.5 times the process form | Holds here: 0.73 to 1.37, and 0.79 to 1.15 with a subscriber. The case of 20 agents (1.35 and 1.37) is within the noise of the gate |
 | At most 2 MiB for a link with a component of its own | **Not met.** A further link with its own component costs 3.1 to 3.7 MiB, all of it anonymous. As a process it costs 3.2 (anonymous), compiled in 0.8 |
-| First value at most 5 s later than the process form | Holds here (0.4 and 2.1 s). A slower core compiles longer, so the Pi 4B may come near the bound |
+| First value at most 5 s later than the process form | Holds here (0.4 and 2.1 s). A slower core compiles longer |
 | No poll missed | Holds |
 
 So for SNMP the component takes no less memory than a process. `mockdev` cost 1.9 MiB for the same
@@ -1207,3 +1210,64 @@ same package, which shares the compiled code.
 with `cargo build --release -p wyrm-link-snmp --lib --no-default-features --features wasm --target
 wasm32-unknown-unknown`. Stop the broker and run `./snmp_forms --component wyrm_link_snmp.wasm`.
 `--only <word>` takes a part of the cases (`cpu/`, `memory/`, `set/`, `start/`), `--runs` and `--secs` their number and length.
+
+**Raspberry Pi 4B, 64-bit** (Cortex-A72, broker stopped, the whole default run, medians of three, binaries of commit
+f6d90054; what changed after it is in `describe` and in the actions of the broker, not in a poll):
+
+| CPU, ms per second | Embedded | Process | Component | Component / process |
+|---|---|---|---|---|
+| 1×1×5×100, 500 values/s | 14.7 | 29.7 | 22.9 | 0.77 |
+| 1×1×10×100, 1 000 values/s | 26.7 | 53.5 | 41.1 | 0.77 |
+| 1×1×20×100, 2 000 values/s | 51.1 | 104.5 | 77.6 | 0.74 |
+| 1×20×1×100, 20 agents | 55.3 | 89.1 | 77.8 | 0.87 |
+| 1×1×100×1, 100 polls/s of one value | 15.5 | 40.8 | 37.9 | 0.93 |
+| SNMPv3, 1×1×20×100 | 60.9 | 121.1 | 92.6 | 0.76 |
+
+With a subscriber on all values: 0.78 (500 values/s), 0.82 (2 000 values/s) and 0.99 (100 polls/s of one value).
+
+| Figure | Embedded | Process | Component |
+|---|---|---|---|
+| `~set` p50, ms | 2.8 | 4.0 | 3.8 |
+| `~set` p99, ms | 32.8 | 24.0 | 27.7 |
+| First value after the start, ms | 28 | 52 | 3 880 |
+| The same with SNMPv3, ms | 59 | 82 | 3 928 |
+| First value, tree of 10 000 points, ms | 4 553 | 4 791 | 9 218 |
+| Peak resident memory of that start, MiB | 150 | 185 | 183 |
+
+| Memory at rest, links × connections, MiB | Embedded: private / anonymous | Process | Component |
+|---|---|---|---|
+| no link | 6.6 / 1.1 | 6.6 / 1.1 | 6.6 / 1.1 |
+| 1 × 1 | 9.5 / 2.3 | 6.4 / 4.5 | 18.2 / 6.1 |
+| 1 × 4 | 12.2 / 5.1 | 9.3 / 7.4 | 21.7 / 9.5 |
+| 1 × 10 | 17.1 / 9.9 | 14.5 / 12.6 | 28.3 / 16.2 |
+| 2 × 1, two components | 10.4 / 3.2 | 7.7 / 7.5 | 21.9 / 9.8 |
+| 4 × 1, four components | 12.1 / 4.9 | 13.6 / 13.4 | 28.1 / 15.9 |
+
+**Raspberry Pi 4B, the ARMv7 binary** (the same core in 32-bit mode, where the component runs in the interpreter):
+
+| Figure | Embedded | Process | Component | Component / process |
+|---|---|---|---|---|
+| CPU, 500 values/s, ms per second | 20.1 | 37.3 | 152.8 | 4.1 |
+| CPU, 1 000 values/s | 37.5 | 68.5 | 295.2 | 4.3 |
+| CPU, 2 000 values/s | 71.7 | 135.5 | 577.0 | 4.3 |
+| CPU, 20 agents | 77.2 | 108.1 | 588.9 | 5.4 |
+| CPU, 100 polls/s of one value | 18.6 | 46.0 | 135.0 | 2.9 |
+| CPU, SNMPv3, 2 000 values/s | 82.1 | 150.0 | 991.8 | 6.6 |
+| `~set` p50, ms | 3.9 | 4.8 | 10.5 | 2.2 |
+| `~set` p99, ms | 51.0 | 20.3 | 290.4 | 14.3 |
+| First value after the start, ms | 32 | 61 | 4 630 | |
+| The same with SNMPv3, ms | 147 | 176 | 6 969 | |
+| First value, tree of 10 000 points, ms | 5 071 | 5 293 | 31 655 | |
+| Anonymous memory, 1 × 1 and 4 × 1, MiB | 1.1, 2.5 | 2.1, 6.7 | 4.4, 12.5 | |
+
+In the row with SNMPv3 the thread of the connection was full, and the component fell behind: the agent got 91.5
+requests a second, and 102 from the other forms.
+
+| Gate, decided on 2026-12-29 | Reading on the Pi 4B, 64-bit |
+|---|---|
+| CPU at most 1.5 times the process form | **Holds**: 0.74 to 0.99. The component costs less than the process in each case |
+| At most 2 MiB for a link with a component of its own | **Not met**: 3.3 to 3.7 MiB for a further link, private and anonymous alike. As a process it costs 3.0 (anonymous), compiled in 0.9 |
+| First value at most 5 s later than the process form | **Holds**: 3.8 s. With 10 000 points it is 4.4 s, near the bound |
+| No poll missed | **Holds**: the same requests in the three forms |
+
+The ARMv7 figures confirm the decision that ARMv7 boards keep the process package.
