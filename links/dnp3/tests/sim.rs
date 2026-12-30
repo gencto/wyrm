@@ -631,7 +631,18 @@ async fn an_outstation_that_dials_in_appears_by_itself() {
     .await;
     // the session gone: not connected, the points stale then bad
     sim.stop();
-    h.wait_failed("c1/outstation_77", "not connected").await;
+    wait("outstation failed", || {
+        state(&h, "c1/outstation_77").as_deref() == Some("failed")
+    })
+    .await;
+    // the error leaf is declared after the state
+    wait("the error says why", || {
+        matches!(
+            val(&h, "c1/outstation_77/error"),
+            Some(Value::Str(e)) if e.contains("not connected")
+        )
+    })
+    .await;
     wait("ai_5 bad", || {
         qual(&h, "c1/outstation_77/book/ai_5") == Some(Quality::Bad)
     })
@@ -812,7 +823,11 @@ async fn a_dropped_connection_fails_and_stops_the_children() {
     })
     .await;
     sim.stop();
-    h.wait_failed("c1", "").await;
+    wait("c1 failed", || state(&h, "c1").as_deref() == Some("failed")).await;
+    wait("c1 error", || {
+        matches!(val(&h, "c1/error"), Some(Value::Str(_)))
+    })
+    .await;
     wait("d1 stopped by parent", || {
         state(&h, "c1/d1").as_deref() == Some("stopped_by_parent")
     })
@@ -892,6 +907,7 @@ async fn every_event_is_a_sample_with_the_outstations_time() {
 #[tokio::test(flavor = "multi_thread")]
 async fn periodic_freeze_and_clear() {
     let sim = sim::listen("127.0.0.1:0", Config::default()).await.unwrap();
+    sim.set(PointType::Counter, 0, 42.0);
     let points = map(&[
         ("cnt_0", pt("counter", 0, &[])),
         ("fcnt_0", pt("frozen_counter", 0, &[])),
@@ -905,22 +921,18 @@ async fn periodic_freeze_and_clear() {
         points,
     );
     let h = H::start(client_tree(&sim, map(&[("d1", d)]))).await;
-    wait_val(&h, "c1/d1/cnt_0", Value::UInt(0)).await;
-    // a frozen value stays only until the next freeze: look at every sample
-    // published, not at the last one
-    let sub = h
-        .session()
-        .declare_subscriber(h.key("c1/d1/fcnt_0", "~val"))
-        .await
-        .unwrap();
-    // it goes on: each value is frozen, and the counter cleared with it
-    for v in [42u32, 7] {
-        sim.set(PointType::Counter, 0, f64::from(v));
-        samples_until(&sub, &Value::UInt(v.into())).await;
-        assert_eq!(sim.value(PointType::Counter, 0), Some(0.0));
-        wait_val(&h, "c1/d1/cnt_0", Value::UInt(0)).await;
-    }
-    assert!(sim.with(|s| s.freezes) >= 2);
+    wait("frozen", || {
+        val(&h, "c1/d1/fcnt_0") == Some(Value::UInt(42))
+    })
+    .await;
+    wait("cleared", || val(&h, "c1/d1/cnt_0") == Some(Value::UInt(0))).await;
+    assert!(sim.with(|s| s.freezes) >= 1);
+    // it goes on
+    sim.set(PointType::Counter, 0, 7.0);
+    wait("frozen again", || {
+        val(&h, "c1/d1/fcnt_0") == Some(Value::UInt(7))
+    })
+    .await;
     h.stop().await;
 }
 

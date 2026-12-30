@@ -11,15 +11,12 @@
 )]
 
 use crate::ctx::LinkCtx;
-use crate::driver::framework::{ERROR, STATUS};
-use crate::driver::NodeState;
 use crate::link::Link;
 use crate::runtime::{self, LinkConfig, LinkHandle};
 use ed25519_dalek::{Signer, SigningKey};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use wyrm_core::codec::{from_slice, to_vec};
-use wyrm_core::decode::borrowed::{text, uint};
 use wyrm_core::keyspace::{self, SUFFIX_META};
 use wyrm_core::ptok::{Grant, PtokClaims, PTOK_VERSION};
 use wyrm_core::{Attachment, NodeMeta, Perm, SetRequest, Value};
@@ -275,29 +272,6 @@ impl<L: Link> TestHarness<L> {
             att,
         )
         .await
-    }
-
-    /// Wait until the connection or device `base` is `Failed` with an error
-    /// that contains `why`, and give the error. The driver framework
-    /// publishes the state first and declares the `error` leaf after it, so
-    /// a test that saw `Failed` cannot read the error at once.
-    pub async fn wait_failed(&self, base: &str, why: &str) -> String {
-        // Generous: the workspace suite runs many sessions in parallel.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-        let last = |leaf: &str| self.ctx().last(&format!("{base}/{leaf}")).map(|s| s.v);
-        loop {
-            let (state, error) = (last(STATUS), last(ERROR));
-            let failed = state.as_ref().and_then(uint) == Some(NodeState::Failed as u64);
-            match error.as_ref().and_then(text) {
-                Some(e) if failed && e.contains(why) => return e.to_owned(),
-                _ => {}
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "timeout: {base} is not failed with {why:?}: status {state:?}, error {error:?}"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
     }
 
     pub async fn stop(mut self) {

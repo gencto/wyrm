@@ -4,6 +4,7 @@
 use super::*;
 use wyrm_core::named::OrUnknown;
 use wyrm_link_sdk::official::Direction;
+use wyrm_link_sdk::package::Capabilities;
 
 /// Menu of the link install actions (DSA "Install Link ▸").
 pub(super) const INSTALL_GROUP: &str = "Install Link";
@@ -192,10 +193,7 @@ pub(super) fn install_detail(
 }
 
 /// What the package `def` with the capabilities `app` asks for beside what it asks of the host.
-pub(super) fn rights_of(
-    def: &PackageDef,
-    app: Option<&wyrm_link_sdk::package::Capabilities>,
-) -> Asks {
+pub(super) fn rights_of(def: &PackageDef, app: Option<&Capabilities>) -> Asks {
     let of = Owner::Package(def.name.clone());
     let mut asks = Asks::default();
     let net = app.into_iter().flat_map(|c| &c.net);
@@ -204,6 +202,32 @@ pub(super) fn rights_of(
     asks.each(&of, ports.map(Ask::SerialPorts));
     asks.each(&of, def.requester.iter().cloned().map(Ask::Grant));
     asks
+}
+
+/// What a new link of the package `def` with the capabilities `app` is asked for.
+fn asks_of_new_link(def: &PackageDef, app: Option<&Capabilities>, trust: Trust) -> Asks {
+    let of = Owner::Package(def.name.clone());
+    let mut asks = rights_of(def, app);
+    let host = Ask::of_host(&crate::official::host_asked(def));
+    match trust {
+        Trust::Image => asks.by_image(&of, host),
+        Trust::Person | Trust::Official => asks.each(&of, host),
+    }
+    asks
+}
+
+/// With the answer `accepted` a new link of `def` gets its rights, and `host`.
+fn given_to_new_link(
+    accepted: &Accepted,
+    def: &PackageDef,
+    app: Option<&Capabilities>,
+    host: &HostGrants,
+) -> Result<HostAsk, LinkError> {
+    let of = Owner::Package(def.name.clone());
+    for r in rights_of(def, app).rows() {
+        accepted.covers(&of, r.asks())?;
+    }
+    Ok(HostAsk::Given(accepted.gives(&of, host.clone())?))
 }
 
 /// The asks of an install in words: those of the new link by themselves, those of a link that
@@ -578,11 +602,7 @@ impl Admin {
             true => None,
             false => {
                 let of = Owner::Package(def.name.clone());
-                let mut asks = rights_of(&def, app.as_ref());
-                // the person who made the image chose what its packages reach on the host
-                if trust != Trust::Image {
-                    asks.each(&of, Ask::of_host(&crate::official::host_asked(&def)));
-                }
+                let mut asks = asks_of_new_link(&def, app.as_ref(), trust);
                 // one answer for the new link and for those that change with it
                 if let Some(c) = &change {
                     asks.append(c.asks.clone());
@@ -653,9 +673,9 @@ impl Admin {
                 // points come from its own Add actions (ADR 0012).
                 PackageKind::Wasm => (Mode::Embedded, params),
             };
-            // shown above, or the image's
             let host = crate::official::host_asked(&def);
-            let given = HostAsk::Given(accepted.gives(host.clone()));
+            let given = given_to_new_link(&accepted, &def, app.as_ref(), &host)
+                .map_err(InstallError::Link)?;
             self.install_link(link.to_owned(), driver, Some(mode), params, given, sub)
                 .await
                 .map_err(InstallError::Link)?;
