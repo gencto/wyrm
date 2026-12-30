@@ -436,12 +436,12 @@ mod tests {
     fn install(
         admin: &Admin,
     ) -> impl std::future::Future<Output = wyrm_link_sdk::Result<Option<Value>>> + '_ {
-        admin.install_link(
+        admin.install_by_driver(
             "far".into(),
             "device".into(),
             Some(Mode::External),
-            Value::Map(Default::default()),
-            HostAsk::Person { accept: false },
+            BTreeMap::new(),
+            false,
             "t",
         )
     }
@@ -707,6 +707,78 @@ mod tests {
             .apply_rights(links, &to, None, &accepted, "t")
             .unwrap();
         assert_eq!(has(), 1);
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// An update whose answer is not for all that its links get changes nothing. One that does not
+    /// give them all of it, although it was accepted, ends as one that failed, also when no link
+    /// is missed: back on the old version, or on the new one with the reason in the report.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_update_that_does_not_give_the_accepted_rights_fails() {
+        let gate = gate();
+        let (ctl, _asks) = control_asking("update-rights", Arc::new(Slow(gate.clone())));
+        let b = attached_to(ctl, gate, Vec::new()).await;
+        let admin = b.admin();
+        let zip = |version: &str| {
+            let none = serde_json::json!({ "host": {} });
+            super::super::asks::zip("acme", version, PackageKind::Process, none, "")
+        };
+        let opts = || UpdateOpts::default();
+        let source = PackageSource::person("zip");
+        admin
+            .install_package("a", zip("1.0.0"), source, "t", opts())
+            .await
+            .unwrap();
+        // the check expects no answer of it
+        let (id, stopped) = ("a".to_owned(), true);
+        b.ctl.apply(Op::SetLinkStopped { id, stopped }).unwrap();
+        let unpacked = |version: &str, path: &str| {
+            let mut u = packages::unpack(&zip(version), &b.ctl.packages_root(), "zip", 1).unwrap();
+            u.def.requester = vec![crate::registry::LinkGrant::new(path, Perm::Read)];
+            u
+        };
+        let package = || b.ctl.registry().packages["acme"].clone();
+
+        let new = unpacked("2.0.0", "wy/{site}/downstream/plc");
+        let change = updates::Change {
+            links: updates::links_of(&b.ctl, "acme"),
+            asks: Asks::default(),
+        };
+        let claim = b.ctl.claim_package("acme").unwrap();
+        let old = package();
+        let e = admin.update_package(&old, new, change, opts(), "t", claim);
+        let e = e.await.unwrap_err().to_string();
+        assert!(e.contains("nothing is given"), "{e}");
+        assert_eq!(package(), old);
+
+        for (version, back_s) in [("2.0.0", 0), ("3.0.0", 1)] {
+            let old = package();
+            // the registry takes no grant like this
+            let new = unpacked(version, "sys/x");
+            let marks = super::super::params_reach::Marks::default();
+            let change = admin.change_to(&old, &new, marks).await.unwrap();
+            let opts = UpdateOpts {
+                accept: true,
+                auto_rollback_s: back_s,
+                ..opts()
+            };
+            let claim = b.ctl.claim_package("acme").unwrap();
+            let said = admin.update_package(&old, new, change, opts, "t", claim);
+            let said = said.await.unwrap();
+            let why = "the accepted rights were not all applied";
+            assert!(said.contains(why), "{said}");
+            b.until("the check has ended", |b| !b.ctl.package_updating("acme"))
+                .await;
+            let now = package();
+            let report = now.last_update.unwrap();
+            assert!(report.reason.starts_with(why), "{}", report.reason);
+            let (end, on) = match back_s {
+                0 => (crate::registry::UpdateResult::Failed, version),
+                _ => (crate::registry::UpdateResult::RolledBack, "2.0.0"),
+            };
+            assert_eq!((report.result, now.version.as_str()), (end, on));
+        }
         b.at.stop().await;
         b.session.close().await.unwrap();
     }

@@ -1599,9 +1599,9 @@ impl Admin {
             .install_link(
                 id.to_owned(),
                 r.def.driver.clone(),
-                Some(r.def.mode),
+                r.def.mode,
                 params,
-                HostAsk::Given(given),
+                given,
                 sub,
             )
             .await

@@ -485,6 +485,13 @@ quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
   `Asks::by_image` puts them in without a question.
 - A new link of a driver component is asked for the marked params of the component, in the row that an
   update has for new ones.
+- A new link by the name of its driver (`links ▸ install`, `upstream ▸ add_output`) on an installed
+  package has the asks of a new link that comes with the package (`asks_of_new_link`), and gets what they
+  name: the network list and the grants too. A `net` among the params of the person takes the place of the
+  package's, which is then neither asked for nor given. A driver of the build asks for nothing.
+- An update whose accepted rights are not all applied is one that failed: with an automatic rollback it
+  goes back, else its report is `failed` with the reason, also when each link answers. That the answer is
+  for all that the links get is checked before anything stops.
 - `use_package` is one more path that asks. It has no variant: its text goes straight into a
   `LinkError`.
 - `Ask` needs variants for what is asked today and is not in the sketch: marked address params, marks

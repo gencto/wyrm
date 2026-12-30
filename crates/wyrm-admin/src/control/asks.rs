@@ -329,6 +329,14 @@ fn installs(package: &str, asks: &[&str]) -> String {
     )
 }
 
+fn installs_by_driver(package: &str, asks: &[&str]) -> String {
+    format!(
+        "package {package} asks for: {}. Nothing is installed: read it, then install again with \
+         Accept Requested Rights",
+        asks.join("; ")
+    )
+}
+
 fn updates(package: &str, asks: &[&str]) -> String {
     format!(
         "{package} asks for more than its links have: {}. Nothing is installed: read them, then \
@@ -504,19 +512,129 @@ async fn a_package_and_its_link_installed_updated_and_restored() {
     assert!(b.state() == before);
 }
 
-/// `links ▸ install` of a driver whose package is here: what the package needs of the host.
+/// A new link by the name of its driver on a package that is here: the asks of a link that comes
+/// with an install of the package, and with `accept` it has what they name.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_driver_by_the_name_of_its_package() {
     let here = Here::new("asks-driver");
+    here.package(&relay(2));
+    here.package(&probe("1.0.0", "host"));
     let host = json!({ "host": { "serial_ports": true, "listen": true } });
-    here.package(&zip("ports", "1.0.0", PackageKind::Process, host, ""));
+    let mut project = here.package(&zip("modbus", "1.0.0", PackageKind::Process, host, ""));
+    project.official = true;
+    here.ctl.apply(Op::PutPackage(project)).unwrap();
     let b = here.start().await;
-    let args = map(&[("id", "p".into()), ("driver", "pkg:ports".into())]);
+    let net = "network api.example:443, udp:bind:162, udp:10.0.0.0/8:161";
+    let other = [
+        "2 serial ports",
+        "write on wy/{site}/downstream/plc",
+        "read on wy/{site}/downstream/meter",
+        "serial ports of this host",
+        "binding a TCP port",
+        "reading and writing the directories in dirs",
+    ];
+    let own = map(&[("net", "own.example:1".into()), ("dirs", "".into())]);
+    for (id, driver, params, asks) in [
+        ("r", "pkg:relay", map(&[]), [&[net][..], &other].concat()),
+        // the addresses of the person, and none of the package
+        ("o", "pkg:relay", own, other.to_vec()),
+        (
+            "p",
+            "pkg:probe",
+            map(&[]),
+            vec!["it may send to the address that a person enters in host"],
+        ),
+        // a driver that this build does not have, on its package from the project
+        (
+            "m",
+            "modbus",
+            map(&[]),
+            vec!["serial ports of this host", "binding a TCP port"],
+        ),
+    ] {
+        let args = |accept: bool| {
+            map(&[
+                ("id", id.into()),
+                ("driver", driver.into()),
+                ("params", params.clone()),
+                ("accept", accept.into()),
+            ])
+        };
+        let package = driver.trim_start_matches("pkg:");
+        assert_eq!(
+            b.asks("links", "install", args(false)).await,
+            installs_by_driver(package, &asks)
+        );
+        b.act("links", "install", args(true)).await.unwrap();
+    }
+    let (links, packages) = b.state();
+    for (id, net) in [
+        ("r", "api.example:443,udp:bind:162,udp:10.0.0.0/8:161"),
+        ("o", "own.example:1"),
+    ] {
+        let l = &links[id];
+        let Value::Map(params) = decode_params(&l.params) else {
+            panic!("a map")
+        };
+        assert_eq!(params["net"], Value::from(net), "{id}");
+        let mut grants = l.grants.clone();
+        grants.sort_by(|a, b| a.path.cmp(&b.path));
+        let both = [grant("meter", Perm::Read), grant("plc", Perm::Write)];
+        assert_eq!(grants, both, "{id}");
+        let host = crate::official::host_asked(&packages["relay"]);
+        assert_eq!(l.host, Some(host), "{id}");
+    }
+    let m = links["m"].host.clone().unwrap();
+    assert!(m.serial_ports && m.listen);
+
+    // a driver of the build
+    let args = map(&[("id", "w".into()), ("driver", "wasm".into())]);
+    b.act("links", "install", args).await.unwrap();
+}
+
+/// `upstream ▸ add_output` of a driver on a package: the same asks, also when it is not known
+/// which params hold an address.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_output_by_the_name_of_its_package() {
+    let here = Here::new("asks-output");
+    here.package(&zip(
+        "uplink-mqtt",
+        "1.0.0",
+        PackageKind::Wasm,
+        json!({ "capabilities": { "net": ["broker.example:8883"] } }),
+        "marks:unread",
+    ));
+    let b = here.start().await;
+    let args = |accept: bool| {
+        map(&[
+            ("name", "up".into()),
+            ("driver", "pkg:uplink-mqtt".into()),
+            ("accept", accept.into()),
+        ])
+    };
     assert_eq!(
-        b.asks("links", "install", args).await,
-        "package ports asks for: serial ports of this host; binding a TCP port. Nothing is \
-         installed: read it, then install again with Accept Requested Rights"
+        b.asks("upstream", "add_output", args(false)).await,
+        installs_by_driver("uplink-mqtt", &["network broker.example:8883", UNREAD])
     );
+    b.act("upstream", "add_output", args(true)).await.unwrap();
+    assert!(b.state().0.contains_key("up"));
+}
+
+/// The manifest of a package cannot be read, so nobody knows what it asks for: no link is made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_driver_whose_package_has_no_manifest() {
+    let here = Here::new("asks-driver-manifest");
+    let p = here.package(&relay(1));
+    let dir = packages::dir(&here.ctl.packages_root(), &p);
+    std::fs::remove_file(dir.join(packages::MANIFEST)).unwrap();
+    let b = here.start().await;
+    let args = map(&[
+        ("id", "r".into()),
+        ("driver", "pkg:relay".into()),
+        ("accept", Value::Bool(true)),
+    ]);
+    let said = b.asks("links", "install", args).await;
+    assert_eq!(said, "package relay: no manifest");
 }
 
 /// The addresses in the connections of a driver component: by themselves when the component here
@@ -595,6 +713,53 @@ async fn other_code_in_the_backup_of_a_link() {
     }
     // the same component asks for nothing
     b.act("links", "install_backup", to("y")).await.unwrap();
+}
+
+/// A backup puts a component that the link runs in another place too: into a connection that had
+/// none, or as the link's own code. A connection that is new here is no other code.
+#[test]
+fn a_component_in_a_place_that_had_none_is_other_code() {
+    let reach = |own: Option<&str>, connections: &[(&str, &str)]| {
+        let of = |code: &str| match code {
+            "" => map(&[("net", "one:1".into())]),
+            c => map(&[("component", c.into())]),
+        };
+        let all: Vec<_> = connections.iter().map(|(n, c)| (*n, of(c))).collect();
+        let mut params = vec![("connections", map(&all))];
+        params.extend(own.map(|c| ("component", c.into())));
+        let def = LinkDef {
+            id: "w".into(),
+            driver: "wasm".into(),
+            mode: Mode::Embedded,
+            params: encode_params(&map(&params)).unwrap(),
+            token_hash: String::new(),
+            rev: 1,
+            origin: Origin::Runtime,
+            created: 1,
+            display: None,
+            granted: None,
+            log_level: None,
+            grants: Vec::new(),
+            host: None,
+        };
+        let known = params_reach::Known {
+            drivers: &["wasm"],
+            typed: &|_, _| Typed::Nothing,
+        };
+        params_reach::ParamsReach::of(&def, known).unwrap()
+    };
+    let old = reach(Some("first"), &[("a", "second"), ("b", "")]);
+    for (own, connections, other) in [
+        (Some("first"), &[("a", "second"), ("b", "")][..], false),
+        (Some("first"), &[("a", "second"), ("b", "first")], true),
+        (Some("second"), &[("a", "second"), ("b", "")], true),
+        (Some("first"), &[("a", "second"), ("c", "first")], false),
+        // code that goes is none that comes
+        (None, &[("a", "")], false),
+    ] {
+        let new = reach(own, connections);
+        assert_eq!(new.runs_other_than(&old), other, "{own:?} {connections:?}");
+    }
 }
 
 /// Two components that the link runs change places in a backup: the row says what runs, and each

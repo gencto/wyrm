@@ -137,8 +137,7 @@ fn errors_read_as_before() {
     );
     said(&I::Declare(refused()), "Busy: said");
     said(&I::Link(refused()), "Busy: said");
-    said(&I::Grant(refused()), "Busy: said");
-    said(&I::Restart(refused()), "Busy: said");
+    said(&I::Rights(refused()), "Busy: said");
     said(&I::NoRepository, "no packages.repository");
     said(
         &I::RepoUnreachable(s("no route")),
