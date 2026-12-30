@@ -2530,8 +2530,11 @@ async fn a_link_goes_from_process_to_component_and_back() {
     let env = Env::start("useform", "").await;
     let c = env.client().await.with_timeout(Duration::from_secs(60));
     let zip = driver_package_with("snmp", "1.0.0", "SNMP as a process", "snmp", None);
+    // a new process link rebuilds the router, and an answer on its way then is lost
+    let watch = BrokerWatch::new(&env).await;
     let (ok, msg) = install_zip(&c, "s1", zip).await;
     assert!(ok, "{msg}");
+    watch.rebuilt("the rebuild after the install of s1").await;
     let root = format!("wy/{SITE}/downstream/s1");
     let call = |path: String, action: &'static str, args: Value| {
         let c = &c;
@@ -2591,12 +2594,13 @@ async fn a_link_goes_from_process_to_component_and_back() {
 
     let to = |p: &str| map(&[("package", p.into())]);
     // not installed, and a package of another driver; the client may still be on its way to the
-    // new router
+    // new router, which answers `busy` until all of the broker is up
     let e = eventually("the new router answers", 40, || async {
         let r = c.invoke_one(&node, "use_package", to("snmp-wasm")).await;
         let e = r.unwrap_err();
-        let lost = e.is(wyrm_core::Status::Timeout) || e.is(wyrm_core::Status::Disconnected);
-        (!lost).then_some(e)
+        use wyrm_core::Status::{Busy, Disconnected, Timeout};
+        let not_yet = [Timeout, Disconnected, Busy].into_iter().any(|s| e.is(s));
+        (!not_yet).then_some(e)
     })
     .await;
     assert!(e.to_string().contains("not installed"), "{e}");
