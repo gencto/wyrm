@@ -432,6 +432,9 @@ impl Admin {
         if ctl.cfg.operators.contains(&id) {
             return Err(LinkError::invalid_parameter("id is an operator CN"));
         }
+        if let HostAsk::Given(given) = &ask {
+            given.check(&id, &driver);
+        }
         let host = ask.decide(&driver, mode, package.as_ref())?;
         let (of, new) = (host.clone(), params.clone());
         ctl.looks(move |ctl| ctl.check_roots(&of, &new)).await??;
@@ -564,7 +567,7 @@ impl Admin {
                 if trust != Trust::Image {
                     asks.each(&of, Ask::of_host(&crate::official::host_asked(&def)));
                 }
-                let accepted = asks.answer(accept).map_err(|asks| InstallError::Asks {
+                let accepted = asks.answer(of, accept).map_err(|asks| InstallError::Asks {
                     name: def.name.clone(),
                     version: def.version.clone(),
                     asks: asks.words(),

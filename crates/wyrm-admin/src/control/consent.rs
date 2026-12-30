@@ -127,7 +127,7 @@ impl Ask {
 pub(super) enum Owner {
     Package(String),
     Link(String),
-    /// Neither: code that no link names.
+    /// Neither: code that no link names, or the whole broker.
     Nobody,
 }
 
@@ -200,25 +200,49 @@ impl Asks {
     }
 }
 
-/// Proof that the asks of an operation were answered. The steps that give rights take it. Its
-/// field is private, and [`Asks::answer`] is the only way to one.
+/// Proof that the asks of an operation were answered. Its field, the package or link of the
+/// operation, is private, and [`Asks::answer`] is the only way to one.
 #[derive(Debug)]
-pub(super) struct Accepted(());
+pub(super) struct Accepted(Owner);
 
 /// What a new link gets of the host, after an answer.
 #[derive(Debug)]
-pub(super) struct GivenHost(HostGrants);
+pub(super) struct GivenHost {
+    of: Owner,
+    host: HostGrants,
+}
 
 impl Accepted {
     /// With this answer a new link gets `host`.
     pub fn gives(&self, host: HostGrants) -> GivenHost {
-        GivenHost(host)
+        GivenHost {
+            of: self.0.clone(),
+            host,
+        }
+    }
+
+    /// A step for `of` takes the answer of an operation on `of`.
+    pub fn check(&self, of: &Owner) {
+        debug_assert_eq!(&self.0, of, "an answer for something else");
     }
 }
 
 impl GivenHost {
     pub fn into_grants(self) -> HostGrants {
-        self.0
+        self.host
+    }
+
+    /// It is for the new link `id` on `driver`: the operation was on that link or on the package
+    /// that it runs.
+    pub fn check(&self, id: &str, driver: &str) {
+        let same = match &self.of {
+            Owner::Package(name) => {
+                driver.strip_prefix(packages::DRIVER_PREFIX) == Some(name.as_str())
+            }
+            Owner::Link(link) => link == id,
+            Owner::Nobody => false,
+        };
+        debug_assert!(same, "an answer for {:?}, not for link {id}", self.of);
     }
 }
 
@@ -250,13 +274,21 @@ impl RollbackLeave {
     pub fn is_unasked(&self) -> bool {
         matches!(self, Self::DataComesBack(_))
     }
+
+    /// [`Accepted::check`] of the answer, when there is one.
+    pub fn check(&self, of: &Owner) {
+        if let Self::Answered(accepted) = self {
+            accepted.check(of);
+        }
+    }
 }
 
 impl Asks {
-    /// `Ok` when nothing is asked, with `accept` or without; else the asks that are not accepted.
-    pub fn answer(self, accept: bool) -> Result<Accepted, Asks> {
+    /// The answer to the asks of an operation on `of`: `Ok` when nothing is asked, with `accept`
+    /// or without; else the asks that are not accepted.
+    pub fn answer(self, of: Owner, accept: bool) -> Result<Accepted, Asks> {
         match accept || self.is_empty() {
-            true => Ok(Accepted(())),
+            true => Ok(Accepted(of)),
             false => Err(self),
         }
     }
@@ -266,11 +298,12 @@ impl Asks {
     /// entered under the version that is left goes with its data.
     pub fn answer_rollback(
         self,
+        of: Owner,
         by: RollbackBy,
         all_have_points: bool,
     ) -> Result<RollbackLeave, Asks> {
         let accept = by == RollbackBy::Person { accept: true };
-        self.answer(accept)
+        self.answer(of, accept)
             .map(RollbackLeave::Answered)
             .or_else(|asks| match by {
                 RollbackBy::HealthCheck if all_have_points => {
@@ -294,7 +327,7 @@ mod tests {
         };
         let person = |accept| RollbackBy::Person { accept };
         let unasked = |asks: Asks, by, points| {
-            let leave = asks.answer_rollback(by, points).ok();
+            let leave = asks.answer_rollback(Owner::Nobody, by, points).ok();
             leave.map(|l| l.is_unasked())
         };
         for points in [false, true] {
@@ -311,9 +344,27 @@ mod tests {
     #[test]
     fn what_is_not_accepted_comes_back() {
         let mut asks = Asks::default();
-        assert!(asks.clone().answer(false).is_ok());
+        assert!(asks.clone().answer(Owner::Nobody, false).is_ok());
         asks.each(&Owner::Nobody, [Ask::StoredData]);
-        assert!(asks.clone().answer(true).is_ok());
-        assert_eq!(asks.clone().answer(false).unwrap_err(), asks);
+        assert!(asks.clone().answer(Owner::Nobody, true).is_ok());
+        assert_eq!(asks.clone().answer(Owner::Nobody, false).unwrap_err(), asks);
+    }
+
+    #[test]
+    fn an_answer_is_for_the_link_or_for_its_package() {
+        let given = |of| {
+            let accepted = Asks::default().answer(of, false).unwrap();
+            accepted.gives(HostGrants::default())
+        };
+        given(Owner::Link("a".into())).check("a", "localfs");
+        given(Owner::Package("p".into())).check("b", "pkg:p");
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "an answer for something else")]
+    fn an_answer_for_another_link_is_refused() {
+        let accepted = Asks::default().answer(Owner::Link("a".into()), false);
+        accepted.unwrap().check(&Owner::Link("b".into()));
     }
 }

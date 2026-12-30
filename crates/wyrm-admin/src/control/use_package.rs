@@ -178,14 +178,16 @@ impl Admin {
             };
             asks.each(&Owner::Link(def.id.clone()), [network]);
         }
-        let accepted = asks.answer(a.accept).map_err(|asks| {
-            refused(format!(
+        let accepted = asks
+            .answer(Owner::Link(def.id.clone()), a.accept)
+            .map_err(|asks| {
+                refused(format!(
                 "package {} asks for: {}. The link stays as it is: read it, then ask again with \
                  Accept Requested Rights",
                 a.package,
                 asks.words().join("; ")
             ))
-        })?;
+            })?;
         if self.ctl.cfg.link_endpoint.is_none() && package.kind == PackageKind::Process {
             return Err(LinkError::not_supported(
                 "process mode needs a tls/ listener",
@@ -248,9 +250,10 @@ impl Admin {
         def: &LinkDef,
         package: &PackageDef,
         more: More,
-        _: &Accepted,
+        accepted: &Accepted,
         sub: &str,
     ) -> Result<(), LinkError> {
+        accepted.check(&Owner::Link(def.id.clone()));
         let params = more.params.as_ref().map(encode_params).transpose()?;
         for g in more.grants {
             if self.set_grant(&def.id, &g.path, g.perm, sub)? {

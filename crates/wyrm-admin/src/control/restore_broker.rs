@@ -1657,11 +1657,11 @@ impl Control {
         let Staging {
             data, plan, asks, ..
         } = st;
-        let accepted = asks
-            .answer(accept)
-            .map_err(|asks| BrokerRestoreError::Asks {
-                asks: in_words(&asks),
-            })?;
+        let accepted =
+            asks.answer(Owner::Nobody, accept)
+                .map_err(|asks| BrokerRestoreError::Asks {
+                    asks: in_words(&asks),
+                })?;
         // the secret store of the backup opens with the key that comes with it
         if keys && data.join(SECRETS_BIN).is_file() && data.join("secrets.key").is_file() {
             crate::secrets::SecretStore::open(&data)
@@ -1677,7 +1677,8 @@ impl Control {
 
 /// The plan makes the staged files a restore that the next start applies, with all the rights in
 /// them.
-fn write_plan(tmp: &Path, plan: &Plan, _: &Accepted) -> Result<(), BrokerRestoreError> {
+fn write_plan(tmp: &Path, plan: &Plan, accepted: &Accepted) -> Result<(), BrokerRestoreError> {
+    accepted.check(&Owner::Nobody);
     let text = serde_json::to_vec_pretty(plan).map_err(BrokerRestoreError::PlanEncode)?;
     secret::write_private(&tmp.join(PLAN), &text).map_err(|e| FileError::new(tmp, e))?;
     Ok(())

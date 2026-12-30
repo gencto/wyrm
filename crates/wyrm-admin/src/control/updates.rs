@@ -1697,9 +1697,10 @@ impl Admin {
         links: &[LinkDef],
         new: &PackageDef,
         app: Option<&Capabilities>,
-        _: &Accepted,
+        accepted: &Accepted,
         sub: &str,
     ) -> Result<bool, RightsError> {
+        accepted.check(&Owner::Package(new.name.clone()));
         let (mut granted, mut params_changed) = (false, false);
         for l in links {
             let host = self.ctl.host_missing(l, new);
@@ -1883,7 +1884,7 @@ impl Admin {
             let new = marks.beyond(&ctl.marks_here(old).await);
             asks.each(&of, new.ask());
         }
-        let accepted = asks.answer(accept).map_err(|asks| UpdateError::Asks {
+        let accepted = asks.answer(of, accept).map_err(|asks| UpdateError::Asks {
             name: name.clone(),
             version: def.version.clone(),
             // what more than one link is asked is read once
@@ -2218,19 +2219,19 @@ impl Admin {
             points.push((l.id.clone(), p.map(|p| p.id)));
         }
         let mut asks = Asks::default();
+        let of = Owner::Package(name.to_owned());
         // reading them compiles both components: only to tell them
         if !links.is_empty() && by != (RollbackBy::Person { accept: true }) {
-            let of = Owner::Package(name.to_owned());
             asks.each(&of, ctl.marks_back(&cur, &prev.def).await);
         }
         let all_have_points = points.iter().all(|(_, p)| p.is_some());
-        let leave =
-            asks.answer_rollback(by, all_have_points)
-                .map_err(|asks| RollbackError::Asks {
-                    name: name.to_owned(),
-                    prev: prev.def.version.clone(),
-                    asks: asks.words().join("; "),
-                })?;
+        let leave = asks
+            .answer_rollback(of, by, all_have_points)
+            .map_err(|asks| RollbackError::Asks {
+                name: name.to_owned(),
+                prev: prev.def.version.clone(),
+                asks: asks.words().join("; "),
+            })?;
         report.result = UpdateResult::RolledBack;
         report.reason = if restore_data {
             format!("{reason}; the links' data is restored from before the update")
@@ -2253,6 +2254,7 @@ impl Admin {
             keep_data: !restore_data,
             unasked: leave.is_unasked(),
         };
+        leave.check(&Owner::Package(pending.name.clone()));
         ctl.write_rollback(&pending)?;
         for l in &links {
             if let Err(e) = self.stop_link(&l.id, sub).await {

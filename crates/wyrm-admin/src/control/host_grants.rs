@@ -165,7 +165,7 @@ impl HostAsk {
                 let mut asks = Asks::default();
                 let more = Ask::of_host(&asked.beyond(&host_unasked(p)));
                 asks.each(&Owner::Package(p.name.clone()), more);
-                match asks.answer(accept) {
+                match asks.answer(Owner::Package(p.name.clone()), accept) {
                     Ok(_) => Ok(asked),
                     Err(asks) => Err(LinkError::invalid_parameter(format!(
                         "package {} asks for: {}. Nothing is installed: read it, then \
