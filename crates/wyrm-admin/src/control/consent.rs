@@ -230,21 +230,30 @@ pub(super) struct Accepted {
     asks: Asks,
 }
 
-/// What a new link gets of the host, after an answer.
+/// What a new link gets, after an answer.
 #[derive(Debug)]
-pub(super) struct GivenHost {
+pub(super) struct Given {
     of: Owner,
-    host: HostGrants,
+    rights: LinkRights,
+}
+
+/// What a link has: of the host, and its requester grants.
+#[derive(Debug, Default)]
+pub(super) struct LinkRights {
+    pub host: HostGrants,
+    pub grants: Vec<LinkGrant>,
 }
 
 impl Accepted {
-    /// With this answer a new link gets `host`, which is in the asks of `of`: its own, or those of
-    /// the package it runs.
-    pub fn gives(&self, of: &Owner, host: HostGrants) -> Result<GivenHost, LinkError> {
-        self.covers(of, &Ask::of_host(&host))?;
-        Ok(GivenHost {
+    /// With this answer a new link gets `rights`, which are in the asks of `of`: its own, or those
+    /// of the package it runs.
+    pub fn gives(&self, of: &Owner, rights: LinkRights) -> Result<Given, LinkError> {
+        self.covers(of, &Ask::of_host(&rights.host))?;
+        let grants: Vec<Ask> = rights.grants.iter().cloned().map(Ask::Grant).collect();
+        self.covers(of, &grants)?;
+        Ok(Given {
             of: self.of.clone(),
-            host,
+            rights,
         })
     }
 
@@ -270,9 +279,9 @@ impl Accepted {
     }
 }
 
-impl GivenHost {
-    pub fn into_grants(self) -> HostGrants {
-        self.host
+impl Given {
+    pub fn into_rights(self) -> LinkRights {
+        self.rights
     }
 
     /// It is for the new link `id` on `driver`: the operation was on that link or on the package
@@ -398,7 +407,7 @@ mod tests {
         let given = |of| {
             let accepted = Asks::default().answer(of, false).unwrap();
             accepted
-                .gives(&Owner::Nobody, HostGrants::default())
+                .gives(&Owner::Nobody, LinkRights::default())
                 .unwrap()
         };
         given(Owner::Link("a".into())).check("a", "localfs");
@@ -422,15 +431,27 @@ mod tests {
         let covers = |of, ask: &str| accepted.covers(of, &[Ask::network(ask)]).is_ok();
         assert!(covers(&a, "one:1") && covers(&a, "two:2"));
         assert!(!covers(&a, "three:3") && !covers(&b, "one:1"));
-        assert!(accepted.gives(&b, host(true, false)).is_ok());
-        assert!(accepted.gives(&p, host(false, true)).is_ok());
-        assert!(accepted.gives(&b, host(true, true)).is_err());
-        assert!(accepted.gives(&a, host(true, false)).is_err());
+        let of_host = |listen, serial_ports| LinkRights {
+            host: host(listen, serial_ports),
+            grants: Vec::new(),
+        };
+        assert!(accepted.gives(&b, of_host(true, false)).is_ok());
+        assert!(accepted.gives(&p, of_host(false, true)).is_ok());
+        assert!(accepted.gives(&b, of_host(true, true)).is_err());
+        assert!(accepted.gives(&a, of_host(true, false)).is_err());
 
         let mut only = Asks::default();
         only.by_image(&p, Ask::of_host(&host(true, false)));
         let accepted = only.answer(p.clone(), false).unwrap();
-        assert!(accepted.gives(&p, host(true, false)).is_ok());
+        assert!(accepted.gives(&p, of_host(true, false)).is_ok());
+        let more = LinkRights {
+            grants: vec![LinkGrant::new(
+                "wy/{site}/downstream/x",
+                wyrm_core::Perm::Read,
+            )],
+            ..of_host(true, false)
+        };
+        assert!(accepted.gives(&p, more).is_err());
     }
 
     #[test]

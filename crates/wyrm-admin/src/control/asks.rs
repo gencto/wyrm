@@ -584,6 +584,11 @@ async fn a_driver_by_the_name_of_its_package() {
         let host = crate::official::host_asked(&packages["relay"]);
         assert_eq!(l.host, Some(host), "{id}");
     }
+    // the limits of the package too, as with an install of it
+    let zip = packages::unpack(&relay(2), &b.ctl.packages_root(), "zip", 1).unwrap();
+    assert_eq!(decode_params(&links["r"].params), zip.link_params());
+    let zip = packages::unpack(&probe("1.0.0", "host"), &b.ctl.packages_root(), "zip", 1).unwrap();
+    assert_eq!(decode_params(&links["p"].params), zip.link_params());
     let m = links["m"].host.clone().unwrap();
     assert!(m.serial_ports && m.listen);
 
@@ -867,34 +872,18 @@ async fn params_that_cannot_be_read() {
     let link = b.link_backup("r");
     let broker = b.backup(&[SectionName::Control]).await;
 
-    // accepted: the entry has no place, and the update says that it failed
+    // accepted: the entry has no place, and nothing of the update begins
     let Value::Map(mut args) = as_link("r", next) else {
         panic!("a map")
     };
-    args.extend([
-        ("accept".to_owned(), Value::Bool(true)),
-        ("auto_rollback_s".to_owned(), Value::UInt(0)),
-    ]);
-    let (id, stopped) = ("r".to_owned(), true);
-    b.ctl.apply(Op::SetLinkStopped { id, stopped }).unwrap();
-    b.act("links", "install_zip", Value::Map(args))
-        .await
-        .unwrap();
-    let (version, report) = b.checked("relay").await;
-    assert_eq!(
-        (version.as_str(), report.result),
-        ("1.1.0", UpdateResult::Failed)
-    );
-    let why = "link r: params: net: expected text; its net is left as it is";
-    assert!(report.reason.contains(why), "{}", report.reason);
+    args.insert("accept".to_owned(), Value::Bool(true));
+    let before = b.state();
+    let said = b.act("links", "install_zip", Value::Map(args)).await;
+    let why = "link r: params: net: expected text; correct them before the update";
+    assert_eq!(said.unwrap_err(), why);
+    assert_eq!(b.state(), before);
 
     b.ctl.apply(Op::Remove("r".into())).unwrap();
-    b.ctl.apply(Op::RemovePackage("relay".into())).unwrap();
-    std::fs::remove_dir_all(b.ctl.packages_root().join("relay")).unwrap();
-    let old = packages::unpack(&relay(1), &b.ctl.packages_root(), "zip", 1).unwrap();
-    let def = old.def.clone();
-    old.commit(&b.ctl.packages_root()).unwrap();
-    b.ctl.apply(Op::PutPackage(def)).unwrap();
     assert_eq!(
         b.asks("links", "install_backup", link).await,
         restores_link(

@@ -657,18 +657,25 @@ mod tests {
 
     /// `use_package` for the link `z`, which runs until its link has stopped.
     async fn moves(b: &Bench, package: &str) -> JoinHandle<wyrm_link_sdk::Result<Option<Value>>> {
-        let (admin, package) = (b.admin(), package.to_owned());
-        let accept = true;
-        let asked = tokio::spawn(async move {
-            admin
-                .use_package("z", UsePackage { package, accept }, "t")
-                .await
-        });
-        b.until("the stop is asked", |b| {
-            b.at.embedded.state().unwanted.contains("z")
-        })
-        .await;
-        asked
+        for _ in 0..500 {
+            let (admin, package) = (b.admin(), package.to_owned());
+            let accept = true;
+            let asked = tokio::spawn(async move {
+                admin
+                    .use_package("z", UsePackage { package, accept }, "t")
+                    .await
+            });
+            let stops = |b: &Bench| b.at.embedded.state().unwanted.contains("z");
+            b.until("the stop is asked", |b| stops(b) || asked.is_finished())
+                .await;
+            if stops(b) {
+                return asked;
+            }
+            // the new router looks at the stored link
+            assert_eq!(asked.await.unwrap().unwrap_err().status, Status::Busy);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("always busy");
     }
 
     /// The steps that give a right to a link give only what the answer was for: the asks of that
@@ -1046,6 +1053,54 @@ mod tests {
         let y = b.ctl.registry().links["y"].clone();
         admin.upgrade_links(&[y], &def, false, "t").await;
         b.until("it started again", |b| b.asked().len() == 3).await;
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// A rebuild of the router waits for a person's install on a package, and none begins
+    /// meanwhile. The link has its grants from the first moment, also when it does not come up.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_rebuild_waits_for_an_install_by_driver() {
+        let (b, _asks) = two_forms("install-rebuild", "pkg:snmp-wasm", "").await;
+        b.gate.go.add_permits(1);
+        b.until("it runs", |b| b.up() == 1).await;
+        let mut p = b.ctl.registry().packages["snmp-wasm"].clone();
+        let grant = crate::registry::LinkGrant::new("wy/{site}/downstream/x", Perm::Read);
+        p.requester = vec![grant.clone()];
+        b.ctl.apply(Op::PutPackage(p)).unwrap();
+        let install = |id: &str| {
+            let (admin, id) = (b.admin(), id.to_owned());
+            tokio::spawn(async move {
+                let (driver, none) = ("pkg:snmp-wasm".to_owned(), BTreeMap::new());
+                admin
+                    .install_by_driver(id, driver, None, none, true, "t")
+                    .await
+            })
+        };
+        let has = |id: &str| b.ctl.registry().links[id].grants.clone();
+
+        let under_way = install("y");
+        b.until("it starts", |b| b.asked().len() == 2).await;
+        assert_eq!(has("y"), std::slice::from_ref(&grant));
+        let keys = b.ctl.secrets.names("y");
+        assert!(keys.iter().any(|k| k == wyrm_link_sdk::REQUESTER_KEY));
+        let ctl = b.ctl.clone();
+        let rebuild = tokio::spawn(async move { ctl.quiesce(Duration::from_secs(60)).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!rebuild.is_finished());
+        assert_eq!(
+            install("x").await.unwrap().unwrap_err().status,
+            Status::Busy
+        );
+        assert!(!b.ctl.registry().links.contains_key("x"));
+        b.gate.go.add_permits(1);
+        under_way.await.unwrap().unwrap();
+        rebuild.await.unwrap();
+        b.ctl.reopen();
+
+        b.at.embedded.state().closed = true;
+        assert!(install("x").await.unwrap().is_err());
+        assert_eq!(has("x"), [grant]);
         b.at.stop().await;
         b.session.close().await.unwrap();
     }

@@ -80,7 +80,7 @@ pub enum RightsError {
     #[error("{0}")]
     Grant(#[source] LinkError),
     /// The params of a link cannot be read, so its new network entries have no place.
-    #[error("link {link}: params: {why}; its net is left as it is")]
+    #[error("link {link}: params: {why}; correct them before the update")]
     Unread {
         link: String,
         #[source]
@@ -1415,6 +1415,14 @@ pub(super) fn as_asks(
     grants.chain(net).chain(Ask::of_host(host)).collect()
 }
 
+/// The params of link `l`, to add network entries to them.
+fn stored_params(l: &LinkDef) -> Result<StoredParams, RightsError> {
+    StoredParams::read(&l.params).map_err(|why| RightsError::Unread {
+        link: l.id.clone(),
+        why,
+    })
+}
+
 /// What a link lacks: of the host, grants, network entries.
 type Lacks<'a> = (
     &'a LinkDef,
@@ -1514,7 +1522,7 @@ impl Admin {
     }
 
     /// What each of `links` lacks of what the version `new` asks for. `Err`: `accepted` is not for
-    /// all of it.
+    /// all of it, or the params of a link that gets network entries cannot be read.
     fn rights_to_apply<'a>(
         &self,
         links: &'a [LinkDef],
@@ -1530,6 +1538,9 @@ impl Admin {
             accepted
                 .covers(&Owner::Link(l.id.clone()), &as_asks(&grants, &net, &host))
                 .map_err(RightsError::Grant)?;
+            if !net.is_empty() && l.origin != Origin::Config {
+                stored_params(l)?;
+            }
             rights.push((l, host, grants, net));
         }
         Ok(rights)
@@ -1549,7 +1560,6 @@ impl Admin {
     ) -> Result<bool, RightsError> {
         let rights = self.rights_to_apply(links, new, app, accepted)?;
         let (mut granted, mut params_changed) = (false, false);
-        let mut unread = None;
         for (l, host, grants, net) in rights {
             if !host.is_empty() {
                 let all = l.host.clone().unwrap_or_default().with(&host);
@@ -1570,15 +1580,7 @@ impl Admin {
                 warn!(link = %l.id, "net {}: the link is defined in wyrmd.json5; add it there", net.join(","));
                 continue;
             }
-            let stored = match StoredParams::read(&l.params) {
-                Ok(p) => p,
-                Err(why) => {
-                    // the other links get theirs
-                    let link = l.id.clone();
-                    unread.get_or_insert(RightsError::Unread { link, why });
-                    continue;
-                }
-            };
+            let stored = stored_params(l)?;
             let mut all = stored.net_list();
             all.extend(net.iter().cloned());
             let mut params = stored.rest;
@@ -1603,10 +1605,7 @@ impl Admin {
             // the router ACL and every link's trust list follow
             self.ctl.schedule_reload(Rebuild::Grants, &new.name);
         }
-        match unread {
-            Some(e) => Err(e),
-            None => Ok(params_changed),
-        }
+        Ok(params_changed)
     }
 
     /// Each of `links` with its keys, read before anything stops.

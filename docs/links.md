@@ -477,7 +477,8 @@ What the broker does, in this order:
    When an accepted right was not applied to a link, the update did not go well,
    also when every link answers: it is rolled back, or with `auto_rollback_s: 0` it is
    `failed`, and `reason` names the right. Not so for the network entries of a link of
-   `wyrmd.json5`: the file has them, so add them there.
+   `wyrmd.json5`: the file has them, so add them there. An update that has network
+   entries for a link whose params cannot be read is refused before anything stops.
 
 While the check runs, the package and its links are the check's: another
 install of the package, a new link on it (`links ▸ install` too),
