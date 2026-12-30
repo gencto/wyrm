@@ -82,6 +82,7 @@ host = { serial_ports = true }
 # its component (ADR 0086): serial lines; a TCP gateway needs the process
 [package.metadata.wyrm-link.wasm]
 name = "mbus-wasm"
+description = "Wired M-Bus meters (EN 13757) on a serial line: primary and secondary addressing, scans, register books"
 default-features = false
 capabilities = { serial = 1 }
 

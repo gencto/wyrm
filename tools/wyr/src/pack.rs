@@ -185,6 +185,8 @@ struct Meta {
 struct WasmMeta {
     /// Its package name (default: the crate's).
     name: Option<String>,
+    /// Default: that of the package.
+    description: Option<String>,
     /// `false`: the default features of the crate are its native form, so a component is built
     /// with `--no-default-features`.
     #[serde(default = "yes")]
@@ -296,6 +298,7 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<PackageForm>) -> Result<Plan, 
         PackageForm::Wasm => {
             let own = meta.wasm.unwrap_or(WasmMeta {
                 name: None,
+                description: None,
                 default_features: true,
                 capabilities: None,
             });
@@ -318,7 +321,7 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<PackageForm>) -> Result<Plan, 
                 entry: Some(format!("{name}.wasm")),
                 name,
                 version: p.version.clone(),
-                description,
+                description: own.description.unwrap_or(description),
                 wyrm_link: wyrm_link_sdk::LINK_PROTOCOL,
                 kind: PackageForm::Wasm,
                 entries: BTreeMap::new(),

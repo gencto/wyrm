@@ -624,13 +624,13 @@ async fn connection_down_and_reconnect() {
     assert_eq!(state(&h, "c1").as_deref(), Some("connected"));
     task.abort();
     let _ = task.await;
-    wait("connection failed", || {
-        state(&h, "c1").as_deref() == Some("failed")
-            && state(&h, "c1/d1").as_deref() == Some("stopped_by_parent")
+    h.wait_failed("c1", "connect").await;
+    // the points follow the state of their device
+    wait("device stopped by parent, its point bad", || {
+        state(&h, "c1/d1").as_deref() == Some("stopped_by_parent")
+            && qual(&h, "c1/d1/p") == Some(Quality::Bad)
     })
     .await;
-    assert!(error(&h, "c1").is_some_and(|e| e.contains("connect")));
-    assert_eq!(qual(&h, "c1/d1/p"), Some(Quality::Bad));
     let att = h.set("c1/d1/p", 1.0, Some(h.ptok(Perm::Write))).await;
     assert_ne!(status(&att), Some(Status::Ok));
     // back on the same port

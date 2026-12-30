@@ -754,7 +754,9 @@ async fn run(a: &Args, case: &Case, form: Form, name: &str) {
         What::Action => {
             let path = key(0, "c0/d0/~act/read_register_book");
             let mut lat = Lat::new();
-            for i in 0..100u32 {
+            // more than a second each on the slow line
+            let calls = if shape.baud < 9600 { 20 } else { 200 };
+            for i in 0..calls {
                 tokio::time::sleep(Duration::from_millis(23)).await;
                 let t = Instant::now();
                 read_book(&session, &path, i).await;
