@@ -559,6 +559,30 @@ mod tests {
     }
 
     #[test]
+    fn each_part_of_a_text_is_charged() {
+        let text = format!(
+            r#"{{"format":"{FORMAT}","driver":"x","kind":"device","name":"d","params":{{"a":[{}]}}}}"#,
+            vec!["0"; 1000].join(",")
+        );
+        let read = |bytes, items| {
+            let mut budget = DecodeBudget::new(bytes, items, MAX_DECODED_DEPTH);
+            parse_within(&text, "x", true, &[Level::Device], &mut budget).map_err(|e| e.message)
+        };
+        // the top and five fields with a name each, one param with its name, and its numbers
+        let items = 1 + 2 * 5 + 2 + 1000;
+        assert!(read(1 << 20, items).is_ok());
+        let e = read(1 << 20, items - 1).unwrap_err();
+        assert_eq!(e, format!("json: more than {} items", items - 1));
+        // the list of the numbers
+        let list = 1000 * std::mem::size_of::<Value>();
+        let e = read(list, items).unwrap_err();
+        assert_eq!(e, format!("json: more than {list} bytes when decoded"));
+        // nothing comes after the branch
+        let e = parse(&format!("{text} 1"), "x", true, &[Level::Device]).unwrap_err();
+        assert!(e.message.contains("trailing"), "{}", e.message);
+    }
+
+    #[test]
     fn refusals_name_the_field() {
         let ok = r#"{"format":"wyrm-driver-branch/1","driver":"x","kind":"folder","name":"f","params":{}}"#;
         assert!(parse(ok, "x", true, &[Level::Folder]).is_ok());
