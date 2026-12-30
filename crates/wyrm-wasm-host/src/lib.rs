@@ -871,6 +871,8 @@ impl<W: World> Runner<W> {
             Ok(Err(m)) => return Err(Error::Guest(format!("init: {m}"))),
             Err(e) => return Err(self.classify(e, store.data())),
         }
+        // the first call may be far away
+        store.data_mut().deadline.rest();
         self.live = Some(Live {
             store,
             world,
@@ -1919,8 +1921,27 @@ fn world_of(exports: &HashSet<String>, imports: &HashSet<String>) -> Result<Comp
 }
 
 #[cfg(test)]
+#[path = "../tests/guests/mod.rs"]
+mod guests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A node that waits for its first sample has no deadline: with one that passed, the epoch
+    /// thread would wake a hundred times a second.
+    #[test]
+    fn a_node_that_waits_has_no_deadline() {
+        let host = Host::new().unwrap();
+        let art = host.load::<NodeWorld>(&guests::add(1)).unwrap();
+        let mut n = FlowNode::new(Slot::new(art), vec![0xf6], Limits::default());
+        n.start().unwrap();
+        assert_eq!(host.engine.running(), 0);
+        // the same after a call: value 1, good
+        let sample = [0xa3, 0, 1, 1, 0, 2, 1];
+        n.process("in", &sample, &[]).unwrap();
+        assert_eq!(host.engine.running(), 0);
+    }
 
     #[test]
     fn the_arguments_of_a_call_share_a_budget() {

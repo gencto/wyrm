@@ -94,6 +94,12 @@ impl Metered {
         })
     }
 
+    /// Stores with a deadline that stands.
+    #[cfg(test)]
+    pub fn running(&self) -> usize {
+        self.ends.0.state().due.len()
+    }
+
     /// The deadline of a new store. It is passed until the first [`Deadline::set`].
     pub fn deadline(&self) -> Deadline {
         Deadline {
