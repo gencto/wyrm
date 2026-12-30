@@ -597,6 +597,66 @@ async fn other_code_in_the_backup_of_a_link() {
     b.act("links", "install_backup", to("y")).await.unwrap();
 }
 
+/// Two components that the link runs change places in a backup: the row says what runs, and each
+/// network entry is named with the component that gets it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn components_that_change_places_in_the_backup_of_a_link() {
+    let here = Here::new("asks-swapped");
+    let p = here.package(&probe("1.0.0", "host"));
+    here.link("p", &p, &map(&[]), Vec::new());
+    let runs = |a: &str, b: &str| {
+        let connection = |code: &str, net: &str| {
+            let of = map(&[("component", code.into()), ("net", net.into())]);
+            (net.replace(':', "-"), of)
+        };
+        let all = [connection(a, "one:1"), connection(b, "two:2")];
+        let all = Value::Map(all.into());
+        encode_params(&map(&[("connections", all)])).unwrap()
+    };
+    let def = LinkDef {
+        id: "w".into(),
+        driver: "wasm".into(),
+        params: runs("second", "first"),
+        ..here.ctl.registry().links["p"].clone()
+    };
+    here.ctl.apply(Op::Install(def)).unwrap();
+    let b = here.start().await;
+    let backup = b.link_backup("w");
+    let networks = "network one:1 for component second; network two:2 for component first";
+    assert_eq!(
+        b.asks("links", "install_backup", backup.clone()).await,
+        restores_link("w", &[networks])
+    );
+    let (id, mode, params) = ("w".into(), Mode::Embedded, runs("first", "second"));
+    b.ctl.apply(Op::Update { id, mode, params }).unwrap();
+    let other = "runs other code: driver wasm with first, second";
+    assert_eq!(
+        b.asks("links", "install_backup", backup).await,
+        restores_link("w", &[other, networks])
+    );
+}
+
+/// A new link of a driver component: the params that hold an address are in the refusal, also
+/// when a version of the package is here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_marks_of_a_new_link() {
+    let host = "it may send to the address that a person enters in host";
+    for (n, (marks, ask)) in [("host", host), ("unread", UNREAD)].into_iter().enumerate() {
+        let b = Here::new(&format!("asks-new-marks-{n}")).start().await;
+        let new = |id: &str| as_link(id, probe("1.0.0", marks));
+        let refused = installs("probe 1.0.0", &[ask]);
+        assert_eq!(b.asks("links", "install_zip", new("p")).await, refused);
+        let Value::Map(mut args) = new("p") else {
+            panic!("a map")
+        };
+        args.insert("accept".into(), Value::Bool(true));
+        b.act("links", "install_zip", Value::Map(args))
+            .await
+            .unwrap();
+        assert_eq!(b.asks("links", "install_zip", new("q")).await, refused);
+    }
+}
+
 /// The marked params of a package that a backup brings, and that they are not known.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_marks_of_a_package_in_a_backup() {
@@ -976,9 +1036,16 @@ async fn a_new_link_that_brings_another_version_for_the_others() {
     here.link("p", &p, &map(&[]), Vec::new());
     let b = here.start().await;
     let new = || as_link("new", probe("2.0.0", "host proxy"));
-    let said = b.asks("links", "install_zip", new()).await;
-    let row = "link p: it may send to the address that a person enters in proxy";
-    assert!(said.contains(row), "{said}");
+    assert_eq!(
+        b.asks("links", "install_zip", new()).await,
+        installs(
+            "probe 2.0.0",
+            &[
+                "it may send to the address that a person enters in host, proxy",
+                "link p: it may send to the address that a person enters in proxy",
+            ]
+        )
+    );
     let Value::Map(mut args) = new() else {
         panic!("a map")
     };

@@ -733,6 +733,12 @@ mod tests {
         install(Trust::Image).await.unwrap();
         let a = b.ctl.registry().links["a"].clone();
         assert!(a.host.unwrap().listen);
+        // the same for the params of a component that hold an address
+        let marks = super::super::params_reach::Marks::from(Ok(vec!["host".to_owned()]));
+        let def = &b.ctl.registry().packages["acme"];
+        let asks = |trust| super::super::install::asks_of_new_link(def, None, &marks, trust);
+        assert_eq!(asks(Trust::Person).rows().len(), 2);
+        assert!(asks(Trust::Image).is_empty());
         b.at.stop().await;
         b.session.close().await.unwrap();
     }
