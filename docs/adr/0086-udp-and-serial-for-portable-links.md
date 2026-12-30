@@ -1311,7 +1311,8 @@ change: `wyrm:driver@0.1.0` had `wyrm:io/serial` from the start, and until now t
 - `#[param(reach = "serial")]` on a param of a connection, and `export_driver!(MbusDriver, serial)`.
 - `wyrm_link_api::serial::device_of`: the one rule for a device path, before and after symbolic links. The host asks it for
   a component, the portable runtime for an app and `wyrm-link-io` for a native driver.
-- `[package.metadata.wyrm-link.wasm]` takes `capabilities`, because the process of a driver has none.
+- `[package.metadata.wyrm-link.wasm]` takes `capabilities`, because the process of a driver has none, and a
+  `description`, because the forms do not do the same.
 - `links/official.json`: `mbus` has the form `wasm` (`mbus-wasm`), `prefer: process` and `wasm_lacks:
   ["tcp_connection"]`.
 
@@ -1328,7 +1329,8 @@ change: `wyrm:driver@0.1.0` had `wyrm:io/serial` from the start, and until now t
 | A fixed tick of 10 ms ends a guest's time | The thread sleeps until the first deadline of a store and raises the epoch then (`wyrm-wasm-host/src/deadline.rs`), for every world | The tick alone cost 1.2 ms per second in a broker with one component, half of what an M-Bus line costs in all |
 
 **What a person is asked.** The number of ports of the package at an install and when an update raises it, as for an app.
-New: the install says which params of a connection hold a port, and an update and a rollback ask when the version marks others. A link backup and a
+New: the install says which params of a connection hold a port, an update and a rollback ask when the version marks
+others, and a backup that brings the package asks for them. A link backup and a
 broker restore list the ports in the connections of a driver component, or the names of the connections when nobody
 here can tell what they hold. The last is asked for packages that want serial ports. `use_package` asks as an
 update to the other package does: for the component its number of ports and the marked params, for the process
@@ -1349,7 +1351,75 @@ lines), a scan of one hour, and Windows.
 
 ### What was measured in step 4
 
-@@MEASURED@@
+`links/mbus/examples/mbus_forms.rs` runs M-Bus in its three forms, as `snmp_forms` does for SNMP. The simulator
+has the serial lines, which are pseudo-terminals, in a process of its own that is not counted. A request and its answer
+take the time that their characters need at the rate of the line, and the answer comes in the pieces that an adapter
+hands over: every 16 ms, or each character by itself. A case is links × lines × meters × values of
+a meter, then the period of the polls, the rate, and the time of a piece. A meter answers with one telegram. Medians of three runs of the
+binaries of commit 30ae76aa. The Mac is an M4 Max in use, the container is linux/arm64 with the static board binary
+on the same Mac.
+
+CPU, ms per second:
+
+| Case | Mac: embedded / process / component | of the process | Container: embedded / process / component | of the process |
+|---|---|---|---|---|
+| 1×1×4×20, 10 s, 2 400 baud, 16 ms | 1.53 / 2.35 / 3.53 | 1.50 | 1.64 / 2.30 / 2.46 | 1.07 |
+| the same, each character by itself | 3.72 / 4.74 / 9.58 | 2.02 | 4.58 / 5.26 / 6.74 | 1.28 |
+| 1×1×8×38, 10 s, 2 400 baud, 16 ms | 3.10 / 4.20 / 7.06 | 1.68 | 3.30 / 4.18 / 4.87 | 1.17 |
+| 1×4×8×38, 10 s, 2 400 baud, 16 ms | 9.95 / 12.42 / 23.42 | 1.89 | 11.71 / 14.73 / 18.88 | 1.28 |
+| 1×1×8×38, 5 s, 9 600 baud, 16 ms | 2.86 / 4.88 / 5.54 | 1.13 | 2.81 / 4.76 / 4.25 | 0.89 |
+| 1×1×8×38, 10 s, a subscriber on all values | 1.22 / 3.91 / 6.38 | 1.63 | 3.35 / 4.55 / 4.99 | 1.10 |
+
+The time of the guest goes into wakes: each piece that the adapter delivers is one. An adapter that hands over each
+character by itself is the dearest line there is, and it costs 2.7 times one with 16 ms.
+The Mac figures are for macOS only, and loads this light are not steady there: the driver compiled in cost 3.1 ms per second
+with no subscriber and 1.2 with one, which is more work. Why the component costs more there was not looked into.
+
+With the fixed tick that ended a guest's time before, the smallest case was above the gate in the container, at 1.6 (an earlier
+form of the bench). All telegrams of
+all cases came (`missed_s` 0; the bench leaves out one poll of each meter, for the edges of the window).
+
+| Figure | Mac: embedded / process / component | Container: embedded / process / component |
+|---|---|---|
+| `read_register_book` at 2 400 baud, p50, ms | 1 202 / 1 203 / 1 201 | 1 207 / 1 205 / 1 200 |
+| The same at 38 400 baud, p50 | 84 / 84 / 82 | 86 / 88 / 82 |
+| The same at 38 400 baud, p99 | 86 / 88 / 85 | 89 / 95 / 88 |
+| First value after the start, one meter, ms | 1 254 / 1 255 / 1 613 | 1 269 / 1 280 / 1 670 |
+| The same, the compiled code kept from an earlier start | 1 258 | 1 288 |
+| First value of every meter, eight meters, ms | 9 895 / 9 903 / 10 206 | 9 966 / 9 958 / 10 376 |
+| The same, the code kept | 9 919 | 9 981 |
+| CPU of the start with one meter, ms | 33 / 50 / 401, code kept 52 | 39 / 62 / 467, code kept 50 |
+| Peak resident memory of that start, MiB | 14 / 28 / 44, code kept 20 | 11 / 22 / 33, code kept 17 |
+
+An action of M-Bus is the time of the line: there is no value to write, so there is no `~set`.
+
+Memory at rest, in the container, MiB, four meters with 20 values each on a line:
+
+| Links × lines | Embedded: private / anonymous | Process | Component |
+|---|---|---|---|
+| no link | 7.4 / 1.3 | 7.4 / 1.3 | 7.4 / 1.3 |
+| 1 × 1 | 10.5 / 2.9 | 9.3 / 5.4 | 20.2 / 6.6 |
+| 1 × 4 | 14.2 / 6.7 | 13.3 / 9.3 | 24.6 / 11.0 |
+| 2 × 1, two components | 11.8 / 4.2 | 11.7 / 8.9 | 24.2 / 10.7 |
+| 4 × 1, four components | 14.1 / 6.5 | 19.0 / 16.3 | 30.9 / 17.4 |
+
+| Gate, decided on 2026-12-29 | Reading here (the board is below) |
+|---|---|
+| CPU at most 1.5 times the process form | Holds in the container: 0.89 to 1.28. **On the Mac it does not**: 1.13 to 2.02, above 1.5 in four of six cases. The gate is for the board |
+| First value at most 5 s later than the process form | Holds here: 0.4 s on the Mac, 0.4 s in the container. A slower core compiles longer |
+| No poll missed | Holds |
+
+A further link with its own component costs 3.4 to 4.1 MiB, as a process 3.5 to 3.7 (anonymous). There is no gate for memory since
+2026-12-30.
+
+**Raspberry Pi 4B, 64-bit: not measured yet.** Its figures and the reading of the gates on the board go here, and
+those of the ARMv7 binary for comparison.
+
+**The same on a board.** Build as in step 2, with `-p wyrm-link-mbus --example mbus_forms`, and the component with
+`cargo build --release -p wyrm-link-mbus --lib --no-default-features --features wasm --target
+wasm32-unknown-unknown`. Stop the broker and run `./mbus_forms --component wyrm_link_mbus.wasm`. It needs no
+adapter. The whole run takes about an hour and a half; `--runs 1` takes a third of it, and `--only <word>` a part of the
+cases (`cpu/`, `cpu-watched/`, `action/`, `start/`, `memory/`).
 
 ## Compiled-code cache as built
 
