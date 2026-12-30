@@ -288,7 +288,9 @@ operator certificate.
      `point` or `wyrm:driver`), matches `world` if the manifest has one; `capabilities`
      only for an `app` and a `wyrm:driver`, within their bounds (section 9).
 3. **Rights the package asks for.** A new link of the package gets its
-   network allowlist (`capabilities.net`) and its `requester` grants. Without
+   network allowlist (`capabilities.net`) and its `requester` grants. A driver
+   component may also mark params of a connection in which an address is a
+   grant (section 9). Without
    **Accept Requested Rights** (`accept: true`) such an install answers
    `success: false` with the list (`… asks for: network 10.0.5.0/24:502; read
    on wy/plant/downstream/mock`) and installs nothing. Read the list, then
@@ -977,7 +979,7 @@ or serial ports is refused.
 - an entry of the link's param `net` (`udp:…`, section 8);
 - an address that a person enters in a connection, in a param that the driver marks
   (`#[param(reach = "udp", port = "port")]`, or `default_port = 161` for `host[:port]`). The install
-  says which params these are. The default of the param opens nothing, also after
+  says which params these are, and a new link needs **Accept Requested Rights** for them. The default of the param opens nothing, also after
   an update with another default: the link keeps no text that is a default, and gets that of the new version.
   Loopback,
   link-local, multicast and broadcast addresses need an entry of `net` as well.

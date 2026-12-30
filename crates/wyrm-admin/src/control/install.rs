@@ -1,6 +1,7 @@
 //! Link packages: install from a driver, a zip, a URL, Git or the
 //! repository, upgrades and removal.
 
+use super::params_reach::Marks;
 use super::*;
 use wyrm_core::named::OrUnknown;
 use wyrm_link_sdk::official::Direction;
@@ -204,14 +205,21 @@ pub(super) fn rights_of(def: &PackageDef, app: Option<&Capabilities>) -> Asks {
     asks
 }
 
-/// What a new link of the package `def` with the capabilities `app` is asked for.
-fn asks_of_new_link(def: &PackageDef, app: Option<&Capabilities>, trust: Trust) -> Asks {
+/// What a new link of the package `def` with the capabilities `app` and the marks `marks` is
+/// asked for.
+pub(super) fn asks_of_new_link(
+    def: &PackageDef,
+    app: Option<&Capabilities>,
+    marks: &Marks,
+    trust: Trust,
+) -> Asks {
     let of = Owner::Package(def.name.clone());
     let mut asks = rights_of(def, app);
     let host = Ask::of_host(&crate::official::host_asked(def));
+    let what = host.into_iter().chain(marks.ask());
     match trust {
-        Trust::Image => asks.by_image(&of, host),
-        Trust::Person | Trust::Official => asks.each(&of, host),
+        Trust::Image => asks.by_image(&of, what),
+        Trust::Person | Trust::Official => asks.each(&of, what),
     }
     asks
 }
@@ -602,7 +610,7 @@ impl Admin {
             true => None,
             false => {
                 let of = Owner::Package(def.name.clone());
-                let mut asks = asks_of_new_link(&def, app.as_ref(), trust);
+                let mut asks = asks_of_new_link(&def, app.as_ref(), &marks, trust);
                 // one answer for the new link and for those that change with it
                 if let Some(c) = &change {
                     asks.append(c.asks.clone());

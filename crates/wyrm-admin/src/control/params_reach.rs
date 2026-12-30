@@ -19,6 +19,8 @@ pub(super) struct ParamsReach {
     pub own: Option<String>,
     /// `component` of each connection.
     pub code: BTreeSet<String>,
+    /// The same by the name of the connection, where it has one.
+    pub on: BTreeMap<String, String>,
     /// The connections of a driver component whose addresses nobody here can tell
     /// ([`Typed::Unknown`]). Known ones are in `net` and `nets`: a typed address is a grant as an
     /// entry is.
@@ -213,7 +215,7 @@ impl ParamsReach {
         }
         if driver == "wasm" || driver.starts_with(packages::DRIVER_PREFIX) {
             let all = r.opt::<BTreeMap<String, Value>>("connections")?;
-            for (_, c) in all.unwrap_or_default() {
+            for (name, c) in all.unwrap_or_default() {
                 // another driver has something else under these names
                 let Ok(mut c) = Record::new(c) else {
                     continue;
@@ -222,6 +224,9 @@ impl ParamsReach {
                 let code = c.opt::<String>("component").unwrap_or_default();
                 let code = code.unwrap_or_default();
                 out.add_net(Some(&code), net);
+                if !code.is_empty() {
+                    out.on.insert(name, code.clone());
+                }
                 out.code.insert(code);
             }
         }
@@ -246,6 +251,31 @@ impl ParamsReach {
     pub fn components(&self) -> BTreeSet<&str> {
         let all = self.own.iter().chain(&self.code);
         all.map(String::as_str).filter(|c| !c.is_empty()).collect()
+    }
+
+    /// A component runs here that does not run in `old`, or runs in a connection that has
+    /// another one in `old`.
+    pub fn runs_other_than(&self, old: &Self) -> bool {
+        let other = |(name, code): (&String, &String)| old.on.get(name).is_some_and(|o| o != code);
+        !self.components().is_subset(&old.components()) || self.on.iter().any(other)
+    }
+
+    /// Each entry of `net` in its order, with the component that gets it when that is not the
+    /// link's own code.
+    pub fn network_asks(&self) -> Vec<Ask> {
+        let mut asks = Vec::new();
+        for entry in &self.net {
+            for (code, _) in self.nets.iter().filter(|(_, e)| e == entry) {
+                let ask = Ask::Network {
+                    entry: entry.clone(),
+                    component: code.clone().filter(|c| !c.is_empty()),
+                };
+                if !asks.contains(&ask) {
+                    asks.push(ask);
+                }
+            }
+        }
+        asks
     }
 
     /// What a link on `driver` runs, in words.

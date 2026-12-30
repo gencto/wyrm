@@ -1105,9 +1105,9 @@ fn history_row(path: String, v: Value) -> Result<(String, u64, Value, Quality), 
 
 /// What a link backup asks for that an installer must have seen: the
 /// link's requester grants and network allowlist, and the asks of a package
-/// this install brings (`of_package`, from [`package_asks`]). When it names a
-/// component that `existing`, the link here that it replaces, does not, it
-/// says what runs.
+/// this install brings (`of_package`, from [`package_asks`]). When it runs
+/// other components than `existing`, the link here that it replaces, or runs
+/// them in other connections, it says what runs.
 fn asks_of(
     def: &LinkDef,
     of_package: Asks,
@@ -1121,14 +1121,14 @@ fn asks_of(
     let existing = existing.filter(|_| def.mode != Mode::External);
     if let (Some(old), Ok(new)) = (existing, &reach) {
         let old = ParamsReach::of(old, known).unwrap_or_default();
-        if !new.components().is_subset(&old.components()) {
+        if new.runs_other_than(&old) {
             asks.each(&of, [Ask::OtherCode(new.code_words(&def.driver))]);
         }
     }
     match reach {
         Ok(r) => {
             asks.each(&of, r.untold_ask(None));
-            asks.together(&of, r.net.into_iter().map(Ask::network));
+            asks.together(&of, r.network_asks());
             asks.together(&of, r.serial.into_iter().map(Ask::Serial));
         }
         // shown, so the installer does not accept a link whose network it
