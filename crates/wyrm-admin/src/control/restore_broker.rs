@@ -1609,7 +1609,7 @@ impl Control {
             chosen,
             tmp,
             data: tmp.join("data"),
-            asks: Vec::new(),
+            asks: Asks::default(),
             restored: None,
             registry_key: None,
             checked: BTreeMap::new(),
@@ -1652,10 +1652,12 @@ impl Control {
             Some(restored) => restored.clone(),
             None => self.registry(),
         };
-        st.asks.extend(self.new_reach_of(&after, &st.changed));
+        st.asks.append(self.new_reach_of(&after, &st.changed));
         st.write_registry()?;
         if !st.asks.is_empty() && !accept {
-            return Err(BrokerRestoreError::Asks { asks: st.asks });
+            return Err(BrokerRestoreError::Asks {
+                asks: in_words(&st.asks),
+            });
         }
         let Staging { data, plan, .. } = st;
         // the secret store of the backup opens with the key that comes with it
@@ -1672,6 +1674,20 @@ impl Control {
     }
 }
 
+/// The asks of a broker restore in words: each row names its package or link.
+pub(super) fn in_words(asks: &Asks) -> Vec<String> {
+    let row = |r: &consent::Row| {
+        let words = r.words();
+        match (&r.of, r.asks()) {
+            (Owner::Package(name), _) => format!("package {name}: {words}"),
+            (Owner::Link(id), [Ask::OtherCode(_)]) => format!("link {id}: runs {words}"),
+            (Owner::Link(id), _) => format!("link {id}: {words}"),
+            (Owner::Nobody, _) => words,
+        }
+    };
+    asks.rows().iter().map(row).collect()
+}
+
 /// A `replace` being staged ([`Control::stage_sections`]): the reader of the
 /// backup and what its check found, the sections chosen, the directory it
 /// stages into (`data` under it holds what goes to `data_dir`) and the plan
@@ -1684,7 +1700,7 @@ struct Staging<'a> {
     tmp: &'a Path,
     data: PathBuf,
     /// What the backup brings that a person must have seen: refused without `accept`.
-    asks: Vec<String>,
+    asks: Asks,
     /// The registry of the backup, when it replaces this one.
     restored: Option<Registry>,
     /// The key of that registry's store.
@@ -1865,8 +1881,7 @@ impl Staging<'_> {
             let brings =
                 |(_, place): &(String, Place)| matches!(place, Place::LinkFile(l, _) if l == id);
             if c.places.iter().any(brings) {
-                let what = super::params_reach::DATA_ASK;
-                self.asks.push(format!("link {id}: {what}"));
+                self.asks.each(&Owner::Link(id.clone()), [Ask::StoredData]);
             }
             let dir = self.data.join("links").join(id).join("data");
             std::fs::create_dir_all(&dir).map_err(|e| FileError::new(&dir, e))?;
@@ -2000,7 +2015,7 @@ impl Staging<'_> {
                 if here.is_some() && self.restored.is_some() {
                     self.changed.insert(def.name.clone());
                 }
-                self.asks.extend(super::restore::package_asks(&checked));
+                self.asks.append(super::restore::package_asks(&checked));
             }
             self.checked.insert(def.name.clone(), def.clone());
             let to = data.join(&rel);

@@ -1081,29 +1081,10 @@ fn checked_package(
 /// What a package of a backup asks for, as `install_*` shows it: the
 /// network of its capabilities and its requester grants. One list for
 /// `install_backup` and for the broker restore.
-pub(super) fn package_asks(p: &packages::Unpacked) -> Vec<String> {
-    let mut asks = Vec::new();
-    if let Some(c) = p.app.as_ref().filter(|c| !c.net.is_empty()) {
-        asks.push(format!(
-            "package {}: network {}",
-            p.def.name,
-            c.net.join(", ")
-        ));
-    }
-    if let Some(s) = p.app.as_ref().and_then(|c| c.serial_ask()) {
-        asks.push(format!("package {}: {s}", p.def.name));
-    }
-    for g in &p.def.requester {
-        asks.push(format!(
-            "package {}: {} on {}",
-            p.def.name,
-            g.perm.name(),
-            g.path
-        ));
-    }
-    if let Some(h) = super::host_grants::words(&crate::official::host_asked(&p.def)) {
-        asks.push(format!("package {}: {h}", p.def.name));
-    }
+pub(super) fn package_asks(p: &packages::Unpacked) -> Asks {
+    let mut asks = rights_of(&p.def, p.app.as_ref());
+    let host = crate::official::host_asked(&p.def);
+    asks.together(&Owner::Package(p.def.name.clone()), Ask::of_host(&host));
     asks
 }
 
@@ -1127,30 +1108,41 @@ fn asks_of(
     def: &LinkDef,
     package: Option<&packages::Unpacked>,
     known: params_reach::Known<'_>,
-) -> Vec<String> {
+) -> Asks {
+    let of = Owner::Link(def.id.clone());
     let mut asks = package.map(package_asks).unwrap_or_default();
     match ParamsReach::of(def, known) {
         Ok(r) => {
-            asks.extend(r.untold_ask(None));
-            for (what, list) in [("network", r.net), ("serial port", r.serial)] {
-                if !list.is_empty() {
-                    asks.push(format!("{what} {}", list.join(", ")));
-                }
-            }
+            asks.each(&of, r.untold_ask(None));
+            asks.together(&of, r.net.into_iter().map(Ask::network));
+            asks.together(&of, r.serial.into_iter().map(Ask::Serial));
         }
         // shown, so the installer does not accept a link whose network it
         // could not read
-        Err(e) => asks.push(format!("network: {e}")),
+        Err(e) => asks.each(&of, [Ask::Unreadable(e)]),
     }
-    for g in &def.grants {
-        asks.push(format!("{} on {}", g.perm.name(), g.path));
-    }
+    asks.each(&of, def.grants.iter().cloned().map(Ask::Grant));
     asks
+}
+
+/// The asks of a link backup in words: the answer names the link, a row names a package.
+fn in_words(asks: &Asks) -> Vec<String> {
+    let row = |r: &consent::Row| {
+        let words = match r.asks() {
+            [Ask::Unreadable(e)] => format!("network: {e}"),
+            _ => r.words(),
+        };
+        match &r.of {
+            Owner::Package(name) => format!("package {name}: {words}"),
+            Owner::Link(_) | Owner::Nobody => words,
+        }
+    };
+    asks.rows().iter().map(row).collect()
 }
 
 impl Control {
     /// [`asks_of`] with what this broker knows of the components.
-    fn asks_of_backup(&self, def: &LinkDef, brings: Option<&packages::Unpacked>) -> Vec<String> {
+    fn asks_of_backup(&self, def: &LinkDef, brings: Option<&packages::Unpacked>) -> Asks {
         let reg = self.snapshot();
         let here = params_reach::typed_in(&reg, &*self.host);
         // a package that comes with the backup is not the one that is here
@@ -1262,15 +1254,16 @@ impl Admin {
             .package
             .as_ref()
             .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
+        let of = Owner::Link(r.def.id.clone());
         let mut asks = ctl.asks_of_backup(&r.def, brings);
         if !r.files.is_empty() {
-            asks.push(params_reach::DATA_ASK.to_owned());
+            asks.each(&of, [Ask::StoredData]);
         }
-        asks.extend(self.take_host(&mut r, existing.as_ref()).await?);
+        asks.each(&of, self.take_host(&mut r, existing.as_ref()).await?);
         if !asks.is_empty() && !accept {
             return Err(RestoreError::Asks {
                 link: r.def.id.clone(),
-                asks,
+                asks: in_words(&asks),
             });
         }
         let from = format!("{}@{} of {}", r.def.id, r.manifest.site, r.manifest.created);
@@ -1410,12 +1403,12 @@ impl Admin {
     }
 
     /// Decides what the link of the backup `r` gets of the host, in place of `existing`;
-    /// returns what of it is new, in words.
+    /// returns what of it is new.
     async fn take_host(
         &self,
         r: &mut LinkRestore,
         existing: Option<&LinkDef>,
-    ) -> Result<Vec<String>, RestoreError> {
+    ) -> Result<Vec<Ask>, RestoreError> {
         let ctl = &self.ctl;
         // what will be enforced, never `host` of the backup's definition
         r.def.host = Some(self.host_of_backup(r, existing));
@@ -2131,6 +2124,15 @@ mod tests {
             wyrm_link_sdk::driver::persist::STORE_KEY
         ));
         assert!(!broker_made_secret("password"));
+    }
+
+    /// The asks as the installer reads them.
+    fn asks_of(
+        def: &LinkDef,
+        package: Option<&packages::Unpacked>,
+        known: params_reach::Known<'_>,
+    ) -> Vec<String> {
+        in_words(&super::asks_of(def, package, known))
     }
 
     #[test]

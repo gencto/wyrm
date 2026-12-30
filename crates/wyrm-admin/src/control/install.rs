@@ -191,6 +191,21 @@ pub(super) fn install_detail(
     d
 }
 
+/// What the package `def` with the capabilities `app` asks for beside what it asks of the host.
+pub(super) fn rights_of(
+    def: &PackageDef,
+    app: Option<&wyrm_link_sdk::package::Capabilities>,
+) -> Asks {
+    let of = Owner::Package(def.name.clone());
+    let mut asks = Asks::default();
+    let net = app.into_iter().flat_map(|c| &c.net);
+    asks.together(&of, net.map(Ask::network));
+    let ports = app.and_then(|c| c.serial_ask());
+    asks.each(&of, ports.map(Ask::SerialPorts));
+    asks.each(&of, def.requester.iter().cloned().map(Ask::Grant));
+    asks
+}
+
 pub(super) async fn declare_package(
     ctx: &LinkCtx,
     ctl: &Control,
@@ -541,24 +556,18 @@ impl Admin {
         // saw them and said so (security review WASM-1: a compromised repository or URL could
         // ship egress and PLC writes that applied unasked). Nothing is installed without it.
         if !reg.links.contains_key(link) && !accept {
-            let mut asks = Vec::new();
-            if let Some(c) = app.as_ref().filter(|c| !c.net.is_empty()) {
-                asks.push(format!("network {}", c.net.join(", ")));
-            }
-            asks.extend(app.as_ref().and_then(|c| c.serial_ask()));
-            for g in &def.requester {
-                asks.push(format!("{} on {}", g.perm.name(), g.path));
-            }
+            let of = Owner::Package(def.name.clone());
+            let mut asks = rights_of(&def, app.as_ref());
             // the person who made the image chose what its packages reach on the host
             let host = crate::official::host_asked(&def);
             if trust != Trust::Image {
-                asks.extend(host.in_words());
+                asks.each(&of, Ask::of_host(&host));
             }
             if !asks.is_empty() {
                 return Err(InstallError::Asks {
                     name: def.name,
                     version: def.version,
-                    asks,
+                    asks: asks.words(),
                 });
             }
         }

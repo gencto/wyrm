@@ -130,7 +130,27 @@ fn a_silent_directory_refuses_no_edit() {
         .unwrap();
     let new = ctl.new_reach(&grants, &def.params, None);
     let said = format!("reading and writing {dead}, which does not answer now");
-    assert!(new.contains(&said), "{new:?}");
+    assert!(new.iter().any(|a| a.words() == said), "{new:?}");
+}
+
+/// Two spellings of a directory that does not answer are shown as they were entered.
+#[test]
+fn a_silent_directory_is_shown_in_each_spelling() {
+    let ctl = control("isolated-spelled");
+    let dead = Path::new("/nowhere").join(SILENT).display().to_string();
+    let mut restored = ctl.registry();
+    let dirs = format!("{dead}\n{dead}/\n{dead}");
+    restored.links.insert("l".into(), link("l", &dirs));
+    let asks = ctl.new_reach_of(&restored, &Default::default());
+    let said = |dir: &str| format!("reading and writing {dir}, which does not answer now");
+    assert_eq!(
+        crate::control::restore_broker::in_words(&asks),
+        [format!(
+            "link l: reading and writing the directories in allowed_roots; {}; {}",
+            said(&dead),
+            said(&format!("{dead}/"))
+        )]
+    );
 }
 
 /// The copy of the registry is one until the next change.
