@@ -295,6 +295,9 @@ operator certificate.
    install again with it on (security review WASM-1, ADR 0031). An update of
    a package keeps the rights its links already have; rights the new version
    asks for beyond them need **Accept Requested Rights** again (section 5a).
+   A new link on another version of a package that links already run is both:
+   the list has the rights of the new link and, after `link <id>:`, those that
+   each of the other links gets with the version. One answer is for all of it.
 4. **Move into place** with one rename:
    `<data_dir>/packages/<name>/<version>/`. A failed install leaves nothing.
 5. **Record.** The registry (`<data_dir>/state`, a write-ahead log) stores

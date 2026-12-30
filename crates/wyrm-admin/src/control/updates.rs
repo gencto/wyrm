@@ -29,6 +29,7 @@
 
 use super::backups::{BackupError, FileError};
 use super::consent::{Accepted, Ask, Asks, Owner, RollbackBy};
+use super::params_reach::Marks;
 use super::restore::RestoreError;
 use super::ComponentError;
 use super::{
@@ -463,6 +464,13 @@ fn package_driver(name: &str) -> String {
 struct TakenPoints {
     shown: Vec<String>,
     ids: Vec<(String, String)>,
+}
+
+/// The links that an update puts on the new version, with what they are asked for
+/// ([`Admin::change_to`]).
+pub(super) struct Change {
+    links: Vec<LinkDef>,
+    pub asks: Asks,
 }
 
 /// What the new version `def` asks for beyond what `links` have: grants
@@ -960,6 +968,47 @@ fn point_for(
 }
 
 impl Control {
+    /// What `links`, which run `old` (`None`: a driver of this broker), are asked for to run `new`
+    /// with the capabilities `app` and the marks `marks`: an update, or another form of a driver.
+    pub(super) async fn asks_of_change(
+        self: &Arc<Self>,
+        links: &[LinkDef],
+        old: Option<&PackageDef>,
+        new: &PackageDef,
+        app: Option<&Capabilities>,
+        marks: Marks,
+    ) -> Result<Asks, LinkError> {
+        if links.is_empty() {
+            return Ok(Asks::default());
+        }
+        let (on, def, caps) = (links.to_vec(), new.clone(), app.cloned());
+        let mut asks = self
+            .looks(move |ctl| rights_asked(ctl, &on, &def, caps.as_ref()))
+            .await?;
+        let had = old.map_or(0, |p| {
+            packages::serial_asked(&packages::dir(&self.packages_root(), p))
+        });
+        let ports = app.and_then(|c| more_ports(c, had));
+        // an address that is in a param already becomes a grant with a new mark
+        let marked = match marks.ask() {
+            Some(_) => {
+                let had = match old {
+                    Some(p) => self.marks_here(p).await,
+                    None => Marks::default(),
+                };
+                marks.beyond(&had).ask()
+            }
+            None => None,
+        };
+        // the package says them once, and each link gets them
+        let of_all = ports.map(Ask::SerialPorts).into_iter().chain(marked);
+        let of_all: Vec<Ask> = of_all.collect();
+        for l in links {
+            asks.each(&Owner::Link(l.id.clone()), of_all.clone());
+        }
+        Ok(asks)
+    }
+
     /// Take package `name` for one operation; `busy` while another has it,
     /// or while a backup copies the data of one of its links.
     pub(super) fn claim_package(self: &Arc<Self>, name: &str) -> Result<PackageClaim, LinkError> {
@@ -1837,14 +1886,31 @@ impl Admin {
         hot
     }
 
-    /// Replace the installed version `old` of a package by the unpacked one
+    /// The links that run `old`, with what they are asked for on the version `new`.
+    pub(super) async fn change_to(
+        &self,
+        old: &PackageDef,
+        new: &packages::Unpacked,
+        marks: Marks,
+    ) -> Result<Change, UpdateError> {
+        let links = links_of(&self.ctl, &old.name);
+        let asks = self
+            .ctl
+            .asks_of_change(&links, Some(old), &new.def, new.app.as_ref(), marks)
+            .await
+            .map_err(UpdateError::Looks)?;
+        Ok(Change { links, asks })
+    }
+
+    /// Replace the installed version `old` of a package by the unpacked one, for the links of
+    /// `change` and with an answer to its asks
     /// (ADR 0048 §1.2–1.5); returns the message of the install result. The
     /// health check goes on after this returns.
     pub(super) async fn update_package(
         &self,
         old: &PackageDef,
         unpacked: packages::Unpacked,
-        app: Option<&Capabilities>,
+        change: Change,
         opts: UpdateOpts,
         sub: &str,
         claim: PackageClaim,
@@ -1852,6 +1918,8 @@ impl Admin {
         let ctl = &self.ctl;
         let accept = opts.accept;
         let def = unpacked.def.clone();
+        let app = unpacked.app.clone();
+        let app = app.as_ref();
         let note = unpacked.note.clone();
         let name = def.name.clone();
         let root = ctl.packages_root();
@@ -1865,25 +1933,9 @@ impl Admin {
                 wrote: old.state(),
             });
         }
-        let links = links_of(ctl, &name);
         // new rights only when the installer saw them and said so (as an install)
-        let (of, new, caps) = (links.clone(), def.clone(), app.cloned());
-        let mut asks = ctl
-            .looks(move |ctl| rights_asked(ctl, &of, &new, caps.as_ref()))
-            .await
-            .map_err(UpdateError::Looks)?;
-        let had = packages::serial_asked(&packages::dir(&root, old));
+        let Change { links, asks } = change;
         let of = Owner::Package(name.clone());
-        let ports = app
-            .filter(|_| !links.is_empty())
-            .and_then(|c| more_ports(c, had));
-        asks.each(&of, ports.map(Ask::SerialPorts));
-        // an address that is in a param already becomes a grant with a new mark
-        let marks = ctl.marks_of(&unpacked).await;
-        if !links.is_empty() && marks.ask().is_some() {
-            let new = marks.beyond(&ctl.marks_here(old).await);
-            asks.each(&of, new.ask());
-        }
         let accepted = asks.answer(of, accept).map_err(|asks| UpdateError::Asks {
             name: name.clone(),
             version: def.version.clone(),

@@ -747,10 +747,10 @@ async fn the_other_form_of_a_driver_and_of_an_app() {
     let on_meter = json!([{ "path": "wy/{site}/downstream/meter", "level": "read" }]);
     let driver_process = json!({ "requester": on_meter, "host": { "listen": true } });
     let driver_component = json!({
-        "capabilities": { "net": ["udp:10.0.0.0/8:161"] }, "requester": on_plc,
+        "capabilities": { "net": ["udp:10.0.0.0/8:161"], "serial": 1 }, "requester": on_plc,
     });
     let app_process = json!({
-        "capabilities": { "net": ["api.example:443", "udp:bind:162"] }, "host": {},
+        "capabilities": { "net": ["api.example:443", "udp:bind:162"], "serial": 2 }, "host": {},
     });
     let app_component = json!({
         "capabilities": { "net": ["api.example:443"] }, "requester": on_plc,
@@ -758,12 +758,12 @@ async fn the_other_form_of_a_driver_and_of_an_app() {
     let component = PackageKind::Wasm;
     let process = PackageKind::Process;
     let [snmp, snmp_wasm, telegram_process, telegram] = [
-        ("snmp", process, driver_process),
-        ("snmp-wasm", component, driver_component),
-        ("telegram-process", process, app_process),
-        ("telegram", component, app_component),
+        ("snmp", process, driver_process, ""),
+        ("snmp-wasm", component, driver_component, "marks:host"),
+        ("telegram-process", process, app_process, ""),
+        ("telegram", component, app_component, ""),
     ]
-    .map(|(name, kind, more)| here.package(&zip(name, "1.0.0", kind, more, "")));
+    .map(|(name, kind, more, marks)| here.package(&zip(name, "1.0.0", kind, more, marks)));
     for (id, p) in [
         ("driver-process", &snmp),
         ("driver-component", &snmp_wasm),
@@ -781,6 +781,8 @@ async fn the_other_form_of_a_driver_and_of_an_app() {
             &[
                 "write on wy/{site}/downstream/plc",
                 "network udp:10.0.0.0/8:161",
+                "1 serial port",
+                "it may send to the address that a person enters in host",
             ][..],
         ),
         (
@@ -807,6 +809,7 @@ async fn the_other_form_of_a_driver_and_of_an_app() {
             &[
                 "network api.example:443",
                 "network udp:bind:162",
+                "2 serial ports",
                 "the network of this host: as a process the link is not limited by the broker, \
                  only its own code keeps to its net list",
             ],
@@ -816,4 +819,125 @@ async fn the_other_form_of_a_driver_and_of_an_app() {
         let args = map(&[("package", to.into())]);
         assert_eq!(b.asks(&path, "use_package", args).await, moves(to, asks));
     }
+}
+
+/// Who accepts what a move names gets the link on the other form; marks that nobody can read are
+/// named too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_goes_on_when_it_is_accepted() {
+    let (component, process) = (PackageKind::Wasm, PackageKind::Process);
+    let caps = json!({ "capabilities": { "serial": 1 } });
+    let host = "it may send to the address that a person enters in host";
+    for (n, (marks, ask)) in [("marks:host", host), ("marks:unread", UNREAD)]
+        .into_iter()
+        .enumerate()
+    {
+        let here = Here::new(&format!("asks-move-{n}"));
+        let p = here.package(&zip("snmp", "1.0.0", process, json!({ "host": {} }), ""));
+        here.package(&zip("snmp-wasm", "1.0.0", component, caps.clone(), marks));
+        here.link("s", &p, &map(&[]), Vec::new());
+        let b = here.start().await;
+        let to = |accept: bool| map(&[("package", "snmp-wasm".into()), ("accept", accept.into())]);
+        assert_eq!(
+            b.asks("links/s", "use_package", to(false)).await,
+            moves("snmp-wasm", &["1 serial port", ask])
+        );
+        b.act("links/s", "use_package", to(true)).await.unwrap();
+        assert_eq!(b.ctl.registry().links["s"].driver, "pkg:snmp-wasm");
+    }
+}
+
+/// A package of the project asks for all that a link gets with it, also for what the list of this
+/// broker names.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_package_of_the_project_names_what_it_reaches_on_the_host() {
+    let here = Here::new("asks-official");
+    let process = |v, host| {
+        zip(
+            "modbus",
+            v,
+            PackageKind::Process,
+            json!({ "host": host }),
+            "",
+        )
+    };
+    let p = here.package(&process("1.0.0", json!({})));
+    here.link("m", &p, &map(&[]), Vec::new());
+    let mut new = here.package(&process("2.0.0", json!({ "listen": true })));
+    new.official = true;
+    assert!(crate::official::host_unasked(&new).listen);
+    let links = [here.ctl.registry().links["m"].clone()];
+    let marks = params_reach::Marks::default();
+    let asks = here
+        .ctl
+        .asks_of_change(&links, Some(&p), &new, None, marks)
+        .await;
+    assert_eq!(asks.unwrap().words(), ["binding a TCP port"]);
+}
+
+/// A new link on another version of a package that links run: one refusal names what the new link
+/// gets and what each of them gets with it, and one `accept` is for all of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_link_that_brings_another_version_for_the_others() {
+    let here = Here::new("asks-over");
+    let p = here.package(&relay(1));
+    let on = |dirs: &str| map(&[("net", "api.example:443".into()), ("dirs", dirs.into())]);
+    here.link("a", &p, &on("/nowhere/a"), Vec::new());
+    here.link("b", &p, &on("/nowhere/b"), vec![grant("plc", Perm::Write)]);
+    let b = here.start().await;
+    let of_a = [
+        "link a: write on wy/{site}/downstream/plc",
+        "link a: read on wy/{site}/downstream/meter",
+        "link a: network udp:bind:162",
+        "link a: network udp:10.0.0.0/8:161",
+        "link a: serial ports of this host",
+        "link a: binding a TCP port",
+        "link a: reading and writing the directories in dirs",
+        "link a: reading and writing /nowhere/a",
+    ];
+    let of_b = [
+        "link b: read on wy/{site}/downstream/meter",
+        "link b: network udp:bind:162",
+        "link b: network udp:10.0.0.0/8:161",
+        "link b: serial ports of this host",
+        "link b: binding a TCP port",
+        "link b: reading and writing the directories in dirs",
+        "link b: reading and writing /nowhere/b",
+    ];
+    let own = [
+        "network api.example:443, udp:bind:162, udp:10.0.0.0/8:161",
+        "2 serial ports",
+        "write on wy/{site}/downstream/plc",
+        "read on wy/{site}/downstream/meter",
+        "serial ports of this host",
+        "binding a TCP port",
+        "reading and writing the directories in dirs",
+    ];
+    let ports = ["link a: 2 serial ports", "link b: 2 serial ports"];
+    let all = [&own[..], &of_a, &of_b, &ports].concat();
+    assert_eq!(
+        b.asks("links", "install_zip", as_link("new", relay(2)))
+            .await,
+        installs("relay 2.0.0", &all)
+    );
+
+    // the marks of the new version, for a link that runs and has nothing else to be asked
+    let here = Here::new("asks-over-marks");
+    let p = here.package(&probe("1.0.0", "host"));
+    here.link("p", &p, &map(&[]), Vec::new());
+    let b = here.start().await;
+    let new = || as_link("new", probe("2.0.0", "host proxy"));
+    let said = b.asks("links", "install_zip", new()).await;
+    let row = "link p: it may send to the address that a person enters in proxy";
+    assert!(said.contains(row), "{said}");
+    let Value::Map(mut args) = new() else {
+        panic!("a map")
+    };
+    args.insert("accept".into(), Value::Bool(true));
+    b.act("links", "install_zip", Value::Map(args))
+        .await
+        .unwrap();
+    let (links, packages) = b.state();
+    assert!(links.contains_key("new"));
+    assert_eq!(packages["probe"].version, "2.0.0");
 }
