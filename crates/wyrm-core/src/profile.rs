@@ -46,8 +46,9 @@ impl<C> Encode<C> for ProfileDef {
     }
 }
 
-impl<'b, C> Decode<'b, C> for ProfileDef {
-    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, decode::Error> {
+/// Trusted input only: it makes lists that no budget is asked for.
+impl<'b> Decode<'b, ()> for ProfileDef {
+    fn decode(d: &mut Decoder<'b>, _: &mut ()) -> Result<Self, decode::Error> {
         let input = d.input();
         let n = d
             .map()?

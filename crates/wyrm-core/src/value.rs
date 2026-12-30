@@ -1,5 +1,6 @@
 //! `~val` payload and the dynamic `Value` type. Spec: 03-val.
 
+use crate::budget::Charge;
 use crate::codec::{canonical_str_order, encode_float};
 use minicbor::data::Type;
 use minicbor::{decode, encode, Decode, Decoder, Encode, Encoder};
@@ -126,13 +127,17 @@ pub fn encode_str_map<W: encode::Write, C>(
 /// rule 6): input from anyone cannot make the decoder recurse past it.
 pub const MAX_DEPTH: usize = 32;
 
-impl<'b, C> Decode<'b, C> for Value {
-    fn decode(d: &mut Decoder<'b>, _ctx: &mut C) -> Result<Self, decode::Error> {
-        decode_value(d, 0)
+impl<'b, C: Charge> Decode<'b, C> for Value {
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, decode::Error> {
+        decode_value(d, ctx, 0)
     }
 }
 
-fn decode_value(d: &mut Decoder<'_>, depth: usize) -> Result<Value, decode::Error> {
+fn decode_value<C: Charge>(
+    d: &mut Decoder<'_>,
+    ctx: &mut C,
+    depth: usize,
+) -> Result<Value, decode::Error> {
     if depth > MAX_DEPTH {
         return Err(decode::Error::message(format!(
             "nesting deeper than {MAX_DEPTH}"
@@ -158,7 +163,8 @@ fn decode_value(d: &mut Decoder<'_>, depth: usize) -> Result<Value, decode::Erro
                 match d.array()? {
                     Some(n) => {
                         for _ in 0..n {
-                            out.push(decode_value(d, depth + 1)?);
+                            ctx.room(&mut out)?;
+                            out.push(decode_value(d, ctx, depth + 1)?);
                         }
                     }
                     None => loop {
@@ -166,7 +172,8 @@ fn decode_value(d: &mut Decoder<'_>, depth: usize) -> Result<Value, decode::Erro
                             d.skip()?;
                             break;
                         }
-                        out.push(decode_value(d, depth + 1)?);
+                        ctx.room(&mut out)?;
+                        out.push(decode_value(d, ctx, depth + 1)?);
                     },
                 }
                 Value::Array(out)
@@ -185,7 +192,8 @@ fn decode_value(d: &mut Decoder<'_>, depth: usize) -> Result<Value, decode::Erro
                         break;
                     }
                     let k = decode_str(d)?;
-                    let v = decode_value(d, depth + 1)?;
+                    let v = decode_value(d, ctx, depth + 1)?;
+                    ctx.entry::<String, Value>(out.len())?;
                     out.insert(k, v);
                     i += 1;
                 }
@@ -193,7 +201,7 @@ fn decode_value(d: &mut Decoder<'_>, depth: usize) -> Result<Value, decode::Erro
             }
             Type::Tag => {
                 d.tag()?;
-                decode_value(d, depth + 1)?
+                decode_value(d, ctx, depth + 1)?
             }
             t => return Err(decode::Error::message(format!("unsupported CBOR type {t}"))),
         })
@@ -240,7 +248,7 @@ impl<C> Encode<C> for Sample {
     }
 }
 
-impl<'b, C> Decode<'b, C> for Sample {
+impl<'b, C: Charge> Decode<'b, C> for Sample {
     fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, decode::Error> {
         let mut v = Value::Null;
         let mut q = Quality::Good;
@@ -291,7 +299,7 @@ impl<C> Encode<C> for HistRow {
     }
 }
 
-impl<'b, C> Decode<'b, C> for HistRow {
+impl<'b, C: Charge> Decode<'b, C> for HistRow {
     fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, decode::Error> {
         let n = d
             .array()?
@@ -332,7 +340,7 @@ impl<C> Encode<C> for SetRequest {
     }
 }
 
-impl<'b, C> Decode<'b, C> for SetRequest {
+impl<'b, C: Charge> Decode<'b, C> for SetRequest {
     fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, decode::Error> {
         let mut v = None;
         for _ in 0..d

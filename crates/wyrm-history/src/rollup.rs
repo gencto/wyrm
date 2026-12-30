@@ -83,10 +83,10 @@ mod opt_value {
         Ok(())
     }
 
-    pub fn decode<C>(d: &mut Decoder<'_>, ctx: &mut C) -> Result<Option<Value>, decode::Error> {
+    pub fn decode<C>(d: &mut Decoder<'_>, _ctx: &mut C) -> Result<Option<Value>, decode::Error> {
         match d.array()? {
             Some(0) => Ok(None),
-            Some(1) => Value::decode(d, ctx).map(Some),
+            Some(1) => Value::decode(d, &mut ()).map(Some),
             _ => Err(decode::Error::message("an optional value has 0 or 1 items")),
         }
     }

@@ -11,6 +11,9 @@ use minicbor::{decode, encode, Decode, Decoder, Encode, Encoder};
 pub enum CodecError {
     #[error("cbor decode: {0}")]
     Decode(String),
+    /// The input costs more than its [`DecodeBudget`](crate::DecodeBudget).
+    #[error("cbor decode: {0}")]
+    Budget(crate::budget::Spent),
     #[error("cbor encode: {0}")]
     Encode(String),
 }
@@ -55,6 +58,8 @@ pub fn value_to_vec(v: &crate::Value) -> Vec<u8> {
     encode_to_vec(v)
 }
 
+/// Decode input of a trusted party. Data from a component goes through a
+/// [`DecodeBudget`](crate::DecodeBudget).
 pub fn from_slice<'b, T: Decode<'b, ()>>(bytes: &'b [u8]) -> Result<T> {
     minicbor::decode(bytes).map_err(|e| CodecError::Decode(e.to_string()))
 }

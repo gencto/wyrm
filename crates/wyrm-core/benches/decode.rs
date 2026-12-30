@@ -69,7 +69,10 @@ fn main() {
         let action = ActionMeta::new()
             .param("value", ParamMeta::of(TypeCode::Number))
             .param("unit", ParamMeta::of(TypeCode::String));
-        let mut m = NodeMeta::number().unit("°C").display("Boiler").cfg("k", 1.5);
+        let mut m = NodeMeta::number()
+            .unit("°C")
+            .display("Boiler")
+            .cfg("k", 1.5);
         m.actions = Some(BTreeMap::from([("set".to_owned(), action)]));
         to_vec(&m).unwrap()
     };

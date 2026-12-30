@@ -8,6 +8,7 @@
 pub mod args;
 pub mod attachment;
 pub mod audit;
+pub mod budget;
 pub mod clock;
 pub mod codec;
 pub mod decode;
@@ -34,6 +35,7 @@ pub mod weburl;
 pub mod wire;
 
 pub use attachment::Attachment;
+pub use budget::DecodeBudget;
 pub use meta::{ActionMeta, NodeMeta, Perm, TypeCode, Writable};
 pub use ptok::PtokClaims;
 pub use status::{Status, StatusGroup};

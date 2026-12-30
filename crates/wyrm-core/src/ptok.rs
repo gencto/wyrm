@@ -305,8 +305,9 @@ impl<'b, C> Decode<'b, C> for Grant {
     }
 }
 
-impl<'b, C> Decode<'b, C> for PtokClaims {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, decode::Error> {
+/// Trusted input only, as [`crate::profile::ProfileDef`]: no budget is asked for its lists.
+impl<'b> Decode<'b, ()> for PtokClaims {
+    fn decode(d: &mut Decoder<'b>, _: &mut ()) -> Result<Self, decode::Error> {
         let mut c = PtokClaims::default();
         let mut seen_jti = false;
         for _ in 0..map_len(d)? {
@@ -323,7 +324,7 @@ impl<'b, C> Decode<'b, C> for PtokClaims {
                     }
                 }
                 "grants" => {
-                    for g in d.array_iter_with::<C, Grant>(ctx)? {
+                    for g in d.array_iter::<Grant>()? {
                         c.grants.push(g?);
                     }
                 }
@@ -347,7 +348,7 @@ impl<'b, C> Decode<'b, C> for PtokClaims {
                 }
                 "auth" => {
                     let mut auth = Vec::new();
-                    for g in d.array_iter_with::<C, Grant>(ctx)? {
+                    for g in d.array_iter::<Grant>()? {
                         auth.push(g?);
                     }
                     c.auth = Some(auth);
