@@ -270,7 +270,7 @@ impl Charge for DecodeBudget {
 
     /// A node for every [`NODE_LEAST`] entries: there are never more, in whatever order they come.
     fn entry<K, V>(&mut self, len: usize) -> core::result::Result<(), decode::Error> {
-        if len % NODE_LEAST != 0 {
+        if !len.is_multiple_of(NODE_LEAST) {
             return Ok(());
         }
         let node = NODE_ROOM * (size_of::<K>() + size_of::<V>()) + 2 * BLOCK;

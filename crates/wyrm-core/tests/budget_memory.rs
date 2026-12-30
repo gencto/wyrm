@@ -10,6 +10,7 @@ use minicbor::Decode;
 use wyrm_bench::Allocs;
 use wyrm_core::budget::{Spent, MAX_DECODED_BYTES};
 use wyrm_core::codec::{from_slice, CodecError};
+use wyrm_core::meta::MetaPatch;
 use wyrm_core::{DecodeBudget, NodeMeta, Value};
 
 #[global_allocator]
@@ -99,6 +100,17 @@ fn a_budget_bounds_the_heap() {
             charged::<NodeMeta>("attr", &meta(7, map(n, step, &[0x80])));
             charged::<NodeMeta>("actions", &meta(8, map(n, step, &action(true))));
         }
+        // {10: 1, "patch": {0: null, …}}
+        let mut patch = vec![0xa2, 10, 1, 0x65];
+        patch.extend(b"patch");
+        patch.push(0xb9);
+        patch.extend(u16::try_from(n).unwrap().to_be_bytes());
+        (0..n).for_each(|i| {
+            patch.push(0x1a);
+            patch.extend(i.to_be_bytes());
+            patch.push(0xf6);
+        });
+        charged::<MetaPatch>("patch", &patch);
         charged::<NodeMeta>("choices", &meta(3, list(n, |_| vec![0x61, b'a'])));
     }
 

@@ -397,7 +397,7 @@ mod tests {
         };
         for sample in [false, true] {
             let poll = |sizes: &[u16]| {
-                let points = sizes.iter().map(|n| (n.to_string().into(), Vec::new()));
+                let points = sizes.iter().map(|n| (n.to_string(), Vec::new()));
                 let mut n = sizes.iter();
                 read_all(points.collect(), |_| Ok(maps(*n.next().unwrap(), sample)))
             };
