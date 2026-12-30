@@ -874,6 +874,54 @@ mod tests {
         b.session.close().await.unwrap();
     }
 
+    /// A rebuild of the router waits for a person's install on a package, and none begins
+    /// meanwhile. The link has its grants from the first moment, also when it does not come up.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_rebuild_waits_for_an_install_by_driver() {
+        let (b, _asks) = two_forms("install-rebuild", "pkg:snmp-wasm", "").await;
+        b.gate.go.add_permits(1);
+        b.until("it runs", |b| b.up() == 1).await;
+        let mut p = b.ctl.registry().packages["snmp-wasm"].clone();
+        let grant = crate::registry::LinkGrant::new("wy/{site}/downstream/x", Perm::Read);
+        p.requester = vec![grant.clone()];
+        b.ctl.apply(Op::PutPackage(p)).unwrap();
+        let install = |id: &str| {
+            let (admin, id) = (b.admin(), id.to_owned());
+            tokio::spawn(async move {
+                let (driver, none) = ("pkg:snmp-wasm".to_owned(), BTreeMap::new());
+                admin
+                    .install_by_driver(id, driver, None, none, true, "t")
+                    .await
+            })
+        };
+        let has = |id: &str| b.ctl.registry().links[id].grants.clone();
+
+        let under_way = install("y");
+        b.until("it starts", |b| b.asked().len() == 2).await;
+        assert_eq!(has("y"), std::slice::from_ref(&grant));
+        let keys = b.ctl.secrets.names("y");
+        assert!(keys.iter().any(|k| k == wyrm_link_sdk::REQUESTER_KEY));
+        let ctl = b.ctl.clone();
+        let rebuild = tokio::spawn(async move { ctl.quiesce(Duration::from_secs(60)).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!rebuild.is_finished());
+        assert_eq!(
+            install("x").await.unwrap().unwrap_err().status,
+            Status::Busy
+        );
+        assert!(!b.ctl.registry().links.contains_key("x"));
+        b.gate.go.add_permits(1);
+        under_way.await.unwrap().unwrap();
+        rebuild.await.unwrap();
+        b.ctl.reopen();
+
+        b.at.embedded.state().closed = true;
+        assert!(install("x").await.unwrap().is_err());
+        assert_eq!(has("x"), [grant]);
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
     /// The process of a driver has no net list: who moves a component there is told.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_component_becomes_a_process_only_when_that_is_accepted() {

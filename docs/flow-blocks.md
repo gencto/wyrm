@@ -1151,7 +1151,7 @@ copy then has static targets, as if you wrote each copy by hand.
       "nodes": {
         "work": {"type": "step", "id": "work", "title": "Install the link"},
         "go": {"type": "invoke", "path": "wy/{item}/sys/links",
-               "action": "install", "step": "work"}
+               "action": "install", "args": {"accept": true}, "step": "work"}
       }
     }
   },
@@ -1163,6 +1163,9 @@ copy then has static targets, as if you wrote each copy by hand.
 }
 ```
 
+- `accept` gives the link what its package asks for. A driver that runs from a
+  package needs it when the package asks for anything: read the asks first,
+  with one call of `install` without it.
 - `items`: 0 to 1000 texts, each one key segment (`[A-Za-z0-9_.-]`, not
   starting with `~`, 1 to 128 bytes), unique in the list.
 - `input` (optional): the block input that gets the item as its constant in

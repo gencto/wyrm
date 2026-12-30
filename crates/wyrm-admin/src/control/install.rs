@@ -1,6 +1,7 @@
 //! Link packages: install from a driver, a zip, a URL, Git or the
 //! repository, upgrades and removal.
 
+use super::consent::LinkRights;
 use super::params_reach::Marks;
 use super::*;
 use wyrm_core::named::OrUnknown;
@@ -230,33 +231,57 @@ fn given_to_new_link(
     def: &PackageDef,
     app: Option<&Capabilities>,
     host: &HostGrants,
-) -> Result<consent::GivenHost, LinkError> {
+) -> Result<consent::Given, LinkError> {
     let of = Owner::Package(def.name.clone());
     for r in rights_of(def, app).rows() {
         accepted.covers(&of, r.asks())?;
     }
-    accepted.gives(&of, host.clone())
+    let rights = LinkRights {
+        host: host.clone(),
+        grants: def.requester.clone(),
+    };
+    accepted.gives(&of, rights)
 }
 
-/// A new link without a `net` among the `params` that a person gives gets that of the package with
-/// `caps`; with one it has the person's, and nothing of the package's.
-fn share_net(
-    mut params: BTreeMap<String, Value>,
+/// The params of a new link that a person makes on the package `def` in `dir`, with `caps`: those
+/// of a link that comes with an install of the package, and over them the person's `own`. With a
+/// `net` among them the link has nothing of the package's.
+fn params_on_package(
+    dir: &Path,
+    def: &PackageDef,
+    mut own: BTreeMap<String, Value>,
     caps: &mut Capabilities,
-) -> BTreeMap<String, Value> {
-    let own = wyrm_core::decode::Record::of(params.clone()).opt::<String>(NET);
-    match own {
-        Ok(None) if caps.net.is_empty() => {}
-        Ok(None) => {
-            params.insert(NET.to_owned(), Value::Str(caps.net.join(",")));
-        }
+) -> std::io::Result<BTreeMap<String, Value>> {
+    let mut read = wyrm_core::decode::Record::of(own.clone());
+    match read.opt::<String>(NET) {
+        // `null` is none too
+        Ok(None) => own = read.rest(),
         Ok(Some(_)) | Err(_) => caps.net.clear(),
     }
-    params
+    let mut params = packages::link_params_in(dir, def, caps)?;
+    params.extend(own);
+    Ok(params)
 }
 
 /// The param with the network list of a link.
 const NET: &str = "net";
+
+/// The grants of a new link, one per path, as [`Op::SetLinkGrant`] would leave them.
+fn checked_grants(
+    asked: Vec<crate::registry::LinkGrant>,
+) -> Result<Vec<crate::registry::LinkGrant>, LinkError> {
+    let mut by_path = BTreeMap::new();
+    for g in asked {
+        if g.perm != Perm::None {
+            crate::registry::check_grant(&g.path, g.perm).map_err(LinkError::from)?;
+        }
+        by_path.insert(g.path.clone(), g);
+    }
+    let mut grants: Vec<_> = by_path.into_values().collect();
+    grants.retain(|g| g.perm != Perm::None);
+    grants.sort();
+    Ok(grants)
+}
 
 /// What a new link runs.
 struct RunsOn {
@@ -415,7 +440,8 @@ impl Admin {
     /// `links ▸ install`, and `upstream ▸ add_output` of a driver: a person makes the link `id` on
     /// `driver` (`mode` left out: what the driver runs as). On a package it gets what a link gets
     /// that comes with an install of the package, after the same asks; params that the person
-    /// gives are theirs. A driver of the build asks for nothing.
+    /// gives are theirs. A driver of the build asks for nothing. A long step, as every install: a
+    /// rebuild of the router waits for it.
     pub(super) async fn install_by_driver(
         &self,
         id: String,
@@ -425,19 +451,24 @@ impl Admin {
         accept: bool,
         sub: &str,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
+        let _busy = self.ctl.busy()?;
         let new = self.ctl.new_link(&id)?;
         let on = self.runs_on(&id, driver, mode, &Value::Map(params.clone()))?;
         let Some(p) = on.package.clone() else {
-            let host = host_grants::of_build(&on.driver, on.mode);
+            let rights = LinkRights {
+                host: host_grants::of_build(&on.driver, on.mode),
+                grants: Vec::new(),
+            };
             return self
-                .make_link(&new, on, Value::Map(params), host, sub)
+                .make_link(&new, on, Value::Map(params), rights, sub)
                 .await;
         };
         let dir = packages::dir(&self.ctl.packages_root(), &p);
         let mut caps = packages::capabilities_in(&dir, p.kind)
             .map_err(|e| LinkError::internal(format!("package {}: {e}", p.name)))?;
         if let Some(caps) = &mut caps {
-            params = share_net(params, caps);
+            params = params_on_package(&dir, &p, params, caps)
+                .map_err(|e| LinkError::internal(format!("package {}: {e}", p.name)))?;
         }
         let marks = self.ctl.marks_here(&p).await;
         let accepted = asks_of_new_link(&p, caps.as_ref(), &marks, Trust::Person)
@@ -451,48 +482,26 @@ impl Admin {
                 ))
             })?;
         let host = crate::official::host_asked(&p);
-        let host = given_to_new_link(&accepted, &p, caps.as_ref(), &host)?.into_grants();
-        let params = Value::Map(params);
-        let reply = self.make_link(&new, on, params, host, sub).await?;
-        self.grant_requested(&id, &p.requester, sub).await?;
-        Ok(reply)
+        let rights = given_to_new_link(&accepted, &p, caps.as_ref(), &host)?.into_rights();
+        self.make_link(&new, on, Value::Map(params), rights, sub)
+            .await
     }
 
-    /// A new link `id` on `driver` with `host`, for an operation that asked for it.
+    /// A new link `id` on `driver` with what is `given`, for an operation that asked for it.
     pub(super) async fn install_link(
         &self,
         id: String,
         driver: String,
         mode: Mode,
         params: Value,
-        host: consent::GivenHost,
+        given: consent::Given,
         sub: &str,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let new = self.ctl.new_link(&id)?;
         let on = self.runs_on(&id, driver, Some(mode), &params)?;
-        host.check(&id, &on.driver);
-        self.make_link(&new, on, params, host.into_grants(), sub)
+        given.check(&id, &on.driver);
+        self.make_link(&new, on, params, given.into_rights(), sub)
             .await
-    }
-
-    /// The grants that the package of the new link `id` asks for; one restart for all of them.
-    async fn grant_requested(
-        &self,
-        id: &str,
-        grants: &[crate::registry::LinkGrant],
-        sub: &str,
-    ) -> Result<(), LinkError> {
-        let mut changed = false;
-        for g in grants {
-            changed |= self.set_grant(id, &g.path, g.perm, sub)?;
-        }
-        if changed {
-            self.restart_for_grants(id, sub).await?;
-        }
-        if !grants.is_empty() {
-            self.ctl.schedule_reload(Rebuild::Grants, id);
-        }
-        Ok(())
     }
 
     /// What a new link `id` with `params` runs on `driver`; refused before anything changes.
@@ -585,18 +594,22 @@ impl Admin {
         })
     }
 
-    /// The link that `new` holds the id of, on `on` with `host`: its files, its record, its start.
+    /// The link that `new` holds the id of, on `on` with `rights`: its files, its record, its start.
+    /// The record has all its rights from the first moment: a link that does not come up now has
+    /// them when it does.
     async fn make_link(
         &self,
         new: &NewLink<'_>,
         on: RunsOn,
         params: Value,
-        host: HostGrants,
+        rights: LinkRights,
         sub: &str,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let ctl = &self.ctl;
         let id = new.id.clone();
         let RunsOn { driver, mode, .. } = on;
+        let LinkRights { host, grants } = rights;
+        let grants = checked_grants(grants)?;
         let (of, new) = (host.clone(), params.clone());
         ctl.looks(move |ctl| ctl.check_roots(&of, &new)).await??;
         ctl.clear_link_dir(&id, sub)?;
@@ -613,7 +626,7 @@ impl Admin {
             display: None,
             granted: None,
             log_level: None,
-            grants: Vec::new(),
+            grants,
             host: Some(host),
         };
         ctl.secrets
@@ -624,6 +637,16 @@ impl Admin {
         if let Some(h) = def.host.as_ref().filter(|h| !h.is_empty()) {
             ctl.record_host(&id, h, sub);
         }
+        for g in &def.grants {
+            let shown = format!("{} {}", g.path, g.perm.name());
+            ctl.record(sub, AuditOp::LinkGrant, &id, Status::Ok, &shown);
+        }
+        if !def.grants.is_empty() {
+            // the router ACL and every link's trust list follow
+            ctl.schedule_reload(Rebuild::Grants, &id);
+        }
+        ctl.ensure_requester_key(&def)
+            .map_err(|e| LinkError::internal(e.to_string()))?;
         ctl.ensure_store_key(&id)
             .map_err(|e| LinkError::internal(e.to_string()))?;
         if def.driver == AGENT_DRIVER {
@@ -823,10 +846,6 @@ impl Admin {
             if let Some(h) = super::host_grants::words(&host) {
                 message.push_str(&format!("; host: {h}"));
             }
-            // the grants the package asks for, shown and audited
-            self.grant_requested(link, &def.requester, sub)
-                .await
-                .map_err(InstallError::Rights)?;
             for g in &def.requester {
                 message.push_str(&format!("; grant {} {}", g.path, g.perm.name()));
             }
