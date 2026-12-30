@@ -1,6 +1,9 @@
 # ADR 0088 — Guaranteed commands
 
-- **Status:** proposed · 2026-12-30
+- **Status:** deferred · 2026-12-30 (proposed the same day)
+- **Deferred by the owner, 2026-12-30:** not built for now. The scheduler's own write, confirm and retry covers the
+  need of today, and the scheduler is not refactored. The text stays as the design to start from; its questions are
+  not answered. Nothing in `spec/` or in the code changes because of this ADR.
 - **Asked by:** the owner, 2026-12-30: (a) a notice of the outcome of commands a data-flow sends and of logic an
   upstream broker deploys below; (b) a way to guarantee that a command is delivered; (c) one "write, confirm, retry"
   machine, not a second copy of the scheduler's.
