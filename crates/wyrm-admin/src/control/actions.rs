@@ -143,6 +143,22 @@ pub(super) struct Rollback {
     pub rev: u32,
 }
 
+/// `links/<id> ▸ use_package`.
+#[derive(Args)]
+pub(super) struct UsePackage {
+    #[param(
+        display = "Package",
+        desc = "The other form of this link's driver: an installed package"
+    )]
+    pub package: String,
+    #[param(
+        display = "Accept requested rights",
+        desc = "The link gets what the package asks for and the link does not have",
+        absent = false
+    )]
+    pub accept: bool,
+}
+
 /// `links/<id> ▸ set_secret`.
 #[derive(Args)]
 pub(super) struct SetSecret {

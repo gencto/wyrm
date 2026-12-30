@@ -2,6 +2,7 @@
 //! and the app components they run.
 
 use super::*;
+use wyrm_admin::control::Typed;
 use wyrm_core::decode::Record;
 
 pub(super) struct Running<L: Link>(pub(super) LinkHandle<L>);
@@ -243,6 +244,23 @@ impl EmbeddedHost for Drivers {
                 .await
                 .map_err(|e| LinkError::internal(format!("reload: {e}")))?
         })
+    }
+
+    fn typed_addresses(&self, name: &str, connections: &Value) -> Typed {
+        match wyrm_link_wasm::package_world(name) {
+            Some(ComponentWorld::FrameworkDriver) => {
+                match wyrm_link_wasm::driver::typed_addresses(name, connections) {
+                    Some(all) => Typed::Known(all),
+                    None => Typed::Unknown,
+                }
+            }
+            Some(_) => Typed::Nothing,
+            None => Typed::Unknown,
+        }
+    }
+
+    fn marked_params(&self, name: &str, bytes: &[u8]) -> Result<Vec<String>, LinkError> {
+        wyrm_link_wasm::driver::marked_params(name, bytes)
     }
 
     fn start(

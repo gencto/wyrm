@@ -9,11 +9,20 @@ pub use crate::bindings::driver as bindings;
 /// Exports `$driver` (a type that implements `wyrm_driver_api::Driver`) as the component's world
 /// `wyrm:driver/framework-driver`.
 ///
+/// `export_driver!($driver, udp)` for a driver that has sockets of `wyrm-link-io`: only then does
+/// the component import `wyrm:io/udp`.
+///
 /// Use it once, in the driver crate built as a `cdylib` for `wasm32-unknown-unknown`. The driver's
 /// transport and plans live in a thread-local cell: an instance runs one call at a time.
 #[macro_export]
 macro_rules! export_driver {
     ($driver:ty) => {
+        $crate::export_driver!(@world $driver, ());
+    };
+    ($driver:ty, udp) => {
+        $crate::export_driver!(@world $driver, $crate::driver::install_udp());
+    };
+    (@world $driver:ty, $io:expr) => {
         const _: () = {
             ::std::thread_local! {
                 static __WYRM_DRIVER: $crate::driver::Cell<$driver> =
@@ -36,6 +45,7 @@ macro_rules! export_driver {
                     $crate::driver::convert::<$driver>(&action, &args, folder)
                 }
                 fn open(conn: __Bytes) -> __Answer {
+                    $io;
                     $crate::driver::open::<$driver>(&__WYRM_DRIVER, &conn)
                 }
                 fn set_plan(
@@ -86,11 +96,17 @@ macro_rules! export_driver {
 
 #[cfg(target_family = "wasm")]
 pub use guest::*;
+#[cfg(target_family = "wasm")]
+pub use system::install_udp;
 
 #[cfg(target_family = "wasm")]
 mod system {
-    use super::bindings::wyrm::io::{clock, log, poll};
-    use wyrm_link_io::{Flags, System};
+    use super::bindings::wyrm::io::{clock, log, poll, random, udp};
+    use std::io::{Error, ErrorKind, Result};
+    use std::net::{IpAddr, SocketAddr};
+    use wyrm_core::Status;
+    use wyrm_link_api::AppError;
+    use wyrm_link_io::{Datagrams, Flags, System};
 
     struct Wit;
 
@@ -98,13 +114,84 @@ mod system {
         fn monotonic_us(&self) -> u64 {
             clock::monotonic_us()
         }
-        fn wait(&self, timeout_ms: u32) -> Flags {
-            let r = poll::wait(&[], timeout_ms);
+        fn random(&self, buf: &mut [u8]) -> Result<()> {
+            for part in buf.chunks_mut(MAX_RANDOM) {
+                let n = u32::try_from(part.len()).unwrap_or(0);
+                let got = random::bytes(n).map_err(|e| error(&e))?;
+                if got.len() != part.len() {
+                    return Err(ErrorKind::UnexpectedEof.into());
+                }
+                part.copy_from_slice(&got);
+            }
+            Ok(())
+        }
+        fn wait(&self, handles: &[u32], timeout_ms: u32, ready: &mut Vec<u32>) -> Flags {
+            let r = poll::wait(handles, timeout_ms);
+            ready.extend(r.handles);
             Flags {
                 asked: r.asked,
                 cut: r.cut,
             }
         }
+    }
+
+    /// Bytes of one `random.bytes`.
+    const MAX_RANDOM: usize = 1024;
+
+    fn error(e: &[u8]) -> Error {
+        let e = AppError::from_cbor(e);
+        let kind = match e.status {
+            Status::Timeout => ErrorKind::TimedOut,
+            Status::PermissionDenied => ErrorKind::PermissionDenied,
+            Status::InvalidParameter => ErrorKind::InvalidInput,
+            Status::NotFound => ErrorKind::NotConnected,
+            Status::Busy => ErrorKind::AddrInUse,
+            _ => ErrorKind::Other,
+        };
+        Error::new(kind, e.msg)
+    }
+
+    fn address(ip: &str) -> Result<IpAddr> {
+        ip.parse()
+            .map_err(|_not_an_ip| Error::from(ErrorKind::InvalidData))
+    }
+
+    impl Datagrams for Wit {
+        fn bind(&self, at: SocketAddr) -> Result<u32> {
+            udp::bind(&udp::Options {
+                port: at.port(),
+                addr: (!at.ip().is_unspecified()).then(|| at.ip().to_string()),
+                ipv6: at.is_ipv6(),
+                broadcast: false,
+                reuse: false,
+            })
+            .map_err(|e| error(&e))
+        }
+        fn local_addr(&self, sock: u32) -> Result<SocketAddr> {
+            let (ip, port) = udp::local_addr(sock).map_err(|e| error(&e))?;
+            Ok(SocketAddr::new(address(&ip)?, port))
+        }
+        fn send(&self, sock: u32, to: SocketAddr, data: &[u8]) -> Result<()> {
+            udp::send(sock, &to.ip().to_string(), to.port(), data).map_err(|e| error(&e))
+        }
+        fn recv(&self, sock: u32, max: u32) -> Result<Option<(SocketAddr, Vec<u8>)>> {
+            match udp::recv(sock, max, 0).map_err(|e| error(&e))? {
+                Some(d) => Ok(Some((SocketAddr::new(address(&d.addr)?, d.port), d.data))),
+                None => Ok(None),
+            }
+        }
+        fn resolve(&self, host: &str, timeout_ms: u32) -> Result<Vec<IpAddr>> {
+            let all = udp::resolve(host, timeout_ms).map_err(|e| error(&e))?;
+            all.iter().map(|ip| address(ip)).collect()
+        }
+        fn close(&self, sock: u32) {
+            udp::close(sock);
+        }
+    }
+
+    /// The sockets of `wyrm-link-io` stand on `wyrm:io/udp` (`export_driver!(…, udp)`).
+    pub fn install_udp() {
+        wyrm_link_io::install_udp(&Wit);
     }
 
     /// The level `error` of `wyrm:io/log` (`wyrm_link_api::Level`).

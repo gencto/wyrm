@@ -1,5 +1,7 @@
 //! The SNMP driver against its in-process agent, through the real wire
-//! format (`TestHarness`: in-memory Zenoh session, UDP on loopback).
+//! format (`TestHarness`: in-memory Zenoh session, UDP on loopback). Every test runs with the
+//! driver compiled in and with the driver as a WebAssembly component (ADR 0086), from one body.
+//! The component is built here; its tests skip when the target wasm32-unknown-unknown is missing.
 
 #![allow(
     clippy::unwrap_used,
@@ -14,12 +16,143 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use wyrm_core::{Perm, Quality, Sample, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::{NodeState, Tree};
-use wyrm_link_sdk::{Secret, TestHarness};
+use wyrm_link_sdk::{Link, Secret, TestHarness};
 use wyrm_link_snmp::ber::{Oid, SnmpValue};
 use wyrm_link_snmp::sim::Forge;
 use wyrm_link_snmp::{sim, Snmp};
+use wyrm_link_wasm::driver::DriverConfig;
+use wyrm_link_wasm::DriverLink;
+use wyrm_wasm_host::NetPolicy;
 
-type H = TestHarness<Snmp>;
+#[path = "component/mod.rs"]
+mod component;
+
+/// The driver in one of its forms.
+trait Form {
+    type L: Link;
+    /// ICMP "port unreachable" ends a connection of this form (`ConnectionRefused`). The host
+    /// tells a component nothing of it: the agent is silent.
+    const REFUSED: bool;
+    /// The params of a link with this tree, whose agents are on `ports` of loopback; `None`: the
+    /// form cannot run here.
+    fn config(tree: Tree, ports: &[u16]) -> Option<<Self::L as Link>::Config>;
+}
+
+type H<F> = TestHarness<<F as Form>::L>;
+
+/// The driver compiled in.
+struct Native;
+
+impl Form for Native {
+    type L = Snmp;
+    const REFUSED: bool = true;
+    fn config(tree: Tree, _ports: &[u16]) -> Option<Tree> {
+        Some(tree)
+    }
+}
+
+/// The driver as a component.
+struct Component;
+
+impl Form for Component {
+    type L = DriverLink;
+    const REFUSED: bool = false;
+    fn config(tree: Tree, ports: &[u16]) -> Option<DriverConfig> {
+        // loopback needs an entry of `net` beside the typed address
+        let of = |p: &u16| [format!("udp:127.0.0.1:{p}"), format!("udp:[::1]:{p}")];
+        let net: Vec<String> = ports.iter().flat_map(of).collect();
+        component::package().map(|p| DriverConfig {
+            component: p.into(),
+            memory_mb: 16,
+            call_ms: 2000,
+            net: NetPolicy::parse(&net.join(",")).expect("net"),
+            tree,
+        })
+    }
+}
+
+/// Each test in both forms.
+macro_rules! both_forms {
+    ($($test:ident,)*) => {
+        mod native {
+            $(#[tokio::test(flavor = "multi_thread")]
+            async fn $test() {
+                super::$test::<super::Native>().await;
+            })*
+        }
+        mod wasm {
+            $(#[tokio::test(flavor = "multi_thread")]
+            async fn $test() {
+                if super::component::package().is_none() {
+                    eprintln!(
+                        "SKIP {}: target wasm32-unknown-unknown is not installed \
+                         (rustup target add wasm32-unknown-unknown)",
+                        stringify!($test)
+                    );
+                    return;
+                }
+                super::$test::<super::Component>().await;
+            })*
+        }
+    };
+}
+
+both_forms! {
+    conversions_of_every_type,
+    batches_of_max_varbinds_and_getbulk_columns,
+    point_errors_are_isolated,
+    a_malformed_value_fails_its_point_only,
+    a_request_without_an_answer_fails_its_points_only,
+    writes_and_read_back,
+    rates_wrap_and_start_again,
+    silent_agent_degrades_quality,
+    a_late_reply_is_never_taken,
+    unreachable_agent_then_reconnect,
+    localhost_reaches_an_ipv4_agent,
+    an_ipv6_only_agent_is_reached_after_ipv4,
+    wrong_community_is_silence,
+    device_community_override,
+    authorization_error_fails_the_device,
+    v3_users_read_and_write,
+    v3_refusals_are_clear,
+    a_stale_v3_reply_is_never_taken,
+    a_v3_reply_with_a_bad_mac_is_never_taken,
+    an_unauthenticated_v3_reply_is_never_taken,
+    a_v3_reply_without_privacy_to_an_authpriv_request_is_never_taken,
+    a_plain_v3_reply_flagged_private_is_never_taken,
+    a_v3_reply_from_another_engine_is_never_taken,
+    a_late_v3_reply_is_never_taken,
+    a_replay_after_a_forced_reconnect_is_refused,
+    an_agent_without_the_time_check_still_opens,
+    a_pinned_engine_id_refuses_any_other,
+    reset_engine_clock_after_the_agent_lost_its_boots,
+    rediscovery_is_rate_limited,
+    an_unknown_engine_report_for_the_known_engine_keeps_the_connection,
+    an_unknown_v3_context_is_named,
+    v3_time_window_resync,
+    walk_action,
+    add_bounds_and_secrets,
+}
+
+/// The ports of the connections in `tree`.
+fn ports(tree: &Tree) -> Vec<u16> {
+    let Value::Map(top) = &tree.0 else {
+        return Vec::new();
+    };
+    let Some(Value::Map(conns)) = top.get("connections") else {
+        return Vec::new();
+    };
+    let port = |c: &Value| match c {
+        Value::Map(c) => u16::try_from(c.get("port")?.as_f64()? as u64).ok(),
+        _ => None,
+    };
+    conns.values().filter_map(port).collect()
+}
+
+async fn start<F: Form>(tree: Tree) -> H<F> {
+    let ports = ports(&tree);
+    H::<F>::start(F::config(tree, &ports).expect("the form runs here")).await
+}
 
 fn map(kv: &[(&str, Value)]) -> Value {
     Value::Map(
@@ -118,25 +251,25 @@ fn tree(conn: &[(&str, Value)], dev: &[(&str, Value)], points: Value) -> Tree {
     Tree(map(&[("connections", map(&[("c1", map(&c))]))]))
 }
 
-fn state(h: &H, base: &str) -> Option<String> {
+fn state<L: Link>(h: &TestHarness<L>, base: &str) -> Option<String> {
     match h.ctx().last(&format!("{base}/status"))?.v {
         Value::UInt(i) => NodeState::NAMES.get(i as usize).map(|s| (*s).to_owned()),
         _ => None,
     }
 }
 
-fn error(h: &H, base: &str) -> Option<String> {
+fn error<L: Link>(h: &TestHarness<L>, base: &str) -> Option<String> {
     match h.ctx().last(&format!("{base}/error"))?.v {
         Value::Str(s) => Some(s),
         _ => None,
     }
 }
 
-fn val(h: &H, p: &str) -> Option<Value> {
+fn val<L: Link>(h: &TestHarness<L>, p: &str) -> Option<Value> {
     h.ctx().last(&format!("c1/d1/{p}")).map(|s| s.v)
 }
 
-fn qual(h: &H, p: &str) -> Option<Quality> {
+fn qual<L: Link>(h: &TestHarness<L>, p: &str) -> Option<Quality> {
     h.ctx().last(&format!("c1/d1/{p}")).map(|s| s.q)
 }
 
@@ -157,7 +290,7 @@ fn status(a: &wyrm_core::Attachment) -> Option<Status> {
 }
 
 /// Every `~val` sample published for `path`, in order.
-async fn samples(h: &H, path: &str) -> Arc<Mutex<Vec<Sample>>> {
+async fn samples<L: Link>(h: &TestHarness<L>, path: &str) -> Arc<Mutex<Vec<Sample>>> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let s = seen.clone();
     h.session()
@@ -174,8 +307,8 @@ async fn samples(h: &H, path: &str) -> Arc<Mutex<Vec<Sample>>> {
 }
 
 /// Invoke `action` on `path` with a token of `perm`.
-async fn act(
-    h: &H,
+async fn act<L: Link>(
+    h: &TestHarness<L>,
     path: &str,
     action: &str,
     args: Value,
@@ -187,8 +320,7 @@ async fn act(
     (status(&r.att), r.value())
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn conversions_of_every_type() {
+async fn conversions_of_every_type<F: Form>() {
     let (addr, _agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[
         ("descr", scalar(SYS_DESCR, &[])),
@@ -221,7 +353,7 @@ async fn conversions_of_every_type() {
         ("in2", cell(IF_IN, "2", &[("conv", "counter32".into())])),
         ("hcin", cell(IF_HC_IN, "2", &[("conv", "counter64".into())])),
     ]);
-    let h = H::start(tree(&v2c(addr.port(), &[]), &[], points)).await;
+    let h = start::<F>(tree(&v2c(addr.port(), &[]), &[], points)).await;
     wait("all values", || {
         ["descr", "uptime", "c64", "hcin", "mac", "opaque"]
             .iter()
@@ -255,8 +387,7 @@ async fn conversions_of_every_type() {
 }
 
 /// Scalars go in GETs of at most `max_varbinds`; table cells by GETBULK.
-#[tokio::test(flavor = "multi_thread")]
-async fn batches_of_max_varbinds_and_getbulk_columns() {
+async fn batches_of_max_varbinds_and_getbulk_columns<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let slow = [("poll_s", Value::Float(0.3))];
     let mut pts: Vec<(String, Value)> = (1..=7)
@@ -266,7 +397,7 @@ async fn batches_of_max_varbinds_and_getbulk_columns() {
         pts.push((format!("d{row}"), cell(IF_DESCR, &row.to_string(), &slow)));
     }
     let refs: Vec<(&str, Value)> = pts.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v2c(addr.port(), &[]),
         &[
             ("ping", Value::Bool(false)),
@@ -293,8 +424,7 @@ async fn batches_of_max_varbinds_and_getbulk_columns() {
 
 /// `noSuchObject`, `noSuchInstance`, a missing row, `genErr` on one OID and
 /// a conversion that does not fit fail their point only; `tooBig` splits.
-#[tokio::test(flavor = "multi_thread")]
-async fn point_errors_are_isolated() {
+async fn point_errors_are_isolated<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut a = agent.lock().unwrap();
@@ -312,7 +442,7 @@ async fn point_errors_are_isolated() {
         ("norow", cell(IF_DESCR, "9", &[])),
         ("row1", cell(IF_DESCR, "1", &[])),
     ]);
-    let h = H::start(tree(&v2c(addr.port(), &[]), &[], points)).await;
+    let h = start::<F>(tree(&v2c(addr.port(), &[]), &[], points)).await;
     wait("good values", || {
         val(&h, "ok") == Some(Value::from("sim"))
             && val(&h, "ok2").is_some()
@@ -331,7 +461,7 @@ async fn point_errors_are_isolated() {
 }
 
 /// A diagnostics counter of `c1` (published when `~meta` is read).
-async fn diag(h: &H, name: &str) -> u64 {
+async fn diag<L: Link>(h: &TestHarness<L>, name: &str) -> u64 {
     h.meta("c1").await;
     match h.ctx().last(&format!("c1/{name}")).map(|s| s.v) {
         Some(Value::UInt(x)) => x,
@@ -340,7 +470,7 @@ async fn diag(h: &H, name: &str) -> u64 {
 }
 
 /// `attr.warning` of the connection's `status` leaf.
-async fn warning(h: &H, conn: &str) -> Option<String> {
+async fn warning<L: Link>(h: &TestHarness<L>, conn: &str) -> Option<String> {
     let (_, meta) = h.meta(&format!("{conn}/status")).await;
     match meta.and_then(|m| m.attr_value("warning").cloned()) {
         Some(Value::Str(s)) => Some(s),
@@ -349,7 +479,7 @@ async fn warning(h: &H, conn: &str) -> Option<String> {
 }
 
 /// Wait until the diagnostics counter `name` of `c1` is at least `n`.
-async fn wait_diag(h: &H, name: &str, n: u64) {
+async fn wait_diag<L: Link>(h: &TestHarness<L>, name: &str, n: u64) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while diag(h, name).await < n {
         assert!(tokio::time::Instant::now() < deadline, "{name} >= {n}");
@@ -361,15 +491,14 @@ async fn wait_diag(h: &H, name: &str, n: u64) {
 /// octets) fails that point only: the other points of the same GET keep
 /// their values, the device stays connected, and nothing is counted as a
 /// late or undecodable reply.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_malformed_value_fails_its_point_only() {
+async fn a_malformed_value_fails_its_point_only<F: Form>() {
     let (addr, _agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[
         ("a", scalar(SYS_NAME, &[])),
         ("broken", scalar(&t(9), &[])),
         ("c", scalar(&t(2), &[])),
     ]);
-    let h = H::start(tree(&v2c(addr.port(), &[]), &[], points)).await;
+    let h = start::<F>(tree(&v2c(addr.port(), &[]), &[], points)).await;
     wait("good values", || {
         val(&h, "a") == Some(Value::from("sim")) && val(&h, "c") == Some(Value::UInt(650))
     })
@@ -393,15 +522,14 @@ async fn a_malformed_value_fails_its_point_only() {
 /// while it answers the others: that point goes `uncertain/stale`, then
 /// `bad/comm_fail`; the points of the other requests stay good, and the
 /// device stays connected.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_request_without_an_answer_fails_its_points_only() {
+async fn a_request_without_an_answer_fails_its_points_only<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[
         ("p1", scalar(&t(1), &[])),
         ("p2", scalar(&t(2), &[])),
         ("p3", scalar(&t(3), &[])),
     ]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v2c(addr.port(), &[]),
         &[
             ("max_varbinds", Value::UInt(1)),
@@ -443,8 +571,7 @@ async fn a_request_without_an_answer_fails_its_points_only() {
 }
 
 /// SET is a request/response; the value comes from the read-back.
-#[tokio::test(flavor = "multi_thread")]
-async fn writes_and_read_back() {
+async fn writes_and_read_back<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let wr = ("writable", Value::Bool(true));
     let points = map(&[
@@ -487,7 +614,7 @@ async fn writes_and_read_back() {
         ),
         ("ro", scalar(SYS_DESCR, &[])),
     ]);
-    let h = H::start(tree(&v2c(addr.port(), &[]), &[], points)).await;
+    let h = start::<F>(tree(&v2c(addr.port(), &[]), &[], points)).await;
     wait("polled", || {
         val(&h, "contact").is_some() && val(&h, "limit").is_some()
     })
@@ -531,8 +658,7 @@ async fn writes_and_read_back() {
 
 /// `rate_per_s`: no value from the first sample; a Counter32 that wraps
 /// gives the true rate, not 4 G/s.
-#[tokio::test(flavor = "multi_thread")]
-async fn rates_wrap_and_start_again() {
+async fn rates_wrap_and_start_again<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let rate = |extra: &[(&'static str, Value)]| {
         let mut e = vec![
@@ -550,7 +676,7 @@ async fn rates_wrap_and_start_again() {
             cell(IF_HC_IN, "1", &rate(&[("scale", Value::Float(8.0))])),
         ),
     ]);
-    let h = H::start(tree(&v2c(addr.port(), &[]), &[], points)).await;
+    let h = start::<F>(tree(&v2c(addr.port(), &[]), &[], points)).await;
     let seen = samples(&h, "c1/d1/in1").await;
     // 1000 octets per tick for row 1, a tick every 100 ms: about 10 000 /s
     let ticker = {
@@ -612,11 +738,10 @@ async fn rates_wrap_and_start_again() {
 }
 
 /// No answer: `uncertain/stale`, then `bad/comm_fail` and the device fails.
-#[tokio::test(flavor = "multi_thread")]
-async fn silent_agent_degrades_quality() {
+async fn silent_agent_degrades_quality<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[("name", scalar(SYS_NAME, &[]))]);
-    let h = H::start(tree(&v2c(addr.port(), &[]), &[], points)).await;
+    let h = start::<F>(tree(&v2c(addr.port(), &[]), &[], points)).await;
     wait("good", || qual(&h, "name") == Some(Quality::Good)).await;
     let seen = samples(&h, "c1/d1/name").await;
     agent.lock().unwrap().silent = true;
@@ -641,11 +766,10 @@ async fn silent_agent_degrades_quality() {
 
 /// A reply after its timeout is dropped (request ids), counted, and its
 /// values are never published.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_late_reply_is_never_taken() {
+async fn a_late_reply_is_never_taken<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[("name", scalar(SYS_NAME, &[("poll_s", Value::Float(0.1))]))]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v2c(addr.port(), &[]),
         &[("ping", Value::Bool(false))],
         points,
@@ -684,14 +808,13 @@ async fn a_late_reply_is_never_taken() {
 
 /// Nothing listens: `open` fails (connection `failed` with `error`, the
 /// device `stopped_by_parent`); an agent that comes up is connected.
-#[tokio::test(flavor = "multi_thread")]
-async fn unreachable_agent_then_reconnect() {
+async fn unreachable_agent_then_reconnect<F: Form>() {
     let port = {
         let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         s.local_addr().unwrap().port()
     };
     let points = map(&[("name", scalar(SYS_NAME, &[]))]);
-    let h = H::start(tree(&v2c(port, &[]), &[], points)).await;
+    let h = start::<F>(tree(&v2c(port, &[]), &[], points)).await;
     wait("connection failed", || {
         state(&h, "c1").as_deref() == Some("failed") && error(&h, "c1").is_some()
     })
@@ -710,12 +833,9 @@ async fn unreachable_agent_then_reconnect() {
         state(&h, "c1").as_deref() == Some("connected") && qual(&h, "name") == Some(Quality::Good)
     })
     .await;
-    // the agent goes away: ICMP port unreachable on the connected socket
-    // drops the connection; it reopens and fails (nothing answers)
-    task.abort();
-    wait("connection down", || {
-        state(&h, "c1").as_deref() != Some("connected")
-            && state(&h, "c1/d1").as_deref() == Some("stopped_by_parent")
+    agent_gone::<F>(&h, &task).await;
+    wait("device stopped by parent again", || {
+        state(&h, "c1/d1").as_deref() == Some("stopped_by_parent")
     })
     .await;
     wait("bad", || qual(&h, "name") == Some(Quality::Bad)).await;
@@ -724,11 +844,10 @@ async fn unreachable_agent_then_reconnect() {
 
 /// `localhost` resolves to `::1` first on some hosts (macOS); an agent on
 /// IPv4 only (net-snmp's default) is still reached.
-#[tokio::test(flavor = "multi_thread")]
-async fn localhost_reaches_an_ipv4_agent() {
+async fn localhost_reaches_an_ipv4_agent<F: Form>() {
     let (addr, _agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[("name", scalar(SYS_NAME, &[]))]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v2c(addr.port(), &[("host", "localhost".into())]),
         &[],
         points,
@@ -741,8 +860,7 @@ async fn localhost_reaches_an_ipv4_agent() {
 /// A name with IPv4 and IPv6 addresses whose agent serves only IPv6: the
 /// link tries the IPv4 address first, then the IPv6 one. Skipped where
 /// `::1` cannot be bound or `localhost` has no IPv6 address.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_ipv6_only_agent_is_reached_after_ipv4() {
+async fn an_ipv6_only_agent_is_reached_after_ipv4<F: Form>() {
     let Ok((addr, _agent, _task)) = sim::spawn("[::1]:0").await else {
         eprintln!("no IPv6 loopback: skipped");
         return;
@@ -757,7 +875,7 @@ async fn an_ipv6_only_agent_is_reached_after_ipv4() {
         return;
     }
     let points = map(&[("name", scalar(SYS_NAME, &[]))]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v2c(addr.port(), &[("host", "localhost".into())]),
         &[],
         points,
@@ -768,11 +886,10 @@ async fn an_ipv6_only_agent_is_reached_after_ipv4() {
 }
 
 /// A wrong community gets no answer (agents drop such requests).
-#[tokio::test(flavor = "multi_thread")]
-async fn wrong_community_is_silence() {
+async fn wrong_community_is_silence<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[("name", scalar(SYS_NAME, &[]))]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v2c(addr.port(), &[("community", "wrong".into())]),
         &[],
         points,
@@ -792,8 +909,7 @@ async fn wrong_community_is_silence() {
 }
 
 /// A device's community override (an agent view of its own).
-#[tokio::test(flavor = "multi_thread")]
-async fn device_community_override() {
+async fn device_community_override<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     agent.lock().unwrap().communities.push("vlan10".into());
     let pts = || map(&[("name", scalar(SYS_NAME, &[]))]);
@@ -815,7 +931,7 @@ async fn device_community_override() {
             ),
         ]),
     ));
-    let h = H::start(Tree(map(&[("connections", map(&[("c1", map(&c))]))]))).await;
+    let h = start::<F>(Tree(map(&[("connections", map(&[("c1", map(&c))]))]))).await;
     wait("own community", || {
         h.ctx()
             .last("c1/own/name")
@@ -831,11 +947,10 @@ async fn device_community_override() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn authorization_error_fails_the_device() {
+async fn authorization_error_fails_the_device<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[("name", scalar(SYS_NAME, &[]))]);
-    let h = H::start(tree(&v2c(addr.port(), &[]), &[], points)).await;
+    let h = start::<F>(tree(&v2c(addr.port(), &[]), &[], points)).await;
     wait("good", || qual(&h, "name") == Some(Quality::Good)).await;
     agent.lock().unwrap().auth_error = true;
     wait("device failed", || {
@@ -848,8 +963,7 @@ async fn authorization_error_fails_the_device() {
 }
 
 /// SHA-1 and SHA-256 with AES-128, and authNoPriv.
-#[tokio::test(flavor = "multi_thread")]
-async fn v3_users_read_and_write() {
+async fn v3_users_read_and_write<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     for (user, auth, privp) in [
         ("sha1user", "sha1", "aes128"),
@@ -870,7 +984,7 @@ async fn v3_users_read_and_write() {
                 ),
             ),
         ]);
-        let h = H::start(tree(
+        let h = start::<F>(tree(
             &v3(addr.port(), user, auth, privp),
             &[("context", "ctx1".into())],
             points,
@@ -899,8 +1013,7 @@ async fn v3_users_read_and_write() {
 
 /// Wrong credentials fail the connection with a clear message (and no
 /// secret in it).
-#[tokio::test(flavor = "multi_thread")]
-async fn v3_refusals_are_clear() {
+async fn v3_refusals_are_clear<F: Form>() {
     let (addr, _agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let mut wrong_auth = v3(addr.port(), "sha1user", "sha1", "aes128");
     wrong_auth.retain(|(k, _)| *k != "auth_passphrase");
@@ -921,7 +1034,7 @@ async fn v3_refusals_are_clear() {
         ),
     ];
     for (conn, want) in cases {
-        let h = H::start(tree(&conn, &[], map(&[]))).await;
+        let h = start::<F>(tree(&conn, &[], map(&[]))).await;
         wait(want, || error(&h, "c1").is_some_and(|e| e.contains(want))).await;
         let e = error(&h, "c1").unwrap();
         assert!(!e.contains("-pass") && !e.contains("not-the"), "{e}");
@@ -935,7 +1048,7 @@ async fn v3_refusals_are_clear() {
 /// stale, and it comes back when the agent answers rightly. Returns the
 /// device's error while the forged responses came. The user is
 /// `sha256user` (authPriv), or `authonly` (authNoPriv) with `no_priv`.
-async fn forged_reply(forge: Forge, no_priv: bool) -> String {
+async fn forged_reply<F: Form>(forge: Forge, no_priv: bool) -> String {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     // an agent that has run a while (a time 1000 s back is still > 0)
     agent.lock().unwrap().clock_offset = 10_000;
@@ -945,7 +1058,7 @@ async fn forged_reply(forge: Forge, no_priv: bool) -> String {
     } else {
         v3(addr.port(), "sha256user", "sha256", "aes128")
     };
-    let h = H::start(tree(&conn, &[("ping", Value::Bool(false))], points)).await;
+    let h = start::<F>(tree(&conn, &[("ping", Value::Bool(false))], points)).await;
     wait("good", || qual(&h, "name") == Some(Quality::Good)).await;
     let seen = samples(&h, "c1/d1/name").await;
     let late = diag(&h, "late_replies").await;
@@ -978,54 +1091,47 @@ async fn forged_reply(forge: Forge, no_priv: bool) -> String {
 /// the same boots and a time more than 150 s behind the link's notion of
 /// the agent's clock, is a replay: dropped, never taken, and the clock is
 /// not moved back.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_stale_v3_reply_is_never_taken() {
+async fn a_stale_v3_reply_is_never_taken<F: Form>() {
     for forge in [Forge::StaleBoots, Forge::StaleTime] {
-        let e = forged_reply(forge, false).await;
+        let e = forged_reply::<F>(forge, false).await;
         assert!(e.contains("time window"), "{forge:?}: {e}");
     }
 }
 
 /// A response whose MAC does not verify.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_v3_reply_with_a_bad_mac_is_never_taken() {
-    forged_reply(Forge::CorruptMac, false).await;
+async fn a_v3_reply_with_a_bad_mac_is_never_taken<F: Form>() {
+    forged_reply::<F>(Forge::CorruptMac, false).await;
 }
 
 /// A response without `FLAG_AUTH` (no MAC, not encrypted): a downgrade,
 /// to an authNoPriv and to an authPriv request.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_unauthenticated_v3_reply_is_never_taken() {
-    forged_reply(Forge::NoAuth, true).await;
-    forged_reply(Forge::NoAuth, false).await;
+async fn an_unauthenticated_v3_reply_is_never_taken<F: Form>() {
+    forged_reply::<F>(Forge::NoAuth, true).await;
+    forged_reply::<F>(Forge::NoAuth, false).await;
 }
 
 /// An authenticated but unencrypted response to an authPriv request.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_v3_reply_without_privacy_to_an_authpriv_request_is_never_taken() {
-    forged_reply(Forge::NoPriv, false).await;
+async fn a_v3_reply_without_privacy_to_an_authpriv_request_is_never_taken<F: Form>() {
+    forged_reply::<F>(Forge::NoPriv, false).await;
 }
 
 /// Review LNK-3: an authenticated response that says `FLAG_PRIV` but
 /// carries a plain scopedPDU, to an authPriv request.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_plain_v3_reply_flagged_private_is_never_taken() {
-    forged_reply(Forge::PlainUnderPrivFlag, false).await;
+async fn a_plain_v3_reply_flagged_private_is_never_taken<F: Form>() {
+    forged_reply::<F>(Forge::PlainUnderPrivFlag, false).await;
 }
 
 /// A response from another authoritative engine id.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_v3_reply_from_another_engine_is_never_taken() {
-    forged_reply(Forge::WrongEngine, false).await;
+async fn a_v3_reply_from_another_engine_is_never_taken<F: Form>() {
+    forged_reply::<F>(Forge::WrongEngine, false).await;
 }
 
 /// A v3 reply after its timeout (an old msgID) is dropped, counted as late
 /// and its values are never published.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_late_v3_reply_is_never_taken() {
+async fn a_late_v3_reply_is_never_taken<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[("name", scalar(SYS_NAME, &[("poll_s", Value::Float(0.1))]))]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v3(addr.port(), "sha256user", "sha256", "aes128"),
         &[("ping", Value::Bool(false))],
         points,
@@ -1059,6 +1165,27 @@ async fn a_late_v3_reply_is_never_taken() {
     h.stop().await;
 }
 
+/// The agent goes away, and the connection with it. Compiled in, the driver gets ICMP "port
+/// unreachable" from the connected socket, which drops the connection; it reopens and fails
+/// (nothing answers). A component sees a silent agent: its device fails, the connection stays, and
+/// a restart by a person is what opens it again.
+async fn agent_gone<F: Form>(h: &H<F>, task: &tokio::task::JoinHandle<()>) {
+    task.abort();
+    if !F::REFUSED {
+        wait("device failed", || {
+            state(h, "c1/d1").as_deref() == Some("failed")
+        })
+        .await;
+        assert_eq!(state(h, "c1").as_deref(), Some("connected"));
+        let (s, _) = act(h, "c1", "restart", map(&[]), Perm::Config).await;
+        assert_eq!(s, Some(Status::Ok));
+    }
+    wait("connection down", || {
+        state(h, "c1").as_deref() != Some("connected")
+    })
+    .await;
+}
+
 /// Run `agent` on `port` again (after a task abort the port may take a
 /// moment to be free).
 async fn respawn(port: u16, agent: sim::Shared) -> tokio::task::JoinHandle<()> {
@@ -1080,12 +1207,11 @@ async fn respawn(port: u16, agent: sim::Shared) -> tokio::task::JoinHandle<()> {
 /// link keeps the agent's clock across the reconnect, so the probe of the
 /// new connection needs no resync, and no replayed value is ever
 /// published.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_replay_after_a_forced_reconnect_is_refused() {
+async fn a_replay_after_a_forced_reconnect_is_refused<F: Form>() {
     let (addr, agent, task) = sim::spawn("127.0.0.1:0").await.unwrap();
     agent.lock().unwrap().clock_offset = 10_000;
     let points = map(&[("name", scalar(SYS_NAME, &[("poll_s", Value::Float(0.1))]))]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v3(addr.port(), "sha256user", "sha256", "aes128"),
         &[("ping", Value::Bool(false))],
         points,
@@ -1098,11 +1224,7 @@ async fn a_replay_after_a_forced_reconnect_is_refused() {
     wait_diag(&h, "rejected_replies", 1).await;
     let resyncs = agent.lock().unwrap().time_reports;
     // a forced reconnect
-    task.abort();
-    wait("connection down", || {
-        state(&h, "c1").as_deref() != Some("connected")
-    })
-    .await;
+    agent_gone::<F>(&h, &task).await;
     let _task = respawn(addr.port(), agent.clone()).await;
     wait("connected again", || {
         state(&h, "c1").as_deref() == Some("connected")
@@ -1136,12 +1258,11 @@ async fn a_replay_after_a_forced_reconnect_is_refused() {
 /// one, at 0/0) with a response instead of a `notInTimeWindow` report: the
 /// link learns the clock from that response, does not use its values, and
 /// sends the request again.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_agent_without_the_time_check_still_opens() {
+async fn an_agent_without_the_time_check_still_opens<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     agent.lock().unwrap().skips_time_check = true;
     let points = map(&[("name", scalar(SYS_NAME, &[]))]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v3(addr.port(), "sha256user", "sha256", "aes128"),
         &[],
         points,
@@ -1159,8 +1280,7 @@ fn hex(b: &[u8]) -> String {
 /// `engine_id` pins the agent's engine (as net-snmp `-e`): discovery of
 /// another one fails the connection, a report that names another one does
 /// not start a rediscovery, and a malformed value is refused at add time.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_pinned_engine_id_refuses_any_other() {
+async fn a_pinned_engine_id_refuses_any_other<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let with = |id: String| {
         let mut c = v3(addr.port(), "sha256user", "sha256", "aes128");
@@ -1169,7 +1289,7 @@ async fn a_pinned_engine_id_refuses_any_other() {
     };
     let points = || map(&[("name", scalar(SYS_NAME, &[("poll_s", Value::Float(0.1))]))]);
     // the agent's own id, in net-snmp's 0x form
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &with(format!("0x{}", hex(sim::ENGINE_ID))),
         &[("ping", Value::Bool(false))],
         points(),
@@ -1187,7 +1307,7 @@ async fn a_pinned_engine_id_refuses_any_other() {
     agent.lock().unwrap().forge = None;
     h.stop().await;
     // another id
-    let h = H::start(tree(&with(hex(sim::OTHER_ENGINE_ID)), &[], points())).await;
+    let h = start::<F>(tree(&with(hex(sim::OTHER_ENGINE_ID)), &[], points())).await;
     wait("connection refused", || {
         state(&h, "c1").as_deref() == Some("failed")
             && error(&h, "c1").is_some_and(|e| e.contains("engine_id"))
@@ -1195,7 +1315,7 @@ async fn a_pinned_engine_id_refuses_any_other() {
     .await;
     h.stop().await;
     // malformed values
-    let h = H::start(tree(&[], &[], map(&[]))).await;
+    let h = start::<F>(tree(&[], &[], map(&[]))).await;
     for bad in ["zz00112233", "80001", "80:00:11", &"ab".repeat(33)] {
         let args = map(&[
             ("name", "c9".into()),
@@ -1215,12 +1335,11 @@ async fn a_pinned_engine_id_refuses_any_other() {
 /// link keeps the agent's clock, so its answers are outside the time
 /// window. Reset Engine Clock (config, v3 connections only) forgets it and
 /// the agent's own clock is learned again.
-#[tokio::test(flavor = "multi_thread")]
-async fn reset_engine_clock_after_the_agent_lost_its_boots() {
+async fn reset_engine_clock_after_the_agent_lost_its_boots<F: Form>() {
     let (addr, agent, task) = sim::spawn("127.0.0.1:0").await.unwrap();
     agent.lock().unwrap().boots = 7;
     let points = map(&[("name", scalar(SYS_NAME, &[("poll_s", Value::Float(0.1))]))]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v3(addr.port(), "sha256user", "sha256", "aes128"),
         &[("ping", Value::Bool(false))],
         points,
@@ -1242,11 +1361,7 @@ async fn reset_engine_clock_after_the_agent_lost_its_boots() {
     .await;
     // a reconnect does not forget it: the connection opens, the device
     // stays refused
-    task.abort();
-    wait("connection down", || {
-        state(&h, "c1").as_deref() != Some("connected")
-    })
-    .await;
+    agent_gone::<F>(&h, &task).await;
     let _task = respawn(addr.port(), agent.clone()).await;
     wait("connected again", || {
         state(&h, "c1").as_deref() == Some("connected")
@@ -1273,7 +1388,7 @@ async fn reset_engine_clock_after_the_agent_lost_its_boots() {
     }
     h.stop().await;
     // v2c has no engine clock: no action
-    let h = H::start(tree(&v2c(addr.port(), &[]), &[], map(&[]))).await;
+    let h = start::<F>(tree(&v2c(addr.port(), &[]), &[], map(&[]))).await;
     wait("v2c connected", || {
         state(&h, "c1").as_deref() == Some("connected")
     })
@@ -1287,11 +1402,10 @@ async fn reset_engine_clock_after_the_agent_lost_its_boots() {
 /// An unauthenticated `usmStatsUnknownEngineIDs` report that names another
 /// engine id reopens the connection (a replaced device), but not again
 /// soon after: then the device fails and the connection stays.
-#[tokio::test(flavor = "multi_thread")]
-async fn rediscovery_is_rate_limited() {
+async fn rediscovery_is_rate_limited<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[("name", scalar(SYS_NAME, &[("poll_s", Value::Float(0.1))]))]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v3(addr.port(), "sha256user", "sha256", "aes128"),
         &[("ping", Value::Bool(false))],
         points,
@@ -1321,11 +1435,10 @@ async fn rediscovery_is_rate_limited() {
 /// An unauthenticated `usmStatsUnknownEngineIDs` report for the engine id
 /// the link has is not a reason to reopen (anyone on the path can send
 /// one): the device fails with it, the connection stays connected.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_unknown_engine_report_for_the_known_engine_keeps_the_connection() {
+async fn an_unknown_engine_report_for_the_known_engine_keeps_the_connection<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[("name", scalar(SYS_NAME, &[("poll_s", Value::Float(0.1))]))]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v3(addr.port(), "sha256user", "sha256", "aes128"),
         &[("ping", Value::Bool(false))],
         points,
@@ -1352,12 +1465,11 @@ async fn an_unknown_engine_report_for_the_known_engine_keeps_the_connection() {
 /// A v3 context the agent does not know: the device fails with a message
 /// that names `snmpUnknownContexts` (the connection, in the default
 /// context, stays connected).
-#[tokio::test(flavor = "multi_thread")]
-async fn an_unknown_v3_context_is_named() {
+async fn an_unknown_v3_context_is_named<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     agent.lock().unwrap().contexts = Some(vec![String::new(), "ctx1".into()]);
     let points = map(&[("name", scalar(SYS_NAME, &[]))]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v3(addr.port(), "sha256user", "sha256", "aes128"),
         &[("context", "nope".into())],
         points,
@@ -1374,11 +1486,10 @@ async fn an_unknown_v3_context_is_named() {
 
 /// An agent restart (new boots) is a `notInTimeWindow` report: the link
 /// takes the new clock and sends again; values stay good.
-#[tokio::test(flavor = "multi_thread")]
-async fn v3_time_window_resync() {
+async fn v3_time_window_resync<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[("name", scalar(SYS_NAME, &[("poll_s", Value::Float(0.1))]))]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         &v3(addr.port(), "sha256user", "sha256", "aes128"),
         &[],
         points,
@@ -1403,14 +1514,13 @@ async fn v3_time_window_resync() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn walk_action() {
+async fn walk_action<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     for conn in [
         v2c(addr.port(), &[]),
         v3(addr.port(), "sha1user", "sha1", "aes128"),
     ] {
-        let h = H::start(tree(
+        let h = start::<F>(tree(
             &conn,
             &[("max_repetitions", Value::UInt(3))],
             map(&[]),
@@ -1478,8 +1588,7 @@ async fn walk_action() {
 
 /// Params are checked when added; secrets never show in `~meta`, `export`
 /// or the sealed tree file.
-#[tokio::test(flavor = "multi_thread")]
-async fn add_bounds_and_secrets() {
+async fn add_bounds_and_secrets<F: Form>() {
     let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     agent
         .lock()
@@ -1495,7 +1604,8 @@ async fn add_bounds_and_secrets() {
     std::fs::create_dir_all(&dir).unwrap();
     let start = || {
         let d = dir.clone();
-        H::start_with(Tree(map(&[("connections", map(&[]))])), move |c| {
+        let cfg = F::config(Tree(map(&[("connections", map(&[]))])), &[addr.port()]);
+        H::<F>::start_with(cfg.expect("the form runs here"), move |c| {
             c.data_dir = Some(d);
             c.secrets.insert(
                 wyrm_link_sdk::driver::persist::STORE_KEY,
@@ -1569,7 +1679,7 @@ async fn add_bounds_and_secrets() {
         let (s, _) = act(&h, &format!("{c}/d1"), "add_point", Value::Map(p), cfg).await;
         assert_eq!(s, Some(Status::Ok));
     }
-    let cell_good = |h: &H, c: &str| {
+    let cell_good = |h: &TestHarness<F::L>, c: &str| {
         h.ctx()
             .last(&format!("{c}/d1/if2"))
             .is_some_and(|s| s.q == Quality::Good && s.v == Value::from("eth1"))

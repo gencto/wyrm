@@ -176,8 +176,7 @@ fn no_driver(driver: &str) -> String {
 
 /// The official package that is `driver`, whatever the build has.
 fn package_named(driver: &str) -> Option<&'static str> {
-    let forms = &crate::official::embedded().by_driver(driver)?.forms;
-    forms.wasm.as_deref().or(forms.process.as_deref())
+    crate::official::embedded().by_driver(driver)?.package()
 }
 
 /// The version the official manifest names for `package`.
@@ -220,14 +219,17 @@ fn at_least(version: &str, least: Option<&str>) -> bool {
 /// Packages by name.
 pub type Needs = BTreeMap<&'static str, Need>;
 
-/// `true` for a link of `wyrmd.json5` that `reg` has on the package of its driver.
-fn moved(reg: &Registry, l: &ConfigLink) -> bool {
-    package_named(&l.driver).is_some_and(|p| {
-        reg.links
-            .get(&l.id)
-            .and_then(|d| d.driver.strip_prefix(packages::DRIVER_PREFIX))
-            == Some(p)
-    })
+/// The package of its driver, in whichever form, that `reg` has a link of `wyrmd.json5` on: it
+/// stays there (`use_package`).
+fn moved(reg: &Registry, l: &ConfigLink) -> Option<&'static str> {
+    let on = reg
+        .links
+        .get(&l.id)?
+        .driver
+        .strip_prefix(packages::DRIVER_PREFIX)?;
+    crate::official::embedded()
+        .by_driver(&l.driver)?
+        .form_named(on)
 }
 
 /// The packages that the links of `reg` and of `wyrmd.json5` need, and `apps`, the broker's
@@ -247,11 +249,9 @@ pub fn needed(
         .iter()
         .filter(|l| l.mode != Mode::External)
         .filter_map(|l| {
-            Some((
-                package_of(drivers, &l.driver)?,
-                l.id.as_str(),
-                moved(reg, l),
-            ))
+            let by_driver = package_of(drivers, &l.driver)?;
+            let on = moved(reg, l);
+            Some((on.unwrap_or(by_driver), l.id.as_str(), on.is_some()))
         });
     let own = apps.iter().map(|a| (*a, *a, false));
     let mut out = Needs::new();
@@ -1116,6 +1116,23 @@ impl Control {
         let Some(mode) = self.package_mode(name, least_of(name)) else {
             return Ok(false);
         };
+        // on a package it has what it had; one that ran in the broker had no limit to name
+        let host = self.unasked(&format!("{}{name}", packages::DRIVER_PREFIX), mode);
+        self.set_package(d, name, mode, host, None, "system")?;
+        Ok(true)
+    }
+
+    /// The link `d` runs from package `name` in `mode` from its next start, with `host` beside
+    /// what it has of the host and with `params`, when they change. All of it or nothing.
+    pub(super) fn set_package(
+        &self,
+        d: &LinkDef,
+        name: &str,
+        mode: Mode,
+        host: HostGrants,
+        params: Option<Vec<u8>>,
+        sub: &str,
+    ) -> Result<(), LinkError> {
         let internal = |e: String| LinkError::internal(e);
         let token_hash = if mode.is_remote() && d.token_hash.is_empty() {
             if self.cfg.link_endpoint.is_none() {
@@ -1130,21 +1147,20 @@ impl Control {
         if mode.is_remote() {
             self.link_cert(&d.id).map_err(|e| internal(e.to_string()))?;
         }
-        // on a package it has what it had; one that ran in the broker had no limit to name
-        let host = self.unasked(&format!("{}{name}", packages::DRIVER_PREFIX), mode);
         self.apply(Op::SetLinkPackage {
             id: d.id.clone(),
             package: name.to_owned(),
             mode,
             token_hash,
             host: Some(host.clone()),
+            params: params.filter(|p| *p != d.params),
         })
         .map_err(|e| internal(e.to_string()))?;
         if !host.is_empty() {
-            self.record_host(&d.id, &host, "system");
+            self.record_host(&d.id, &host, sub);
         }
         self.record(
-            "system",
+            sub,
             AuditOp::Update,
             &d.id,
             Status::Ok,
@@ -1155,7 +1171,7 @@ impl Control {
             ),
         );
         info!(link = %d.id, driver = %d.driver, package = name, mode = mode.name(), "link moved onto its package");
-        Ok(true)
+        Ok(())
     }
 
     /// The link `def` of a backup as it runs here: on the package of its driver where this
@@ -1180,14 +1196,18 @@ impl Control {
     /// A link of `wyrmd.json5` as it runs: on the installed package of its driver, or as it
     /// is written.
     fn on_package(&self, l: ConfigLink) -> ConfigLink {
+        if l.driver.starts_with(packages::DRIVER_PREFIX) {
+            let named = self.package_in_config.lock();
+            let mut named = named.unwrap_or_else(|p| p.into_inner());
+            named.insert(l.id.clone());
+        }
         if l.mode == Mode::External {
             return l;
         }
         // one that was moved stays on its package, also with a build that has the driver
-        let on = if moved(&self.registry(), &l) {
-            package_named(&l.driver).map(|p| (p, None))
-        } else {
-            package_of(&self.host.drivers(), &l.driver).map(|p| (p, least_of(p)))
+        let on = match moved(&self.registry(), &l) {
+            Some(p) => Some((p, None)),
+            None => package_of(&self.host.drivers(), &l.driver).map(|p| (p, least_of(p))),
         };
         let on = on.and_then(|(p, least)| Some((p, self.package_mode(p, least)?)));
         match on {
@@ -1773,7 +1793,7 @@ mod tests {
         let all: Needs = crate::official::embedded()
             .links
             .iter()
-            .filter_map(|l| l.forms.wasm.as_deref().or(l.forms.process.as_deref()))
+            .filter_map(|l| l.package())
             .map(|p| (p, Need::default()))
             .collect();
         assert!(all.len() > 20);
@@ -1851,6 +1871,33 @@ mod tests {
         let l = ctl.on_package(config("plc", "modbus"));
         assert_eq!((l.driver.as_str(), l.mode), ("pkg:modbus", Mode::Process));
         assert_eq!(ctl.on_package(config("new", "modbus")).driver, "modbus");
+    }
+
+    /// ADR 0086: a link that a person put on the other form of its driver stays there, and
+    /// a new one gets the form that the manifest prefers.
+    #[test]
+    fn a_link_stays_on_the_form_it_is_on() {
+        let ctl = control_hosted("provide-form", Arc::new(Has(&[])));
+        put(&ctl, "snmp-wasm.zip", &package("snmp-wasm", "1.0.0"));
+        ctl.install_file(&ctl.package_files(), "snmp-wasm", None, false)
+            .unwrap();
+        let mut def = stored("sw", "pkg:snmp-wasm");
+        def.origin = Origin::Config;
+        ctl.apply(Op::Install(def)).unwrap();
+        let reg = ctl.registry();
+        let of = |id: &str| {
+            let links = [config(id, "snmp")];
+            let need = needed(&[], &reg, &links, &[]);
+            need.into_iter()
+                .filter(|(_, n)| n.links.contains(id))
+                .map(|(p, n)| (p, n.least.is_some()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of("sw"), [("snmp-wasm", false)]);
+        assert_eq!(of("new"), [("snmp", true)]);
+        assert_eq!(moved(&reg, &config("sw", "snmp")), Some("snmp-wasm"));
+        // the package of another driver is not a form of this one
+        assert_eq!(moved(&reg, &config("sw", "modbus")), None);
     }
 
     const WITHIN: Duration = Duration::from_secs(20);

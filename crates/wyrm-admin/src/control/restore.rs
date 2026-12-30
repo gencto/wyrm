@@ -1123,10 +1123,15 @@ fn history_row(path: String, v: Value) -> Result<(String, u64, Value, Quality), 
 /// link's requester grants and network allowlist and, for a package this
 /// install brings (`package`), the grants and the network its manifest
 /// asks for, as `install_*` shows them. What it asks of the host is in `host` ([`Admin::host_of_backup`]).
-fn asks_of(def: &LinkDef, package: Option<&packages::Unpacked>, drivers: &[&str]) -> Vec<String> {
+fn asks_of(
+    def: &LinkDef,
+    package: Option<&packages::Unpacked>,
+    known: params_reach::Known<'_>,
+) -> Vec<String> {
     let mut asks = package.map(package_asks).unwrap_or_default();
-    match ParamsReach::of(def, drivers) {
+    match ParamsReach::of(def, known) {
         Ok(r) => {
+            asks.extend(r.untold_ask(None));
             for (what, list) in [("network", r.net), ("serial port", r.serial)] {
                 if !list.is_empty() {
                     asks.push(format!("{what} {}", list.join(", ")));
@@ -1141,6 +1146,25 @@ fn asks_of(def: &LinkDef, package: Option<&packages::Unpacked>, drivers: &[&str]
         asks.push(format!("{} on {}", g.perm.name(), g.path));
     }
     asks
+}
+
+impl Control {
+    /// [`asks_of`] with what this broker knows of the components.
+    fn asks_of_backup(&self, def: &LinkDef, brings: Option<&packages::Unpacked>) -> Vec<String> {
+        let reg = self.snapshot();
+        let here = params_reach::typed_in(&reg, &*self.host);
+        // a package that comes with the backup is not the one that is here
+        let typed = |name: &str, c: &Value| match brings.filter(|p| p.def.name == name) {
+            Some(p) if p.def.kind == PackageKind::Process => Typed::Nothing,
+            Some(_) => Typed::Unknown,
+            None => here(name, c),
+        };
+        let known = params_reach::Known {
+            drivers: &self.host.drivers(),
+            typed: &typed,
+        };
+        asks_of(def, brings, known)
+    }
 }
 
 impl Admin {
@@ -1238,7 +1262,7 @@ impl Admin {
             .package
             .as_ref()
             .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
-        let mut asks = asks_of(&r.def, brings, &ctl.host.drivers());
+        let mut asks = ctl.asks_of_backup(&r.def, brings);
         if !r.files.is_empty() {
             asks.push(params_reach::DATA_ASK.to_owned());
         }
@@ -1836,6 +1860,12 @@ pub(super) async fn invoke(
 mod tests {
     use super::*;
 
+    /// No driver built in, and no driver component.
+    const NONE: params_reach::Known<'static> = params_reach::Known {
+        drivers: &[],
+        typed: &|_, _| Typed::Nothing,
+    };
+
     /// ADR 0048 §1.3 with the security review of the restore point (commit
     /// 0784257): a restore point is a link backup made while the link runs.
     /// A symlink the link planted in its data is never followed (no file of
@@ -2128,7 +2158,7 @@ mod tests {
             )],
         };
         assert_eq!(
-            asks_of(&def, None, &[]),
+            asks_of(&def, None, NONE),
             [
                 "network plc.example:502",
                 "serial port bus=/dev/ttyUSB0",
@@ -2141,7 +2171,7 @@ mod tests {
             host: None,
             ..def
         };
-        assert!(asks_of(&plain, None, &[]).is_empty());
+        assert!(asks_of(&plain, None, NONE).is_empty());
     }
 
     /// A package directory as a backup carries it: its manifest and files.
@@ -2204,7 +2234,7 @@ mod tests {
             host: None,
         };
         assert_eq!(
-            asks_of(&def, Some(&p), &[]),
+            asks_of(&def, Some(&p), NONE),
             ["package demo: write on wy/{site}/downstream/plc"]
         );
         // the same files give the same SHA-256, other files another

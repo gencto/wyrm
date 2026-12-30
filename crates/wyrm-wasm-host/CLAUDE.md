@@ -13,3 +13,5 @@ Wasmtime component host: WIT wyrm:flow/node + wyrm:link/point, no imports, fuel/
 ## Iteration 8
 
 Iteration 8 (first version): `wyrm-wasm-host` and the flow node `wasm` (`put_artifact`, content-addressed artifacts, hot load by deploy). Profiles (`pub/**`, spec 0.1.2) served by the admin, inherited in the SDK (`expand=true`, `has_override`).
+
+Sockets of a driver (ADR 0086 step 3): `src/driver.rs` only moves the calls to a `DriverIo`, which the embedder gives with `DriverRunner::set_io` for the time of one open connection; without it every call is refused. The grants are the embedder's (`links/wasm/src/driver/net.rs`). `src/driver/wake.rs` waits for the sockets and for the `Signal` together.

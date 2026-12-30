@@ -507,6 +507,7 @@ impl Admin {
         let app = unpacked.app.clone();
         let params = unpacked.link_params();
         let note = unpacked.note.clone();
+        let marks = self.ctl.marks_of(&unpacked).await;
         if def.kind == PackageKind::Process && self.ctl.cfg.link_endpoint.is_none() {
             return Err(InstallError::NoListener);
         }
@@ -625,6 +626,9 @@ impl Admin {
             }
             if let Some(n) = note {
                 message.push_str(&format!("; {n}"));
+            }
+            if let Some(m) = marks.in_words() {
+                message.push_str(&format!("; {m}"));
             }
             if let Some(h) = super::host_grants::words(&host) {
                 message.push_str(&format!("; host: {h}"));

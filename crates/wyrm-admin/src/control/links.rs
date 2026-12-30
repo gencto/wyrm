@@ -270,6 +270,16 @@ impl Admin {
         self.ctl
             .looks(move |ctl| ctl.check_roots(&host, &new))
             .await??;
+        // what was looked at is what is edited: an operation may have taken the link meanwhile
+        if let Some(e) = self.ctl.link_busy(id) {
+            return Err(e);
+        }
+        if self.def(id)? != def {
+            return Err(LinkError::new(
+                Status::Busy,
+                format!("link {id} was changed meanwhile; try again"),
+            ));
+        }
         let old_params = decode_params(&def.params);
         let drops_key =
             def.driver == AGENT_DRIVER && !agent_keys_to_drop(&old_params, &params).is_empty();
@@ -828,7 +838,7 @@ impl Lifecycle {
 /// time of an action ends and the SDK drops its handler. A start cut half way would leave a
 /// link that is wanted neither waiting nor running, a stop cut half way a link half stopped,
 /// and an edit that had stopped its link would not start it again.
-async fn to_the_end<T: Send + 'static>(
+pub(super) async fn to_the_end<T: Send + 'static>(
     work: impl std::future::Future<Output = wyrm_link_sdk::Result<T>> + Send + 'static,
 ) -> wyrm_link_sdk::Result<T> {
     tokio::spawn(work).await.unwrap_or_else(|e| {

@@ -507,7 +507,7 @@ impl Core {
                 mark(&self.ctx, points, Quality::Bad, QUAL_DISCONNECTED).await;
             }
             (Some(cfg), true) => {
-                let cfg = cfg.clone();
+                let (cfg, imported) = (cfg.clone(), c.imported);
                 let server = self.drv.is_server(&*cfg);
                 let devs = Arc::new(self.dev_map(name));
                 for (d, e) in &c.devices {
@@ -557,6 +557,7 @@ impl Core {
                         self.ctx.clone(),
                         name.to_owned(),
                         cfg,
+                        imported,
                         view.clone(),
                         book.clone(),
                         note.clone(),
@@ -854,7 +855,11 @@ impl Core {
         let mut conns = Map::new();
         for (cn, c) in &self.conns {
             let mut cm = c.slot.stored();
+            c.slot.leave_defaults_out(self.drv, &mut cm);
             cm.insert("enabled".into(), Value::Bool(c.enabled));
+            if c.imported {
+                cm.insert(IMPORTED.into(), Value::Bool(true));
+            }
             let mut devs = Map::new();
             for (dn, d) in &c.devices {
                 let mut dm = d.slot.stored();

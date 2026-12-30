@@ -9,6 +9,31 @@ use wyrm_core::meta::{Editor, ParamMeta};
 use wyrm_core::named::Named;
 use wyrm_core::{TypeCode, Value};
 
+wyrm_core::name_enum! {
+    /// What the address in a param is reached over ([`Reach`]).
+    pub enum Transport as "transport" {
+        Udp => "udp",
+    }
+}
+
+/// The port of a [`Reach`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReachPort {
+    /// The number param of this name, of the same kind.
+    Param(&'static str),
+    /// The param is `<host>[:<port>]`; without a port, this one.
+    Default(u16),
+}
+
+/// The param is an address of a device: what a person types there is the grant of a component for
+/// that address and port (ADR 0086). A native driver needs no grant, and the mark changes nothing
+/// for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reach {
+    pub over: Transport,
+    pub port: ReachPort,
+}
+
 /// One parameter of a node kind.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParamSpec {
@@ -36,6 +61,7 @@ pub struct ParamSpec {
     pub placeholder: &'static str,
     /// Form editor; a secret is always [`Editor::Password`].
     pub editor: Option<Editor>,
+    pub reach: Option<Reach>,
 }
 
 impl ParamSpec {
@@ -53,6 +79,7 @@ impl ParamSpec {
             display: "",
             placeholder: "",
             editor: None,
+            reach: None,
         }
     }
 
@@ -100,6 +127,11 @@ impl ParamSpec {
 
     pub const fn editor(mut self, e: Editor) -> Self {
         self.editor = Some(e);
+        self
+    }
+
+    pub const fn reach(mut self, over: Transport, port: ReachPort) -> Self {
+        self.reach = Some(Reach { over, port });
         self
     }
 

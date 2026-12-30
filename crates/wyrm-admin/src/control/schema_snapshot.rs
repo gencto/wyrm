@@ -80,6 +80,11 @@ fn state(ctl: &Control) {
     for op in [
         Op::Install(link("ext", Mode::External)),
         Op::Install(link("proc", Mode::Process)),
+        // a driver with two forms
+        Op::Install(LinkDef {
+            driver: "snmp".into(),
+            ..link("forms", Mode::Process)
+        }),
         Op::PutPackage(package("pack")),
         Op::AddToken {
             id: "tok".into(),
@@ -561,7 +566,7 @@ async fn what_does_not_exist_is_said_before_the_arguments_are_read() {
         }
     }
     // every node action of the snapshot but `hello`: a new one is one more call
-    assert_eq!(calls.len(), 33, "{calls:?}");
+    assert_eq!(calls.len(), 34, "{calls:?}");
     for (path, action) in &calls {
         let mut answers = Vec::new();
         for a in [args(&[]), args(&[("zz", Value::UInt(1))])] {

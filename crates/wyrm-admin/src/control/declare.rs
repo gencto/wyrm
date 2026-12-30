@@ -46,7 +46,12 @@ fn link_reach(mut node: NodeMeta, def: &LinkDef) -> NodeMeta {
         node = node.attr("grants", Value::Array(rows));
     }
     // the link as it is now, before any move onto a package
-    match ParamsReach::of(def, &[def.driver.as_str()]) {
+    let known = params_reach::Known {
+        drivers: &[def.driver.as_str()],
+        // an address of a connection is shown on the connection, also of one added later
+        typed: &|_, _| Typed::Nothing,
+    };
+    match ParamsReach::of(def, known) {
         Ok(r) => {
             for (name, list) in [("net", r.net), ("serial", r.serial)] {
                 if !list.is_empty() {
@@ -70,6 +75,25 @@ pub(super) fn secret_name(n: &str) -> Result<&str, LinkError> {
     } else {
         Err(LinkError::invalid_parameter("name: [A-Za-z0-9_-]{1,64}"))
     }
+}
+
+async fn declare_use_package(ctx: &LinkCtx, p: &str, def: &LinkDef) -> Result<(), LinkError> {
+    let forms = use_package::forms_of(&def.driver);
+    if forms.is_empty() {
+        return Ok(());
+    }
+    ctx.declare_action(
+        p,
+        "use_package",
+        UsePackage::action()
+            .level(Perm::Config)
+            .display("Use package")
+            .group(GROUP_EDIT)
+            .timeout_ms(INSTALL_TIMEOUT_MS)
+            .result(ActionResult::Type(TypeCode::Map))
+            .shown("package", |p| p.choices(forms)),
+    )
+    .await
 }
 
 pub(super) async fn declare_link(ctx: &LinkCtx, def: &LinkDef) -> Result<(), LinkError> {
@@ -128,6 +152,7 @@ pub(super) async fn declare_link(ctx: &LinkCtx, def: &LinkDef) -> Result<(), Lin
             .result(ActionResult::Type(TypeCode::Number)),
     )
     .await?;
+    declare_use_package(ctx, &p, def).await?;
     ctx.declare_action(
         &p,
         "set_secret",

@@ -359,6 +359,287 @@ async fn what_a_component_uses_is_bounded() {
     }
 }
 
+fn said(h: &TestHarness<DriverLink>, conn: &str) -> String {
+    match h.ctx().last(&format!("{conn}/error")).map(|s| s.v) {
+        Some(Value::Str(s)) => s,
+        _ => String::new(),
+    }
+}
+
+/// The address of this machine that is not loopback, which needs an entry of `net` in any case.
+fn own_address() -> Option<std::net::IpAddr> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    // nothing is sent: the system picks the interface
+    s.connect("192.0.2.1:9").ok()?;
+    let ip = s.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
+/// A peer that answers each datagram twice: once from another port. And how many it got.
+struct Peer {
+    addr: String,
+    ip: String,
+    port: u16,
+    got: std::sync::Arc<std::sync::atomic::AtomicU32>,
+}
+
+fn peer(ip: std::net::IpAddr) -> Peer {
+    let s = std::net::UdpSocket::bind((ip, 0)).unwrap();
+    let got = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let (at, n) = (s.local_addr().unwrap(), got.clone());
+    std::thread::spawn(move || {
+        let mut buf = [0; 64];
+        while let Ok((_, from)) = s.recv_from(&mut buf) {
+            n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            s.send_to(b"yes", from).unwrap();
+        }
+    });
+    Peer {
+        addr: at.to_string(),
+        ip: ip.to_string(),
+        port: at.port(),
+        got,
+    }
+}
+
+impl Peer {
+    fn got(&self) -> u32 {
+        self.got.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Security: a component sends to the address that a person typed and nowhere else, whatever it
+/// or the caller of an action names, and to no address that the connection had before an edit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_component_sends_only_where_a_person_said() {
+    if !built("a_component_sends_only_where_a_person_said") {
+        return;
+    }
+    let Some(ip) = own_address() else {
+        eprintln!("SKIP: this machine has no address but loopback");
+        return;
+    };
+    let (a, b) = (peer(ip), peer(ip));
+    let host = |p: &Peer| Value::from(p.addr.as_str());
+    let to = |p: &Peer| map(&[("to", p.addr.as_str().into())]);
+    let c = conn(&[("host", host(&a))], &[("n", point("count", 0.05))]);
+    let h = TestHarness::<DriverLink>::start(config("udp", tree(&[("c", c)]))).await;
+    let up = || state(&h, "c").as_deref() == Some("connected");
+    wait("connected", 10, up).await;
+    let heard = |r: Vec<wyrm_link_sdk::harness::Reply>| r.first().and_then(|r| r.value());
+    let say = |p: &Peer| h.invoke("c", "say", to(p), Some(h.ptok(Perm::Config)));
+    let r = say(&a).await;
+    assert_eq!(status(&r[0].att), Some(Status::Ok), "{:?}", r[0].att);
+    assert_eq!(heard(r), Some(Value::Bytes(b"yes".to_vec())));
+    assert_eq!(a.got(), 1);
+    // another port of the same host
+    let r = say(&b).await;
+    assert_ne!(status(&r[0].att), Some(Status::Ok), "{:?}", r[0].att);
+    assert_eq!(b.got(), 0);
+    // the instance of the connection stays for a while and serves the next open
+    let r = act(&h, "c", "edit", map(&[("host", host(&b))])).await;
+    assert_eq!(status(&r), Some(Status::Ok));
+    wait("the new address", 10, up).await;
+    let end = Instant::now() + Duration::from_secs(10);
+    while status(&say(&b).await[0].att) != Some(Status::Ok) {
+        assert!(Instant::now() < end, "the new address is no grant");
+    }
+    assert_eq!(b.got(), 1);
+    let r = say(&a).await;
+    assert_ne!(status(&r[0].att), Some(Status::Ok), "{:?}", r[0].att);
+    assert_eq!(a.got(), 1);
+    h.stop().await;
+}
+
+/// A default is no grant, also when the next version of the component has another one, or takes a
+/// param for an address that was none; and the person who updates reads the defaults.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_default_is_no_grant_after_an_update() {
+    if !built("a_default_is_no_grant_after_an_update") {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("wyrm-defaults-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let start = |component: &str| {
+        let dir = dir.clone();
+        TestHarness::<DriverLink>::start_with(config(component, tree(&[])), move |c| {
+            c.data_dir = Some(dir);
+            c.secrets.insert(
+                wyrm_link_sdk::driver::persist::STORE_KEY,
+                wyrm_link_sdk::Secret::new(vec![5; 32]),
+            );
+        })
+    };
+    let defaults = [7, 8, 17, 18, 27, 28].map(|n| format!("192.0.2.{n}:9"));
+    // `spare` as a form sends it: filled in, with the default
+    let new = [("name", "c".into()), ("spare", "192.0.2.7".into())];
+    for (component, add) in [("udp", true), ("later", false)] {
+        let h = start(component).await;
+        if add {
+            let a = act(&h, "", "add_connection", map(&new)).await;
+            assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+        }
+        wait("connected", 10, || {
+            state(&h, "c").as_deref() == Some("connected")
+        })
+        .await;
+        for to in &defaults {
+            let a = act(&h, "c", "say", map(&[("to", to.as_str().into())])).await;
+            let why = a.err.clone().unwrap_or_default();
+            assert!(why.contains("net list"), "{component} {to}: {a:?}");
+        }
+        h.stop().await;
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    let (old, new) = (marks("udp").unwrap(), marks("later").unwrap());
+    assert_eq!(old.len(), 2, "{old:?}");
+    assert_eq!(
+        new.iter().filter(|m| !old.contains(m)).count(),
+        3,
+        "{new:?}"
+    );
+}
+
+/// What a person who installs the component `name` of this store reads.
+fn marks(name: &str) -> wyrm_link_sdk::Result<Vec<String>> {
+    let store = std::env::temp_dir().join(format!("wyrm-testdev-{}", std::process::id()));
+    let file = store.join(format!("{name}.wasm"));
+    wyrm_link_wasm::driver::marked_params(name, &std::fs::read(file).unwrap())
+}
+
+/// `kind` of a connection is the framework's, also when the component has one kind: with several
+/// ones another version has left an id of its own there.
+#[test]
+fn a_connection_has_no_param_kind() {
+    if !built("a_connection_has_no_param_kind") {
+        return;
+    }
+    let e = marks("kind").unwrap_err();
+    assert!(e.message.contains("\"kind\": a field of the tree"), "{e}");
+}
+
+/// The params that a person was told of are those of the link that runs: the component finds
+/// nothing in `describe` that differs from one time to the next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_component_says_the_same_of_itself_each_time() {
+    if !built("a_component_says_the_same_of_itself_each_time") {
+        return;
+    }
+    let told = marks("fickle").unwrap();
+    std::thread::sleep(Duration::from_millis(2));
+    assert_eq!(marks("fickle").unwrap(), told);
+    let shown = told
+        .iter()
+        .find_map(|m| m.split("spare is ").nth(1))
+        .unwrap();
+    let h = TestHarness::<DriverLink>::start(config("fickle", tree(&[]))).await;
+    let action = h.ctx().meta("").unwrap().actions.unwrap()["add_connection"].clone();
+    let form = format!("{action:?}");
+    let default = shown.split(" at first").next().unwrap();
+    assert!(form.contains(default), "{default}\n{form}");
+    h.stop().await;
+}
+
+/// Security: a typed address of loopback opens nothing by itself, and an entry of `net` opens
+/// what it says.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn loopback_needs_an_entry() {
+    if !built("loopback_needs_an_entry") {
+        return;
+    }
+    let (a, b) = (peer([127, 0, 0, 1].into()), peer([127, 0, 0, 1].into()));
+    for (net, port, ok) in [
+        (String::new(), a.port, false),
+        (format!("udp:{}:{}", a.ip, a.port), a.port, true),
+        // TCP is not UDP, and the entry of one port is not the other's
+        (format!("{}:{}", a.ip, a.port), a.port, false),
+        (format!("udp:{}:{}", a.ip, a.port), b.port, false),
+    ] {
+        let typed = format!("127.0.0.1:{port}");
+        let c = conn(&[("host", typed.as_str().into())], &[]);
+        let mut cfg = config("udp", tree(&[("c", c)]));
+        cfg.net = wyrm_wasm_host::NetPolicy::parse(&net).unwrap();
+        let h = TestHarness::<DriverLink>::start(cfg).await;
+        wait("connected", 10, || {
+            state(&h, "c").as_deref() == Some("connected")
+        })
+        .await;
+        let had = a.got() + b.got();
+        let r = act(&h, "c", "say", map(&[("to", typed.as_str().into())])).await;
+        assert_eq!(status(&r) == Some(Status::Ok), ok, "{net} {typed} {r:?}");
+        assert_eq!(a.got() + b.got() - had, u32::from(ok), "{net} {typed}");
+        h.stop().await;
+    }
+}
+
+/// Security: an address is a grant because a person typed it. One that the component itself
+/// made up in an import is none, until a person enters it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_of_an_import_is_no_grant() {
+    if !built("an_address_of_an_import_is_no_grant") {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("wyrm-imported-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let start = |net: &str| {
+        let mut cfg = config("testdev", tree(&[]));
+        cfg.net = wyrm_wasm_host::NetPolicy::parse(net).unwrap();
+        let dir = dir.clone();
+        TestHarness::<DriverLink>::start_with(cfg, move |c| {
+            c.data_dir = Some(dir);
+            c.secrets.insert(
+                wyrm_link_sdk::driver::persist::STORE_KEY,
+                wyrm_link_sdk::Secret::new(vec![5; 32]),
+            );
+        })
+    };
+    let host = |h: &str| map(&[("host", h.into())]);
+    let refused = |h: &TestHarness<DriverLink>, c: &str| {
+        state(h, c).as_deref() == Some("failed") && said(h, c).contains("came with an import")
+    };
+    let h = start("").await;
+    assert_eq!(
+        status(&act(&h, "", "bring", host("10.1.2.3")).await),
+        Some(Status::Ok)
+    );
+    act(&h, "brought", "start", map(&[])).await;
+    wait("refused", 10, || refused(&h, "brought")).await;
+    assert!(said(&h, "brought").contains("udp:10.1.2.3:161"));
+    // a copy, a restart and a new name for people make nobody's address a person's
+    act(&h, "brought", "copy", map(&[("name", "two".into())])).await;
+    act(&h, "two", "start", map(&[])).await;
+    wait("a copy", 10, || refused(&h, "two")).await;
+    let a = act(&h, "brought", "edit", map(&[("display", "Mine".into())])).await;
+    assert_eq!(status(&a), Some(Status::Ok));
+    act(&h, "brought", "restart", map(&[])).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait("a new name", 10, || refused(&h, "brought")).await;
+    h.stop().await;
+    let h = start("").await;
+    wait("a restart", 10, || {
+        refused(&h, "brought") && refused(&h, "two")
+    })
+    .await;
+    // the same address, entered by a person
+    let a = act(&h, "brought", "edit", host("10.1.2.3")).await;
+    assert_eq!(status(&a), Some(Status::Ok));
+    let up = |h: &TestHarness<DriverLink>, c: &str| state(h, c).as_deref() == Some("connected");
+    wait("entered", 10, || up(&h, "brought")).await;
+    assert!(refused(&h, "two"));
+    h.stop().await;
+    let h = start("").await;
+    wait("still entered", 10, || {
+        up(&h, "brought") && refused(&h, "two")
+    })
+    .await;
+    h.stop().await;
+    // an entry of the link's net opens it for all
+    let h = start("udp:10.1.2.0/24:161").await;
+    wait("by the net list", 10, || up(&h, "two")).await;
+    h.stop().await;
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Security: a component that names an interface it is not given does not load.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_component_that_needs_a_socket_is_refused() {

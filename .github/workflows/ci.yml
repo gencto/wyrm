@@ -26,6 +26,7 @@ jobs:
       - run: cargo build -p wyrm-link-scheduler --features wasm --lib --target wasm32-unknown-unknown
       # a driver of the framework as a component (ADR 0086)
       - run: cargo build -p wyrm-link-mock --no-default-features --features wasm --lib --target wasm32-unknown-unknown
+      - run: cargo build -p wyrm-link-snmp --no-default-features --features wasm --lib --target wasm32-unknown-unknown
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       # ADR 0073: a build names the links it carries; the smaller sets must keep building
       - run: cargo clippy -p wyrmd --no-default-features -- -D warnings

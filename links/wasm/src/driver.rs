@@ -9,6 +9,7 @@
 //! - [`env`]: what one link has of its component: the compiled code, the driver's constants, and
 //!   the *config instance* that checks params (`check`, `convert`).
 //! - [`conn`]: the instance of one connection, on an OS thread of its own.
+//! - [`net`]: its sockets, and what they may reach.
 //!
 //! # No call of a component on an async worker
 //! A call may take `call_ms`, and as many as there are workers would stop the broker. A
@@ -28,6 +29,7 @@
 
 pub mod conn;
 pub mod env;
+mod net;
 pub mod shim;
 
 use env::Env;
@@ -61,6 +63,9 @@ pub struct DriverConfig {
     pub component: String,
     pub memory_mb: u32,
     pub call_ms: u32,
+    /// Where the driver may send datagrams beside the addresses typed in its connections: a
+    /// special address, a broadcast and a local port need an entry (ADR 0086).
+    pub net: NetPolicy,
     pub tree: Tree,
 }
 
@@ -94,10 +99,9 @@ impl FromParams for DriverConfig {
         let component = r.opt::<String>("component").map_err(bad)?.ok_or_else(|| {
             LinkError::invalid_parameter("params.component: the driver's package")
         })?;
-        // No driver component has sockets or ports yet (ADR 0086, step 2): a wrong list is
-        // refused as it will be, and a right one opens nothing.
+        // A TCP entry and `serial` open nothing yet: the host gives a driver neither (ADR 0086).
         let net = r.opt::<String>("net").map_err(bad)?.unwrap_or_default();
-        NetPolicy::parse(&net)
+        let net = NetPolicy::parse(&net)
             .map_err(|e| LinkError::invalid_parameter(format!("params.net: {e}")))?;
         r.opt::<String>("serial").map_err(bad)?;
         let memory_mb = bounded(&mut r, "memory_mb", DEFAULT_MEMORY_MB, 1..=MAX_MEMORY_MB)?;
@@ -106,6 +110,7 @@ impl FromParams for DriverConfig {
             component,
             memory_mb,
             call_ms,
+            net,
             tree: Tree(Value::Map(r.rest())),
         })
     }
@@ -128,7 +133,7 @@ impl DriverConfig {
             .load::<FrameworkWorld>(bytes)
             .map_err(|e| LinkError::invalid_parameter(format!("component {name}: {e}")))?;
         let limits = Limits::app(self.memory_mb, self.call_ms);
-        Env::new(art, limits, name, link)
+        Env::new(art, limits, name, link, self.net.clone())
             .map_err(|e| LinkError::new(e.status, format!("component {name}: {}", e.message)))
     }
 }
@@ -138,6 +143,60 @@ pub struct DriverLink {
     fw: DynFramework,
     /// After `fw`: the driver object goes back when the framework is gone.
     lease: Lease,
+    /// Shows [`UDP_DROPPED`].
+    shows: tokio::task::JoinHandle<()>,
+}
+
+/// The attribute of the link's root with the datagrams dropped because of their sender, as an app
+/// has it.
+const UDP_DROPPED: &str = "udp_dropped";
+/// It is shown at most this often.
+const UDP_DROPPED_EVERY: Duration = Duration::from_secs(10);
+
+async fn show_dropped(ctx: LinkCtx, env: std::sync::Weak<Env>) {
+    loop {
+        tokio::time::sleep(UDP_DROPPED_EVERY).await;
+        let Some(n) = env
+            .upgrade()
+            .map(|e| e.dropped.load(std::sync::atomic::Ordering::Relaxed))
+        else {
+            return;
+        };
+        // the framework may have declared the root again
+        let Some(mut m) = ctx.meta("").filter(|_| n > 0) else {
+            continue;
+        };
+        let attr = m.attr.get_or_insert_with(Default::default);
+        let now = Value::UInt(n);
+        if attr.insert(UDP_DROPPED.into(), now.clone()).as_ref() == Some(&now) {
+            continue;
+        }
+        if let Err(e) = ctx.declare_node("", m).await {
+            tracing::debug!("root udp_dropped: {e}");
+        }
+    }
+}
+
+/// The addresses that `connections` of a link on package `name` open to its component
+/// (`udp:<host>:<port>`); `None` when this process has not loaded that component.
+pub fn typed_addresses(name: &str, connections: &Value) -> Option<Vec<String>> {
+    net::typed(
+        &std::fs::read(component_path(name).ok()?).ok()?,
+        connections,
+    )
+}
+
+/// The params in which an address is a grant, in words, of the driver component `bytes` of
+/// package `name`. It compiles the component: not on an async worker.
+pub fn marked_params(name: &str, bytes: &[u8]) -> Result<Vec<String>> {
+    let mut cfg = DriverConfig::from_params(&Value::Map(
+        [("component".to_owned(), Value::from(name))].into(),
+    ))?;
+    cfg.call_ms = *CALL_MS.end();
+    let env = cfg.load_bytes(bytes, "install")?;
+    Ok(net::marks(
+        env.table.kinds(wyrm_driver_api::wire::Tier::Conn),
+    ))
 }
 
 impl DriverLink {
@@ -166,6 +225,7 @@ impl Link for DriverLink {
         .await
         .map_err(|e| LinkError::internal(format!("component: {e}")))??;
         let lease = Lease::new(env.clone());
+        let shows = tokio::spawn(show_dropped(ctx.clone(), Arc::downgrade(&env)));
         let mut started = DynFramework::start(lease.driver(), tree.clone(), ctx.clone()).await;
         if started.is_err() && env.retry() {
             // the machine was busy, not the tree wrong: one more load, and then the start fails
@@ -173,8 +233,9 @@ impl Link for DriverLink {
             started = DynFramework::start(lease.driver(), tree, ctx).await;
         }
         match started {
-            Ok(fw) => Ok(Self { fw, lease }),
+            Ok(fw) => Ok(Self { fw, lease, shows }),
             Err(e) => {
+                shows.abort();
                 lease.end();
                 Err(e)
             }
@@ -205,6 +266,7 @@ impl Link for DriverLink {
     }
 
     async fn stop(&mut self) {
+        self.shows.abort();
         let joined = self.fw.stop().await;
         self.lease.stopped(joined);
     }

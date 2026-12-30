@@ -29,7 +29,7 @@ use actions::{
     AddOutput, AddToken, AddUpstream, Approve, ApproveBroker, AuditTail, Authorize, Deauthorize,
     DeleteSecret, Enroll, GetBrokerLog, GetLog, Grant, Hello, Install, InstallGit, InstallRepo,
     InstallUrl, InstallWasm, InstallZip, PutProfile, RemoveProfile, Rollback, SetSecret, Start,
-    UpdateParams, UpdatePermissions,
+    UpdateParams, UpdatePermissions, UsePackage,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::future::Future;
@@ -84,6 +84,7 @@ mod running;
 mod runtime;
 mod sys_values;
 mod trash;
+mod use_package;
 pub use agent::*;
 use audit::*;
 pub(crate) use declare::*;
@@ -135,6 +136,27 @@ pub trait EmbeddedHost: Send + Sync + 'static {
     fn reload_package(&self, _name: &str) -> BoxFut<'static, Result<Vec<String>, LinkError>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+    /// The addresses that `connections`, those of the params of a link on the component of
+    /// package `name`, open to it: a person typed them (ADR 0086, "Grants").
+    fn typed_addresses(&self, _name: &str, _connections: &Value) -> Typed {
+        Typed::Nothing
+    }
+    /// The params in which such an address is a grant, in words, of the driver component `bytes`
+    /// of package `name`. It compiles the component: not on an async worker.
+    fn marked_params(&self, _name: &str, _bytes: &[u8]) -> Result<Vec<String>, LinkError> {
+        Ok(Vec::new())
+    }
+}
+
+/// What the connections in the params of a link open by their addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Typed {
+    /// An address in them is no grant: the code is no driver component.
+    Nothing,
+    /// Entries as those of a `net` list.
+    Known(Vec<String>),
+    /// The component is not here or was not loaded yet, so nobody can tell.
+    Unknown,
 }
 
 #[derive(Debug, Clone)]
@@ -351,6 +373,8 @@ pub struct Control {
     /// by a broker that ended is closed at the next start
     /// ([`updates::keep`]).
     updating: Mutex<BTreeMap<String, updates::Phase>>,
+    /// The links whose package `wyrmd.json5` names itself (`driver: "pkg:…"`).
+    package_in_config: Mutex<BTreeSet<String>>,
     /// How often packages were looked for in vain ([`providers::bring_missing`]).
     fetch_tries: Mutex<providers::Tries>,
     /// The registry takes no package.
@@ -562,6 +586,7 @@ impl Control {
             backups: kept,
             stop: tokio::sync::Notify::new(),
             updating: Mutex::default(),
+            package_in_config: Mutex::default(),
             fetch_tries: Mutex::default(),
             #[cfg(test)]
             refuses: Default::default(),
@@ -919,6 +944,7 @@ mod link_actions {
             // its check, a rollback, a restore of the link) is that
             // operation's to stop and start (ADR 0048 §1.9): `busy` until it ends
             "start" | "stop" | "remove" | "update" | "rollback" | "accept_grants"
+            | "use_package"
                 if admin.ctl.link_busy(id).is_some() =>
             {
                 Err(admin.ctl.link_busy(id).unwrap_or_else(|| {
@@ -976,6 +1002,7 @@ mod link_actions {
                 <()>::decode(args)?;
                 admin.accept_grants(id, sub).await
             }
+            "use_package" => admin.use_package(id, UsePackage::decode(args)?, sub).await,
             "get_log" => admin.link_log(id, GetLog::decode(args)?),
             "rollback" => {
                 let rev = Rollback::decode(args)?.rev;

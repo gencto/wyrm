@@ -52,6 +52,7 @@ impl Form for Component {
             component: p.into(),
             memory_mb: 16,
             call_ms: 2000,
+            net: Default::default(),
             tree,
         })
     }

@@ -174,6 +174,25 @@ struct Meta {
     reads_state: Option<Vec<u32>>,
     /// The process form: what the link needs of the host beyond its directory (ADR 0085).
     host: Option<HostGrants>,
+    /// `[package.metadata.wyrm-link.wasm]`: the component of a crate that is a process by itself
+    /// (ADR 0086).
+    wasm: Option<WasmMeta>,
+}
+
+/// The component form of a crate with `kind = "process"`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct WasmMeta {
+    /// Its package name (default: the crate's).
+    name: Option<String>,
+    /// `false`: the default features of the crate are its native form, so a component is built
+    /// with `--no-default-features`.
+    #[serde(default = "yes")]
+    default_features: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn process() -> PackageForm {
@@ -233,6 +252,8 @@ pub(crate) struct Plan {
     krate: String,
     artifact: Artifact,
     features: Vec<String>,
+    /// Without the default features of the crate.
+    no_default_features: bool,
     /// The manifest; a process one without `entries` (one host per zip).
     manifest: Manifest,
 }
@@ -271,6 +292,11 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<PackageForm>) -> Result<Plan, 
     match meta.kind {
         PackageForm::Process => {}
         PackageForm::Wasm => {
+            let own = meta.wasm.unwrap_or(WasmMeta {
+                name: None,
+                default_features: true,
+            });
+            let name = own.name.unwrap_or(name);
             let lib = p
                 .targets
                 .iter()
@@ -304,6 +330,7 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<PackageForm>) -> Result<Plan, 
                 krate: p.name.clone(),
                 artifact: Artifact::Component(lib),
                 features: vec!["wasm".into()],
+                no_default_features: !own.default_features,
                 manifest,
             });
         }
@@ -336,6 +363,7 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<PackageForm>) -> Result<Plan, 
         krate: p.name.clone(),
         artifact: Artifact::Bin(bin),
         features: meta.features,
+        no_default_features: false,
         manifest: Manifest {
             host: meta.host,
             state: meta.state,
@@ -411,6 +439,7 @@ fn pack_component(
             .arg(manifest_path)
             .arg("--target-dir")
             .arg(target_dir);
+        c.args(plan.no_default_features.then_some("--no-default-features"));
         if !c.status()?.success() {
             return Err(format!(
                 "cargo build of {} for {WASM_TARGET} failed (rustup target add {WASM_TARGET})",
@@ -944,6 +973,35 @@ pub(crate) mod tests {
         let typo = serde_json::json!({ "wyrm-link": { "kind": "wasm",
             "capabilities": { "store": 4 } } });
         assert!(plan(&app_pkg(typo), None).is_err());
+    }
+
+    /// ADR 0086: a crate that is a process by itself says how its component is built.
+    #[test]
+    fn a_process_crate_has_a_component_form() {
+        let meta = |wasm: serde_json::Value| {
+            serde_json::json!({ "wyrm-link": {
+                "name": "acme", "features": ["process"], "wasm": wasm } })
+        };
+        let own = serde_json::json!({ "name": "acme-wasm", "default-features": false });
+        let p = app_pkg(meta(own));
+        let wasm = plan(&p, Some(PackageForm::Wasm)).unwrap();
+        assert_eq!(wasm.artifact, Artifact::Component("wyrm_link_acme".into()));
+        assert_eq!(wasm.manifest.name, "acme-wasm");
+        assert_eq!(wasm.manifest.entry.as_deref(), Some("acme-wasm.wasm"));
+        assert_eq!(wasm.features, ["wasm"]);
+        assert!(wasm.no_default_features);
+        // the process form is as it was
+        let proc = plan(&p, None).unwrap();
+        assert_eq!(proc.manifest.name, "acme");
+        assert_eq!(proc.features, ["process"]);
+        assert!(!proc.no_default_features);
+        // the default is the crate's own name and features
+        let p = app_pkg(meta(serde_json::json!({})));
+        let wasm = plan(&p, Some(PackageForm::Wasm)).unwrap();
+        assert_eq!(wasm.manifest.name, "acme");
+        assert!(!wasm.no_default_features);
+        let typo = app_pkg(meta(serde_json::json!({ "default_features": false })));
+        assert!(plan(&typo, None).is_err());
     }
 
     /// `--name` renames a crate's package: both forms of one portable link in one repository.

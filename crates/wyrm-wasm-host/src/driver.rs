@@ -15,14 +15,21 @@
 //! one that comes late says nothing to the next call.
 
 use super::*;
+use std::os::fd::BorrowedFd;
 use std::sync::Condvar;
 use wasmtime::StoreContextMut;
-use wyrm_link_api::Level;
+use wyrm_core::Status;
+use wyrm_link_api::io::{Datagram, SockId, UdpOptions};
+use wyrm_link_api::{AppError, Level};
+
+mod wake;
+use wake::Wake;
 
 mod framework_world {
     wasmtime::component::bindgen!({ path: "wit/driver", world: "wyrm:driver/framework-driver" });
 }
 use framework_world::wyrm::io::poll::Ready;
+use framework_world::wyrm::io::udp;
 
 /// Most bytes that one call may give the host, and the arguments of one import: the longest
 /// answer of the world (`wyrm_driver_api::wire::MAX_REPLY`) and its frame.
@@ -43,10 +50,49 @@ pub trait DriverHost: Send + Sync {
     fn random(&self, out: &mut [u8]) -> bool;
 }
 
+/// The longest that one `udp.send` waits for room, and one `udp.resolve` for the name: neither
+/// sees that its call was cut.
+const SEND_WAIT: Duration = Duration::from_secs(1);
+const RESOLVE_WAIT: Duration = Duration::from_secs(10);
+
+/// Longest DNS name.
+const MAX_HOST: usize = 253;
+
+/// The sockets of one open connection, with the grants they have. Each function checks its grant;
+/// none waits but `send` and `resolve`, at most the time they are given.
+pub trait DriverIo: Send {
+    fn udp_bind(&mut self, o: &UdpOptions) -> Result<SockId, AppError>;
+    fn udp_local_addr(&mut self, s: SockId) -> Result<(IpAddr, u16), AppError>;
+    fn udp_route(&mut self, addr: IpAddr) -> Result<IpAddr, AppError>;
+    fn udp_resolve(&mut self, host: &str, wait: Duration) -> Result<Vec<IpAddr>, AppError>;
+    fn udp_send(
+        &mut self,
+        s: SockId,
+        to: SocketAddr,
+        data: &[u8],
+        wait: Duration,
+    ) -> Result<(), AppError>;
+    fn udp_recv(&mut self, s: SockId, max: u32) -> Result<Option<Datagram>, AppError>;
+    fn udp_join(&mut self, s: SockId, group: IpAddr, local: Option<IpAddr>)
+        -> Result<(), AppError>;
+    fn udp_leave(
+        &mut self,
+        s: SockId,
+        group: IpAddr,
+        local: Option<IpAddr>,
+    ) -> Result<(), AppError>;
+    fn udp_multicast(&mut self, s: SockId, ttl: u8, loopback: bool) -> Result<(), AppError>;
+    fn udp_close(&mut self, s: SockId);
+    /// What tells that something came for `handle`; `None`: no such handle.
+    fn fd(&self, handle: u32) -> Option<BorrowedFd<'_>>;
+}
+
 #[derive(Default)]
 struct Raised {
     cut: u64,
     asked: u64,
+    /// Wakes a wait for sockets, once there was one.
+    wake: Option<Arc<Wake>>,
     waits: u64,
 }
 
@@ -56,8 +102,15 @@ pub struct Signal(Arc<(Mutex<Raised>, Condvar)>);
 
 impl Signal {
     fn raise(&self, f: impl FnOnce(&mut Raised)) {
-        f(&mut self.lock());
+        let wake = {
+            let mut r = self.lock();
+            f(&mut r);
+            r.wake.clone()
+        };
         self.0 .1.notify_all();
+        if let Some(w) = wake {
+            w.wake();
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Raised> {
@@ -115,10 +168,17 @@ pub(crate) struct DriverCtx {
     cut_at: Option<Instant>,
     logs: u32,
     start: Instant,
+    /// Until the first call that is not `describe` the clocks stand at 0 and random bytes are 0.
+    /// What the component says of itself is then the same in each instance: the params that a
+    /// person was told of at the install are those of the link that runs.
+    fixed: bool,
+    /// The sockets of the open connection.
+    io: Option<Box<dyn DriverIo>>,
 }
 
 impl DriverCtx {
-    fn begin(&mut self, op: Op) {
+    fn begin(&mut self, op: Op, fixed: bool) {
+        self.fixed &= fixed;
         self.op = op;
         self.cut_at = (op.seq == 0).then(Instant::now);
         self.logs = 0;
@@ -153,6 +213,81 @@ impl DriverCtx {
                 Err(p) => p.into_inner().0,
             };
             now = Instant::now();
+        }
+    }
+
+    /// `poll.wait` with handles: as [`Self::wait`], and until something came for one of them. A
+    /// handle that is not open is ready: the call that uses it has the error.
+    fn wait_for(&mut self, handles: &[u32], timeout: Duration) -> Ready {
+        let mut now = Instant::now();
+        let until = now
+            .checked_add(timeout)
+            .map_or(self.op.end, |t| t.min(self.op.end));
+        let wake = {
+            let mut r = self.signal.lock();
+            r.waits += 1;
+            r.wake.get_or_insert_with(|| Arc::new(Wake::new())).clone()
+        };
+        let io = self.io.as_deref();
+        let fds: Vec<_> = handles
+            .iter()
+            .map(|h| (*h, io.and_then(|io| io.fd(*h))))
+            .collect();
+        let closed: Vec<u32> = fds.iter().filter(|f| f.1.is_none()).map(|f| f.0).collect();
+        loop {
+            // A flag that comes up from here on wakes `wake`, so it is not slept through.
+            let (cut, asked) = {
+                let r = self.signal.lock();
+                (self.is_cut(&r, now), self.op.idle && r.asked >= self.op.seq)
+            };
+            let mut handles = closed.clone();
+            if !cut && handles.is_empty() {
+                let left = match asked {
+                    true => Duration::ZERO,
+                    false => until.saturating_duration_since(now),
+                };
+                handles = wake.wait(&fds, left);
+            }
+            now = Instant::now();
+            if cut || asked || !handles.is_empty() || now >= until {
+                return Ready {
+                    handles,
+                    asked,
+                    cut,
+                };
+            }
+        }
+    }
+
+    /// The sockets, for one call that begins now and the time it has: none in a pure call, after a
+    /// cut, or without an open connection.
+    fn io(&mut self) -> Result<(&mut dyn DriverIo, Duration), AppError> {
+        let now = Instant::now();
+        if self.is_cut(&self.signal.lock(), now) {
+            return Err(AppError::new(Status::Timeout, "the call is over"));
+        }
+        let left = self.op.end.saturating_duration_since(now);
+        match self.io.as_deref_mut() {
+            Some(io) => Ok((io, left)),
+            None => Err(AppError::new(Status::Disconnected, "not open")),
+        }
+    }
+
+    /// `udp.recv`. It waits as `poll.wait` does, so a cut ends it.
+    fn recv(&mut self, s: SockId, max: u32, ms: u32) -> Result<Option<Datagram>, AppError> {
+        let end = Instant::now() + Duration::from_millis(ms.into());
+        loop {
+            if let Some(d) = self.io()?.0.udp_recv(s, max)? {
+                return Ok(Some(d));
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(None);
+            }
+            let r = self.wait_for(&[s.0], left);
+            if r.asked || r.cut {
+                return Ok(None);
+            }
         }
     }
 
@@ -193,17 +328,111 @@ fn import<R>(
     Ok((r,))
 }
 
-fn refused(msg: String) -> Vec<u8> {
-    // the shape of an error of the world: [status, text]
-    let mut e = minicbor::Encoder::new(Vec::new());
-    // Writing to a `Vec` does not fail.
-    match e
-        .array(2)
-        .and_then(|e| e.u8(wyrm_core::Status::InvalidParameter.code()))
-        .and_then(|e| e.str(&msg))
-    {
-        Ok(_) | Err(_) => e.into_writer(),
-    }
+fn refused(msg: impl Into<String>) -> Vec<u8> {
+    AppError::new(Status::InvalidParameter, msg).to_cbor()
+}
+
+/// The answer of an import of `wyrm:io`.
+type Io<T> = Result<T, Vec<u8>>;
+
+/// [`import`] for a function that answers an error of `wyrm:io`.
+fn io<R>(
+    cx: StoreContextMut<'_, Ctx>,
+    f: impl FnOnce(&mut DriverCtx) -> Result<R, AppError>,
+) -> wasmtime::Result<(Io<R>,)> {
+    import(cx, |d| Ok(f(d).map_err(|e| e.to_cbor())))
+}
+
+fn link_udp(l: &mut Linker<Ctx>) -> wasmtime::Result<()> {
+    use crate::io::{ip, opt_ip};
+    let mut i = l.instance(Import::IoUdp.name())?;
+    i.func_wrap("bind", |cx, (o,): (udp::Options,)| {
+        io(cx, |d| {
+            let o = UdpOptions {
+                port: o.port,
+                addr: opt_ip(o.addr.as_deref())?,
+                ipv6: o.ipv6,
+                broadcast: o.broadcast,
+                reuse: o.reuse,
+            };
+            d.io()?.0.udp_bind(&o).map(|s| s.0)
+        })
+    })?;
+    i.func_wrap("local-addr", |cx, (s,): (u32,)| {
+        io(cx, |d| {
+            let (ip, port) = d.io()?.0.udp_local_addr(SockId(s))?;
+            Ok((ip.to_string(), port))
+        })
+    })?;
+    i.func_wrap("route", |cx, (addr,): (String,)| {
+        io(cx, |d| {
+            let to = ip(&addr)?;
+            d.io()?.0.udp_route(to).map(|a| a.to_string())
+        })
+    })?;
+    i.func_wrap("resolve", |cx, (host, ms): (String, u32)| {
+        io(cx, |d| {
+            if host.len() > MAX_HOST {
+                return Err(AppError::new(Status::InvalidParameter, "a host name"));
+            }
+            let (io, left) = d.io()?;
+            let wait = Duration::from_millis(ms.into()).min(left).min(RESOLVE_WAIT);
+            let all = io.udp_resolve(&host, wait)?;
+            Ok(all.iter().map(ToString::to_string).collect::<Vec<_>>())
+        })
+    })?;
+    i.func_wrap(
+        "send",
+        |cx, (s, addr, port, data): (u32, String, u16, Vec<u8>)| {
+            io(cx, |d| {
+                let to = SocketAddr::new(ip(&addr)?, port);
+                let (io, left) = d.io()?;
+                io.udp_send(SockId(s), to, &data, left.min(SEND_WAIT))
+            })
+        },
+    )?;
+    i.func_wrap("recv", |cx, (s, max, ms): (u32, u32, u32)| {
+        io(cx, |d| {
+            let got = d.recv(SockId(s), max, ms)?;
+            Ok(got.map(|g| udp::Datagram {
+                addr: g.addr.to_string(),
+                port: g.port,
+                data: g.data,
+                truncated: g.truncated,
+            }))
+        })
+    })?;
+    i.func_wrap(
+        "join",
+        |cx, (s, group, local): (u32, String, Option<String>)| {
+            io(cx, |d| {
+                let (group, local) = (ip(&group)?, opt_ip(local.as_deref())?);
+                d.io()?.0.udp_join(SockId(s), group, local)
+            })
+        },
+    )?;
+    i.func_wrap(
+        "leave",
+        |cx, (s, group, local): (u32, String, Option<String>)| {
+            io(cx, |d| {
+                let (group, local) = (ip(&group)?, opt_ip(local.as_deref())?);
+                d.io()?.0.udp_leave(SockId(s), group, local)
+            })
+        },
+    )?;
+    i.func_wrap("multicast", |cx, (s, ttl, loopback): (u32, u8, bool)| {
+        io(cx, |d| d.io()?.0.udp_multicast(SockId(s), ttl, loopback))
+    })?;
+    // also after a cut: a socket that is dropped then is closed
+    i.func_wrap("close", |cx, (s,): (u32,)| {
+        import(cx, |d| {
+            if let Some(io) = d.io.as_deref_mut() {
+                io.udp_close(SockId(s));
+            }
+            Ok(())
+        })
+        .map(|_| ())
+    })
 }
 
 /// `wyrm:driver/framework-driver`.
@@ -213,23 +442,35 @@ impl sealed::Sealed for FrameworkWorld {}
 
 impl World for FrameworkWorld {
     type Pre = framework_world::FrameworkDriverPre<Ctx>;
-    /// Not `tcp`, `udp` and `serial`, which the world has too: they come with the grants of a
-    /// driver (ADR 0086, step 3), and until then a component that needs one does not load.
+    /// Not `tcp` and `serial`, which the world has too: they come with the grants of a driver
+    /// (ADR 0086), and until then a component that needs one does not load. `udp` reaches what
+    /// its [`DriverIo`] grants.
     const IMPORTS: &'static [Import] = &[
         Import::IoClock,
         Import::IoRandom,
         Import::IoLog,
         Import::IoPoll,
+        Import::IoUdp,
     ];
 
     fn linker(engine: &Engine) -> wasmtime::Result<Linker<Ctx>> {
         let mut l = Linker::new(engine);
         let mut clock = l.instance(Import::IoClock.name())?;
         clock.func_wrap("monotonic-us", |cx, ()| {
-            import(cx, |d| Ok(micros(d.start.elapsed())))
+            import(cx, |d| {
+                Ok(match d.fixed {
+                    true => 0,
+                    false => micros(d.start.elapsed()),
+                })
+            })
         })?;
         clock.func_wrap("now-us", |cx, ()| {
-            import(cx, |_| Ok(wyrm_core::clock::now_us()))
+            import(cx, |d| {
+                Ok(match d.fixed {
+                    true => 0,
+                    false => wyrm_core::clock::now_us(),
+                })
+            })
         })?;
         l.instance(Import::IoRandom.name())?
             .func_wrap("bytes", |cx, (n,): (u32,)| {
@@ -238,9 +479,9 @@ impl World for FrameworkWorld {
                         return Ok(Err(refused(format!("random: at most {MAX_RANDOM} bytes"))));
                     }
                     let mut out = vec![0; usize::try_from(n).unwrap_or(0)];
-                    Ok(match d.host.random(&mut out) {
+                    Ok(match d.fixed || d.host.random(&mut out) {
                         true => Ok(out),
-                        false => Err(refused("random: the system gave none".into())),
+                        false => Err(refused("random: the system gave none")),
                     })
                 })
             })?;
@@ -267,16 +508,15 @@ impl World for FrameworkWorld {
                             "poll.wait: at most {MAX_WAIT_HANDLES} handles"
                         )));
                     }
-                    if handles.is_empty() {
-                        return Ok(d.wait(Duration::from_millis(ms.into())));
-                    }
-                    // no handle is open: each has an error for the call that uses it
-                    let mut r = d.wait(Duration::ZERO);
-                    r.handles = handles;
-                    Ok(r)
+                    let timeout = Duration::from_millis(ms.into());
+                    Ok(match handles.is_empty() {
+                        true => d.wait(timeout),
+                        false => d.wait_for(&handles, timeout),
+                    })
                 })
             },
         )?;
+        link_udp(&mut l)?;
         Ok(l)
     }
 
@@ -334,6 +574,8 @@ impl DriverRunner {
                 cut_at: None,
                 logs: 0,
                 start: Instant::now(),
+                fixed: true,
+                io: None,
             }),
             ..Ctx::new(limits.memory_bytes)
         };
@@ -345,6 +587,14 @@ impl DriverRunner {
             live: Some((store, world)),
             limits,
         })
+    }
+
+    /// The sockets of the connection that is opened next, or none: the ones before are closed.
+    pub fn set_io(&mut self, io: Option<Box<dyn DriverIo>>) {
+        let live = self.live.as_mut();
+        if let Some(d) = live.and_then(|(s, _)| s.data_mut().driver.as_mut()) {
+            d.io = io;
+        }
     }
 
     /// No call trapped yet.
@@ -362,11 +612,20 @@ impl DriverRunner {
         op: Op,
         f: impl FnOnce(&framework_world::FrameworkDriver, &mut Store<Ctx>) -> wasmtime::Result<R>,
     ) -> Result<R, Error> {
+        self.call_as(false, op, f)
+    }
+
+    fn call_as<R>(
+        &mut self,
+        fixed: bool,
+        op: Op,
+        f: impl FnOnce(&framework_world::FrameworkDriver, &mut Store<Ctx>) -> wasmtime::Result<R>,
+    ) -> Result<R, Error> {
         let Some((store, world)) = self.live.as_mut() else {
             return Err(Error::Trap("no instance".into()));
         };
         if let Some(d) = store.data_mut().driver.as_mut() {
-            d.begin(op);
+            d.begin(op, fixed);
         }
         arm(store, &self.limits)?;
         let r = f(&world.0, store);
@@ -387,8 +646,10 @@ impl DriverRunner {
         }
     }
 
+    /// The same answer in each instance: see `DriverCtx::fixed`. The limits do not change it either,
+    /// since a component that goes past one is ended and has no answer.
     pub fn describe(&mut self) -> Result<Vec<u8>, Error> {
-        self.call(Op::pure(), |w, s| w.call_describe(s))
+        self.call_as(true, Op::pure(), |w, s| w.call_describe(s))
     }
 
     pub fn check(&mut self, level: u8, configs: &[u8]) -> Result<Answer, Error> {
@@ -477,6 +738,8 @@ mod tests {
             cut_at: None,
             logs: 0,
             start: Instant::now(),
+            fixed: false,
+            io: None,
         }
     }
 
@@ -563,7 +826,7 @@ mod tests {
         let full = Limits::app(1, 20).time;
         assert_eq!(ctx(op(1, false), &s).go_on().unwrap(), full);
         let mut c = ctx(op(1, false), &s);
-        c.begin(Op::pure());
+        c.begin(Op::pure(), false);
         std::thread::sleep(Duration::from_millis(8));
         let left = c.go_on().unwrap();
         assert!(left <= full - Duration::from_millis(8), "{left:?}");

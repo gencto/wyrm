@@ -49,8 +49,8 @@ pub(crate) fn check(o: &Official, crates: &[CargoPackage]) -> Vec<String> {
         }
         let own = plan(p, None).ok();
         if let Some(name) = &l.forms.wasm {
-            match &own {
-                Some(pl) if matches!(pl.artifact, Artifact::Component(_)) => {
+            match plan(p, Some(PackageForm::Wasm)) {
+                Ok(pl) if matches!(pl.artifact, Artifact::Component(_)) => {
                     if &pl.manifest.name != name {
                         say(format!(
                             "wasm form {name}, the crate packs {}",
@@ -58,7 +58,8 @@ pub(crate) fn check(o: &Official, crates: &[CargoPackage]) -> Vec<String> {
                         ));
                     }
                 }
-                _ => say("wasm form: the crate is not kind = \"wasm\" with a cdylib".into()),
+                Ok(_) => say("wasm form: no component".into()),
+                Err(e) => say(format!("wasm form: {e}")),
             }
         }
         if let Some(name) = &l.forms.process {
@@ -405,7 +406,7 @@ mod tests {
         for want in [
             "gone: no crate wyrm-link-gone",
             "modbus: version 1.0.0, crate wyrm-link-modbus is 1.0.1",
-            "modbus: wasm form: the crate is not kind",
+            "modbus: wasm form: wyrm-link-modbus: kind wasm needs a cdylib",
             "modbus: process form modbus-tcp, the crate packs modbus",
             "alarm: wasm form alarms, the crate packs alarm",
         ] {
