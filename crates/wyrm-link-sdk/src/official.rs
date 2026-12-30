@@ -58,6 +58,8 @@ pub enum LinkFault {
     NoForm,
     #[error("prefer: it has no such form")]
     Prefer,
+    #[error("wasm_lacks: names of connection kinds, of a link with both package forms")]
+    WasmLacks,
     #[error("a process form needs `hosts`")]
     NoHosts,
     #[error("package: {0}")]
@@ -248,6 +250,10 @@ pub struct OfficialLink {
     /// component, where there is one (ADR 0083, 0086).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefer: Option<PackageForm>,
+    /// The connection kinds that only the process form has (ADR 0086). The index says them in the
+    /// description of the component.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wasm_lacks: Vec<String>,
     pub forms: Forms,
 }
 
@@ -391,6 +397,11 @@ pub fn parse(bytes: &[u8]) -> Result<Official, OfficialError> {
         if !preferred {
             return Err(bad(LinkFault::Prefer));
         }
+        let both = l.forms.wasm.is_some() && l.forms.process.is_some();
+        let kind = |k: &String| package::valid_name(k).is_ok();
+        if !(l.wasm_lacks.is_empty() || both && l.wasm_lacks.iter().all(kind)) {
+            return Err(bad(LinkFault::WasmLacks));
+        }
         if l.forms.names().is_empty() {
             return Err(bad(LinkFault::NoForm));
         }
@@ -522,7 +533,15 @@ impl Official {
                 let mut e = RepoEntry {
                     name: name.clone(),
                     version: l.version.clone(),
-                    description: l.summary.clone(),
+                    description: match form {
+                        PackageForm::Wasm if !l.wasm_lacks.is_empty() => format!(
+                            "{}. Only the package {} has {}",
+                            l.summary,
+                            l.forms.process.as_deref().unwrap_or_default(),
+                            l.wasm_lacks.join(", ")
+                        ),
+                        _ => l.summary.clone(),
+                    },
                     title: l.title.clone(),
                     category: Some(l.category.into()),
                     link: l.id.clone(),
@@ -719,6 +738,29 @@ mod tests {
         // a mirror: file names beside the index
         let rel = o.index(&all(), None, false).unwrap();
         assert_eq!(rel[0].url.as_deref(), Some("alarm-1.2.0.zip"));
+    }
+
+    /// ADR 0086: a person reads before the install what the component does not have.
+    #[test]
+    fn the_index_says_what_the_component_lacks() {
+        let mut o = manifest();
+        o.links[0].wasm_lacks = vec!["tcp_connection".into()];
+        let o = parse(&serde_json::to_vec(&o).unwrap()).unwrap();
+        let index = o.index(&all(), None, false).unwrap();
+        assert_eq!(
+            index[0].description,
+            "Alarm records. Only the package alarm-process has tcp_connection"
+        );
+        assert_eq!(index[1].description, "Alarm records");
+        // one form alone lacks nothing beside the other, and a name is a name
+        let mut one = manifest();
+        one.links[1].wasm_lacks = vec!["tcp_connection".into()];
+        let mut name = manifest();
+        name.links[0].wasm_lacks = vec!["a/b".into()];
+        for bad in [one, name] {
+            let e = parse(&serde_json::to_vec(&bad).unwrap()).unwrap_err();
+            assert!(e.to_string().contains("wasm_lacks"), "{e}");
+        }
     }
 
     #[test]

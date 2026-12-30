@@ -24,8 +24,8 @@ use crate::records::{self, Header, Ident, RecordError, Telegram};
 use std::io;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::time::Instant;
-use wyrm_link_sdk::driver::Outcome;
+use wyrm_driver_api::Outcome;
+use wyrm_link_io::{Instant, SerialPort};
 
 /// A byte stream to the bus.
 pub trait Wire: AsyncRead + AsyncWrite + Send + Unpin {
@@ -39,19 +39,18 @@ pub trait Wire: AsyncRead + AsyncWrite + Send + Unpin {
     }
 }
 
+#[cfg(feature = "native")]
 impl Wire for tokio::net::TcpStream {}
 
-impl Wire for tokio_serial::SerialStream {
+impl Wire for SerialPort {
     fn set_rts(&mut self, level: bool) -> std::io::Result<()> {
-        use tokio_serial::SerialPort;
-        self.write_request_to_send(level)
-            .map_err(std::io::Error::other)
+        SerialPort::set_rts(self, level)
     }
 }
 
 /// How the master turns an RS-485 line around (half duplex: one
 /// transceiver sends or listens).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, wyrm_link_sdk::ParamEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, wyrm_driver_api::ParamEnum)]
 pub enum Direction {
     /// The adapter switches by itself (automatic direction control).
     Auto,
@@ -78,7 +77,7 @@ pub struct HalfDuplex {
 
 impl HalfDuplex {
     /// The RTS level while sending, if the master drives RTS.
-    fn sending(&self) -> Option<bool> {
+    pub fn sending(&self) -> Option<bool> {
         match self.direction {
             Direction::Auto => None,
             Direction::Rts => Some(true),
@@ -471,7 +470,7 @@ impl Bus {
         self.buf.clear();
         let mut tmp = [0u8; 256];
         loop {
-            match tokio::time::timeout(Duration::ZERO, self.io.read(&mut tmp)).await {
+            match wyrm_link_io::timeout(Duration::ZERO, self.io.read(&mut tmp)).await {
                 Ok(Ok(0)) => return Err(BusError::closed()),
                 Ok(Ok(_)) => continue,
                 Ok(Err(e)) => return Err(io_error(e)),
@@ -490,7 +489,7 @@ impl Bus {
         if let Some(level) = sending {
             self.io.set_rts(level).map_err(io_error)?;
             if !half.before.is_zero() {
-                tokio::time::sleep(half.before).await;
+                wyrm_link_io::sleep(half.before).await;
             }
         }
         let started = Instant::now();
@@ -502,7 +501,7 @@ impl Bus {
         if let Some(level) = sending {
             // A flush hands the bytes to the driver, not to the wire: the
             // line stays in send until the last character has left.
-            tokio::time::sleep_until(started + half.on_line(bytes.len()) + half.after).await;
+            wyrm_link_io::sleep_until(started + half.on_line(bytes.len()) + half.after).await;
             self.io.set_rts(!level).map_err(io_error)?;
         }
         written.map_err(io_error)?;
@@ -518,7 +517,7 @@ impl Bus {
         let deadline = Instant::now() + half.on_line(sent.len()) + self.timeout;
         let mut tmp = [0u8; 512];
         while self.buf.len() < sent.len() {
-            match tokio::time::timeout_at(deadline, self.io.read(&mut tmp)).await {
+            match wyrm_link_io::timeout_at(deadline, self.io.read(&mut tmp)).await {
                 Ok(Ok(0)) => return Err(BusError::closed()),
                 Ok(Ok(n)) => self.buf.extend_from_slice(tmp.get(..n).unwrap_or_default()),
                 Ok(Err(e)) => return Err(io_error(e)),
@@ -561,7 +560,7 @@ impl Bus {
                 }
                 Parsed::Need(_) => {}
             }
-            match tokio::time::timeout_at(deadline, self.io.read(&mut tmp)).await {
+            match wyrm_link_io::timeout_at(deadline, self.io.read(&mut tmp)).await {
                 Ok(Ok(0)) => return Err(BusError::closed()),
                 Ok(Ok(n)) => self.buf.extend_from_slice(tmp.get(..n).unwrap_or_default()),
                 Ok(Err(e)) => return Err(io_error(e)),
@@ -581,7 +580,7 @@ impl Bus {
             return Ok(false);
         }
         let mut tmp = [0u8; 64];
-        match tokio::time::timeout(gap, self.io.read(&mut tmp)).await {
+        match wyrm_link_io::timeout(gap, self.io.read(&mut tmp)).await {
             Ok(Ok(0)) => Err(BusError::closed()),
             Ok(Ok(_)) => Ok(false),
             Ok(Err(e)) => Err(io_error(e)),

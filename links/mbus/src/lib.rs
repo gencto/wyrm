@@ -54,21 +54,24 @@ use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpStream;
 use tokio::sync::mpsc;
-use tokio::time::Instant;
 use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
-use wyrm_link_sdk::driver::params::{field, ParamSpec};
+use wyrm_driver_api::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
-use wyrm_link_sdk::driver::{
-    branch, Arrival, Driver, DriverError, FolderImport, Framework, Level, Outcome, ParamEnum,
+use wyrm_driver_api::{
+    branch, Args, Arrival, Driver, DriverError, FolderImport, Level, LinkError, Outcome, ParamEnum,
     Params, PointId, Target,
 };
-use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
+use wyrm_link_io::{Instant, SerialPort, SerialSettings};
 
 /// The `mbus` link: the framework running [`MbusDriver`].
-pub type Mbus = Framework<MbusDriver>;
+#[cfg(feature = "native")]
+pub type Mbus = wyrm_link_sdk::driver::Framework<MbusDriver>;
+
+// Only on wasm32: natively the exports would be bare global `open`/`close`… symbols.
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+wyrm_link_guest::export_driver!(MbusDriver, serial);
 
 /// A read cycle this young answers a second poll group of the same meter.
 const CYCLE_REUSE: Duration = Duration::from_millis(500);
@@ -123,7 +126,12 @@ impl Reset {
 /// An M-Bus line on a serial port (a level converter).
 #[derive(Debug, Clone, PartialEq, Params)]
 pub struct SerialConn {
-    #[param(display = "Serial port", placeholder = "/dev/ttyUSB0", dest)]
+    #[param(
+        display = "Serial port",
+        placeholder = "/dev/ttyUSB0",
+        dest,
+        reach = "serial"
+    )]
     pub port: String,
     #[param(default = 2400, min = 300, max = 38400, display = "Baud rate")]
     pub baud: u32,
@@ -141,12 +149,35 @@ pub struct SerialConn {
     pub retries: u8,
 }
 
+impl SerialConn {
+    /// 8E1 at 2400 Bd is the M-Bus usual.
+    fn settings(&self) -> SerialSettings {
+        use wyrm_link_io::Parity as Line;
+        SerialSettings {
+            baud: self.baud,
+            data_bits: self.data_bits,
+            parity: match self.parity {
+                Parity::None => Line::None,
+                Parity::Odd => Line::Odd,
+                Parity::Even => Line::Even,
+            },
+            stop_bits: self.stop_bits,
+            ..SerialSettings::default()
+        }
+    }
+}
+
 /// M-Bus telegrams on an RS-485 bus: meters with an RS-485 interface, or
 /// an M-Bus level converter that speaks RS-485 to the host. The line is
 /// half duplex: the master sends, then turns the line around to listen.
 #[derive(Debug, Clone, PartialEq, Params)]
 pub struct Rs485Conn {
-    #[param(display = "Serial port", placeholder = "/dev/ttyUSB0", dest)]
+    #[param(
+        display = "Serial port",
+        placeholder = "/dev/ttyUSB0",
+        dest,
+        reach = "serial"
+    )]
     pub port: String,
     #[param(default = 2400, min = 300, max = 115200, display = "Baud rate")]
     pub baud: u32,
@@ -195,6 +226,23 @@ impl Rs485Conn {
         }
     }
 
+    /// The settings of the port, and what is left to the [`Bus`]. The host of a component turns
+    /// the line, because a guest cannot keep times this short. The echo is always the bus's: it
+    /// tells an adapter that has none from a second sender.
+    fn line(&self, host_turns: bool) -> (SerialSettings, HalfDuplex) {
+        let (mut s, mut half) = (self.serial().settings(), self.half_duplex());
+        if host_turns && half.sending().is_some() {
+            s.rs485 = Some(wyrm_link_io::Rs485 {
+                rts_when_sending: half.sending(),
+                before_us: self.before_ms.saturating_mul(1000),
+                after_us: self.after_ms.saturating_mul(1000),
+                echo: false,
+            });
+            half.direction = Direction::Auto;
+        }
+        (s, half)
+    }
+
     fn serial(&self) -> SerialConn {
         SerialConn {
             port: self.port.clone(),
@@ -223,6 +271,31 @@ pub struct TcpConn {
     pub retries: u8,
 }
 
+/// A [`TcpConn`], in the native form only: the host gives a component no TCP. There such a
+/// connection stays in the tree with a configuration error.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gateway(pub TcpConn);
+
+impl Params for Gateway {
+    fn schema() -> Vec<ParamSpec> {
+        TcpConn::schema()
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_driver_api::LinkResult<Self> {
+        let c = TcpConn::from_map(m)?;
+        match cfg!(feature = "native") {
+            true => Ok(Self(c)),
+            false => Err(LinkError::not_supported(
+                "a TCP connection runs in the process package mbus of this link only",
+            )),
+        }
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        self.0.to_map()
+    }
+}
+
 /// A connection: one M-Bus line.
 #[derive(Debug, Clone, PartialEq, Params)]
 pub enum Conn {
@@ -231,7 +304,7 @@ pub enum Conn {
     #[param(name = "rs485_connection", display = "RS-485 connection")]
     Rs485(Rs485Conn),
     #[param(name = "tcp_connection", display = "TCP connection")]
-    Tcp(TcpConn),
+    Tcp(Gateway),
 }
 
 impl Conn {
@@ -239,7 +312,7 @@ impl Conn {
         let ms = match self {
             Conn::Serial(c) => c.timeout_ms,
             Conn::Rs485(c) => c.timeout_ms,
-            Conn::Tcp(c) => c.timeout_ms,
+            Conn::Tcp(c) => c.0.timeout_ms,
         };
         Duration::from_millis(ms.into())
     }
@@ -248,7 +321,7 @@ impl Conn {
         match self {
             Conn::Serial(c) => c.retries,
             Conn::Rs485(c) => c.retries,
-            Conn::Tcp(c) => c.retries,
+            Conn::Tcp(c) => c.0.retries,
         }
     }
 
@@ -300,7 +373,7 @@ impl Params for Dev {
         DevParams::schema()
     }
 
-    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_driver_api::LinkResult<Self> {
         let mut p = DevParams::from_map(m)?;
         let meter = match p.addressing {
             Addressing::Primary => Meter::Primary(p.primary),
@@ -383,7 +456,7 @@ impl Params for Point {
         ]
     }
 
-    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_driver_api::LinkResult<Self> {
         let text = field::string(m, "record")?.trim().to_owned();
         let bad = |why: String| LinkError::invalid_parameter(format!("record: {why}"));
         let (record, selector) = match text.strip_prefix(HdrField::PREFIX) {
@@ -913,27 +986,22 @@ impl Driver for MbusDriver {
 
     async fn open(conn: &Conn) -> Result<Transport, DriverError> {
         let timeout = conn.timeout();
-        let io: Box<dyn Wire> = match conn {
-            Conn::Tcp(c) => {
-                let connect = TcpStream::connect((c.host.as_str(), c.port));
-                let stream = tokio::time::timeout(timeout + Duration::from_secs(2), connect)
-                    .await
-                    .map_err(|e| DriverError::Transport(format!("connect: {e}")))?
-                    .map_err(|e| DriverError::Transport(format!("connect: {e}")))?;
-                if let Err(e) = stream.set_nodelay(true) {
-                    tracing::debug!("nodelay: {e}");
-                }
-                Box::new(stream)
+        let new = |io| Bus::new(io, timeout, conn.retries());
+        let bus = match conn {
+            #[cfg(feature = "native")]
+            Conn::Tcp(Gateway(c)) => new(Box::new(connect(c, timeout).await?)),
+            // `Gateway` was not read
+            #[cfg(not(feature = "native"))]
+            Conn::Tcp(_) => return Err(DriverError::Transport("no TCP here".into())),
+            Conn::Serial(c) => new(open_serial(&c.port, &c.settings())?),
+            Conn::Rs485(c) => {
+                let (settings, half) = c.line(SerialPort::KEEPS_LINE);
+                let bus = new(open_serial(&c.port, &settings)?);
+                bus.half_duplex(half).map_err(|e| {
+                    DriverError::Transport(format!("direction control on {}: {e}", c.port))
+                })?
             }
-            Conn::Serial(c) => Box::new(open_serial(c)?),
-            Conn::Rs485(c) => Box::new(open_serial(&c.serial())?),
         };
-        let mut bus = Bus::new(io, timeout, conn.retries());
-        if let Conn::Rs485(c) = conn {
-            bus = bus.half_duplex(c.half_duplex()).map_err(|e| {
-                DriverError::Transport(format!("direction control on {}: {e}", c.port))
-            })?;
-        }
         let (found_tx, found_rx) = mpsc::channel(ARRIVALS);
         Ok(Transport {
             bus,
@@ -1189,31 +1257,24 @@ impl Driver for MbusDriver {
     }
 }
 
-/// Open the serial port of a line (8E1 at 2400 Bd is the M-Bus usual).
-fn open_serial(c: &SerialConn) -> Result<tokio_serial::SerialStream, DriverError> {
-    use tokio_serial::{DataBits, StopBits};
-    let data_bits = if c.data_bits == 7 {
-        DataBits::Seven
-    } else {
-        DataBits::Eight
-    };
-    let stop_bits = if c.stop_bits == 2 {
-        StopBits::Two
-    } else {
-        StopBits::One
-    };
-    let parity = match c.parity {
-        Parity::None => tokio_serial::Parity::None,
-        Parity::Odd => tokio_serial::Parity::Odd,
-        Parity::Even => tokio_serial::Parity::Even,
-    };
-    let builder = tokio_serial::new(&c.port, c.baud)
-        .data_bits(data_bits)
-        .stop_bits(stop_bits)
-        .parity(parity)
-        .timeout(Duration::from_millis(c.timeout_ms.into()));
-    tokio_serial::SerialStream::open(&builder)
-        .map_err(|e| DriverError::Transport(format!("open {}: {e}", c.port)))
+#[cfg(feature = "native")]
+async fn connect(c: &TcpConn, timeout: Duration) -> Result<tokio::net::TcpStream, DriverError> {
+    let to = tokio::net::TcpStream::connect((c.host.as_str(), c.port));
+    let stream = wyrm_link_io::timeout(timeout + Duration::from_secs(2), to)
+        .await
+        .map_err(|e| DriverError::Transport(format!("connect: {e}")))?
+        .map_err(|e| DriverError::Transport(format!("connect: {e}")))?;
+    if let Err(e) = stream.set_nodelay(true) {
+        tracing::debug!("nodelay: {e}");
+    }
+    Ok(stream)
+}
+
+fn open_serial(port: &str, s: &SerialSettings) -> Result<Box<dyn Wire>, DriverError> {
+    match SerialPort::open(port, s) {
+        Ok(p) => Ok(Box::new(p)),
+        Err(e) => Err(DriverError::Transport(format!("open {port}: {e}"))),
+    }
 }
 
 #[cfg(test)]
@@ -1305,5 +1366,33 @@ mod tests {
         assert_eq!(r.direction, Direction::RtsInverted);
         assert!(r.echo);
         assert_eq!(r.serial().baud, 9600);
+    }
+
+    /// The turn of the line is the bus's natively and the host's in a component, never both.
+    #[test]
+    fn one_side_turns_an_rs485_line() {
+        let m = BTreeMap::from([
+            ("port".to_owned(), Value::from("/dev/ttyUSB1")),
+            ("direction".to_owned(), "rts_inverted".into()),
+            ("echo".to_owned(), Value::Bool(true)),
+            ("before_ms".to_owned(), Value::UInt(2)),
+            ("after_ms".to_owned(), Value::UInt(3)),
+        ]);
+        let c = Rs485Conn::from_value(&Value::Map(m)).unwrap();
+        let (s, half) = c.line(false);
+        assert_eq!((s.rs485, half), (None, c.half_duplex()));
+        let (s, half) = c.line(true);
+        let host = s.rs485.unwrap();
+        assert_eq!(host.rts_when_sending, Some(false));
+        assert_eq!((host.before_us, host.after_us), (2000, 3000));
+        // the echo stays with the bus, which has an error for each way it goes wrong
+        assert!(!host.echo && half.echo);
+        assert_eq!(half.sending(), None);
+        // an adapter that turns the line itself has no such times
+        let auto = Rs485Conn {
+            direction: Direction::Auto,
+            ..c
+        };
+        assert_eq!(auto.line(true).0.rs485, None);
     }
 }

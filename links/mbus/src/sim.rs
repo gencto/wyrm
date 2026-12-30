@@ -1,5 +1,6 @@
-//! An M-Bus line simulator (feature `sim`): a transparent TCP gateway with
-//! meters behind it, for tests and demos.
+//! An M-Bus line simulator (feature `sim`): a transparent TCP gateway
+//! ([`spawn`]) or a serial line, which is a pseudo-terminal
+//! ([`spawn_serial`]), with meters behind it, for tests and demos.
 //!
 //! Every meter has a primary address and a secondary address (its long
 //! header), answers `SND_NKE`, `REQ_UD2` (several telegrams, the FCB
@@ -21,8 +22,9 @@ use crate::units::{Manufacturer, Medium};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -127,6 +129,8 @@ pub struct Line {
     pub meters: Vec<Meter>,
     /// Requests seen.
     pub requests: u64,
+    /// Telegrams asked for (`REQ_UD2`).
+    pub reads: u64,
     /// Selections seen.
     pub selections: u64,
 }
@@ -209,6 +213,7 @@ pub fn answer(line: &mut Line, req: &Frame) -> Option<Vec<u8>> {
             c: Control::ReqUd2 { fcb },
             ..
         } => {
+            line.reads += 1;
             let fcb = *fcb;
             let mut targets: Vec<&mut Meter> =
                 line.meters.iter_mut().filter(|m| reached(m)).collect();
@@ -318,7 +323,7 @@ pub async fn spawn_with(addr: &str, meters: Vec<Meter>) -> std::io::Result<Sim> 
     let (l, s, k) = (line.clone(), stopped.clone(), kick.clone());
     let accept = tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(serve(stream, l.clone(), s.clone(), k.clone()));
+            tokio::spawn(serve(stream, Pace::NONE, l.clone(), s.clone(), k.clone()));
         }
     });
     Ok(Sim {
@@ -335,7 +340,128 @@ pub async fn spawn(addr: &str) -> std::io::Result<Sim> {
     spawn_with(addr, demo()).await
 }
 
-async fn serve(mut stream: TcpStream, line: Shared, stopped: Arc<AtomicBool>, kick: Arc<Notify>) {
+/// How fast the answers of a serial line come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pace {
+    /// Characters of 11 bits at this rate; 0: at once.
+    pub baud: u32,
+    /// The adapter hands over what came in this time (a USB adapter: 16 ms); zero: each character.
+    pub every: Duration,
+}
+
+impl Pace {
+    pub const NONE: Pace = Pace {
+        baud: 0,
+        every: Duration::ZERO,
+    };
+
+    /// The time of `n` characters.
+    fn line(self, n: usize) -> Duration {
+        let us = (n as u64 * 11_000_000)
+            .checked_div(self.baud.into())
+            .unwrap_or(0);
+        Duration::from_micros(us)
+    }
+
+    /// Send `bytes`, which begin to come now.
+    async fn send<S: AsyncWrite + Unpin>(self, to: &mut S, bytes: &[u8]) -> std::io::Result<()> {
+        if self.baud == 0 {
+            return to.write_all(bytes).await;
+        }
+        let begun = tokio::time::Instant::now();
+        let mut sent = 0;
+        while let Some(rest) = bytes.get(sent..).filter(|r| !r.is_empty()) {
+            // so many characters come in one turn of the adapter
+            let n = (1..rest.len())
+                .find(|n| self.line(*n) >= self.every)
+                .unwrap_or(rest.len());
+            sent += n;
+            tokio::time::sleep_until(begun + self.line(sent)).await;
+            to.write_all(rest.get(..n).unwrap_or(rest)).await?;
+        }
+        Ok(())
+    }
+}
+
+/// A running serial line.
+#[cfg(unix)]
+pub struct SerialSim {
+    path: String,
+    line: Shared,
+    kick: Arc<Notify>,
+    // Held open: the line does not end when the master closes its side.
+    _near: serialport::TTYPort,
+}
+
+#[cfg(unix)]
+impl SerialSim {
+    /// The device a master opens. On macOS it takes no baud rate but 0.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The meters, to change them while the line runs.
+    pub fn line(&self) -> &Shared {
+        &self.line
+    }
+
+    /// The adapter is pulled out.
+    pub fn stop(&self) {
+        self.kick.notify_one();
+    }
+}
+
+#[cfg(unix)]
+impl Drop for SerialSim {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// A serial line with `meters`.
+#[cfg(unix)]
+pub fn spawn_serial(meters: Vec<Meter>, pace: Pace) -> std::io::Result<SerialSim> {
+    use serialport::SerialPort;
+    let (far, near) = serialport::TTYPort::pair()?;
+    let path = near
+        .name()
+        .ok_or_else(|| std::io::Error::other("the pseudo-terminal has no name"))?;
+    let line: Shared = Arc::new(Mutex::new(Line {
+        meters,
+        ..Line::default()
+    }));
+    let kick = Arc::new(Notify::new());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let (l, k) = (line.clone(), kick.clone());
+    // a thread of its own: a native master waits in the system until the line has its bytes, and
+    // may hold a worker meanwhile
+    std::thread::Builder::new()
+        .name("mbus-line".into())
+        .spawn(move || {
+            runtime.block_on(async move {
+                match tokio_serial::SerialStream::try_from(far) {
+                    Ok(far) => serve(far, pace, l, Arc::default(), k).await,
+                    Err(e) => tracing::warn!("mbus line: {e}"),
+                }
+            });
+        })?;
+    Ok(SerialSim {
+        path,
+        line,
+        kick,
+        _near: near,
+    })
+}
+
+async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    pace: Pace,
+    line: Shared,
+    stopped: Arc<AtomicBool>,
+    kick: Arc<Notify>,
+) {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 512];
     loop {
@@ -359,7 +485,7 @@ async fn serve(mut stream: TcpStream, line: Shared, stopped: Arc<AtomicBool>, ki
                         answer(&mut l, &f)
                     };
                     if let Some(bytes) = reply {
-                        if stream.write_all(&bytes).await.is_err() {
+                        if pace.send(&mut stream, &bytes).await.is_err() {
                             return;
                         }
                     }
