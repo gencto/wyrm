@@ -1,4 +1,4 @@
-use super::super::tests::control_tweaked;
+use super::super::tests::{control_on, control_tweaked};
 use super::*;
 use crate::isolation::tests::SILENT;
 use crate::supervisor::ProcSpec;
@@ -143,4 +143,80 @@ fn a_snapshot_lasts_until_a_change() {
     let next = ctl.snapshot();
     assert!(!Arc::ptr_eq(&first, &next));
     assert_eq!(*next, ctl.registry());
+}
+
+/// Notes the links of [`EmbeddedHost::unheld_link`].
+#[derive(Default)]
+struct Notes {
+    told: Mutex<Vec<String>>,
+    /// It could not remove what the link must not reach.
+    fails: bool,
+}
+
+impl EmbeddedHost for Notes {
+    fn drivers(&self) -> Vec<&'static str> {
+        Vec::new()
+    }
+    fn validate(&self, _: &str, _: &Value) -> Result<(), LinkError> {
+        Ok(())
+    }
+    fn start(
+        &self,
+        _: zenoh::Session,
+        _: wyrm_link_sdk::LinkConfig,
+        _: String,
+        _: Value,
+    ) -> BoxFut<'static, Result<Box<dyn RunningLink>, LinkError>> {
+        Box::pin(async { Err(LinkError::internal("no drivers")) })
+    }
+    fn unheld_link(&self, id: &str) -> std::io::Result<()> {
+        self.told.lock().unwrap().push(id.to_owned());
+        match self.fails {
+            true => Err(std::io::ErrorKind::PermissionDenied.into()),
+            false => Ok(()),
+        }
+    }
+}
+
+/// The host knows of a link that is not held before it has a policy to start with, and only of
+/// one that does start.
+#[test]
+fn the_host_is_told_of_a_link_that_is_not_held() {
+    let confined = isolation::tests::host(6, isolation::Mode::BestEffort);
+    let mut open = confined.clone();
+    // a directory of the broker's own for one link
+    open.extra.insert(
+        "l".into(),
+        vec![std::env::temp_dir().canonicalize().unwrap()],
+    );
+    let mut required = open.clone();
+    required.mode = isolation::Mode::Required;
+    let none = isolation::tests::host(0, isolation::Mode::BestEffort);
+    // the isolation, whether the host fails, whether the link starts, whether the host is told
+    let cases = [
+        (none.clone(), false, true, true),
+        (confined.clone(), false, true, false),
+        (open, false, true, true),
+        (required, false, false, false),
+        (none, true, false, true),
+        (confined, true, true, false),
+    ];
+    for (i, (isolation, fails, starts, told)) in cases.into_iter().enumerate() {
+        let notes = Arc::new(Notes {
+            fails,
+            ..Notes::default()
+        });
+        let name = format!("isolated-told-{i}");
+        let tls = |c: &mut ControlConfig| {
+            c.link_endpoint = Some("tls/127.0.0.1:1".into());
+            c.isolation = isolation;
+        };
+        let host = notes.clone();
+        let ctl = control_on(&name, false, |_| {}, Vec::new(), Vec::new(), tls, host);
+        let data_dir = ctl.cfg.data_dir.canonicalize().unwrap();
+        let hold = ctl.hold(&link("l", ""), &data_dir, "/bin/sh".into());
+        assert!(notes.told.lock().unwrap().is_empty(), "before a start");
+        assert_eq!((hold.prepare)().is_ok(), starts, "case {i}");
+        assert_eq!(!notes.told.lock().unwrap().is_empty(), told, "case {i}");
+    }
 }

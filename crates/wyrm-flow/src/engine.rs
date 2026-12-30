@@ -196,6 +196,11 @@ impl FlowHost {
         }))
     }
 
+    /// The compiled code of the `wasm` nodes is kept in `cache` from now on (ADR 0086).
+    pub fn set_code_cache(&self, cache: Option<Arc<wyrm_wasm_host::CodeCache>>) {
+        self.artifacts.set_code_cache(cache);
+    }
+
     /// Tell the engine about the sites below this broker (ADR 0075). Set before the engine
     /// starts: a stored flow with config targets compiles against these sites.
     pub fn set_below(&self, below: Arc<dyn Below>) {

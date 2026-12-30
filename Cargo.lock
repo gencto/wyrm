@@ -7571,6 +7571,7 @@ dependencies = [
  "wyrm-link-sdk",
  "wyrm-link-wasm",
  "wyrm-malloc",
+ "wyrm-wasm-cache",
  "wyrm-wasm-host",
  "zenoh",
 ]
@@ -7878,6 +7879,7 @@ dependencies = [
  "wyrm-link-snmp",
  "wyrm-link-wasm",
  "wyrm-malloc",
+ "wyrm-wasm-cache",
  "wyrm-wasm-host",
  "zenoh",
  "zeroize",
@@ -8278,6 +8280,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "wyrm-wasm-cache"
+version = "0.4.3"
+dependencies = [
+ "hmac 0.12.1",
+ "rustix 1.1.6",
+ "tracing",
+ "wasmtime",
+ "wat",
+ "wyrm-core",
+ "zeroize",
+]
+
+[[package]]
 name = "wyrm-wasm-host"
 version = "0.4.3"
 dependencies = [
@@ -8293,6 +8308,7 @@ dependencies = [
  "wyrm-core",
  "wyrm-link-api",
  "wyrm-malloc",
+ "wyrm-wasm-cache",
 ]
 
 [[package]]
@@ -8377,6 +8393,7 @@ dependencies = [
  "wyrm-state",
  "wyrm-storage",
  "wyrm-uplink",
+ "wyrm-wasm-cache",
  "wyrm-wasm-host",
  "wyrmd",
  "x509-parser",

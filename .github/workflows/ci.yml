@@ -89,6 +89,15 @@ jobs:
         env:
           # tests/link_exec.rs and e2e_isolation.rs print the ABI; without Landlock they fail
           WYRM_TEST_REQUIRE_LANDLOCK: "1"
+      - name: The key of the compiled code comes from a file of root (ADR 0086)
+        if: matrix.part == 'wyrmd'
+        run: |
+          set -o pipefail
+          bin=$(cargo test -p wyrmd --all-features --test e2e_isolation --no-run --message-format=json |
+            jq -r 'select(.target.name == "e2e_isolation") | .executable // empty')
+          cd crates/wyrmd
+          sudo "$bin" --ignored --exact the_key_comes_from_a_file_of_root --nocapture | tee "$RUNNER_TEMP/key.log"
+          grep -q '1 passed; 0 failed' "$RUNNER_TEMP/key.log"
       - name: The released broker (core and agent only, ADR 0083)
         if: matrix.part == 'wyrmd'
         run: cargo test -p wyrmd --no-default-features --features release --test released

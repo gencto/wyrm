@@ -54,14 +54,16 @@ pub(crate) fn asked() -> Option<ExitCode> {
 
 /// The broker's memory holds the site's keys: no other process of its user reads it, nor
 /// what it has open (`/proc/<pid>/mem`, `fd`, `environ`), and it writes no core dump. Its
-/// children are not affected: `exec` lifts it.
-pub(crate) fn keep_memory_private() {
+/// children are not affected: `exec` lifts it. `false`: it was refused.
+pub(crate) fn keep_memory_private() -> bool {
     #[cfg(target_os = "linux")]
     if let Err(e) =
         rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
     {
         tracing::warn!("other processes of this user may read the broker's memory: {e}");
+        return false;
     }
+    true
 }
 
 fn code(c: i32) -> ExitCode {

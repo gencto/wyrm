@@ -25,6 +25,16 @@ pub(super) fn install_meta<A: Args>(display: &str) -> ActionMeta {
         .level(Perm::Config)
 }
 
+/// SHA-256 of the component `file` of a package; `None`: it is not there, or cannot be read.
+async fn component_sha(file: PathBuf) -> Option<String> {
+    let read = move || {
+        let f = std::fs::File::open(&file).ok()?;
+        let (sha, _) = wyrm_core::hex::sha256_reader(f).ok()?;
+        Some(wyrm_core::hex::encode(sha))
+    };
+    tokio::task::spawn_blocking(read).await.ok().flatten()
+}
+
 /// "from Repository" (always in the menu, as in DSA): `package` lists the
 /// index once it is fetched; until then, when it failed, or without
 /// `packages.repository`, the field says why.
@@ -780,6 +790,11 @@ impl Admin {
             self.ctl.packages_root().join(name),
             self.ctl.component_store().join(format!("{name}.wasm")),
         ];
+        // a component is known by its bytes, so they are read before they go
+        let component = match def.kind {
+            PackageKind::Wasm => component_sha(files[1].clone()).await,
+            _ => None,
+        };
         let trash = self
             .ctl
             .apply_and_set_aside(Op::RemovePackage(name.to_owned()), files)
@@ -787,6 +802,10 @@ impl Admin {
         self.ctl
             .record(sub, AuditOp::PackageRemove, name, Status::Ok, &def.version);
         self.ctl.empty(trash, sub, AuditOp::PackageRemove, name);
+        if let Some(sha) = component {
+            let host = self.ctl.host.clone();
+            tokio::task::spawn_blocking(move || host.forget_component(&sha));
+        }
         self.ctx.remove_node(&format!("packages/{name}")).await?;
         Ok(None)
     }

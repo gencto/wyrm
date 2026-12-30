@@ -2864,6 +2864,9 @@ mod tests {
         for bad in [
             // anything under keys/ that is no key file
             "keys/wyrmd.json5",
+            // compiled code is the broker's own (ADR 0086)
+            "keys/wasm-cache/key",
+            "wasm-cache/key",
             "keys/restore.pending/plan.json",
             "keys/packages/mockpkg/1.0.0/bin/run",
             "keys/links/plc1/data/framework.tree",
@@ -3029,6 +3032,8 @@ mod tests {
             "keys/links/a/data/framework.tree",
             "keys/restore.pending/plan.json",
             "keys/wyrmd.json5",
+            // compiled code is the broker's own (ADR 0086)
+            "keys/wasm-cache/key",
         ] {
             let path = crafted(
                 &d,

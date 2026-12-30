@@ -65,6 +65,7 @@ wit-component.workspace = true
 # `examples/snmp_forms.rs`, the bench of ADR 0086
 wyrm-bench.workspace = true
 wyrm-malloc.workspace = true
+wyrm-wasm-cache.workspace = true
 ed25519-dalek.workspace = true
 rcgen.workspace = true
 zenoh = { workspace = true, features = ["transport_tls"] }

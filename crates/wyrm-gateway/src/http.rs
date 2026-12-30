@@ -3,8 +3,9 @@
 use crate::client::ClientAddr;
 use crate::cut::CutPath;
 use crate::devices::Refused;
+use crate::setup::SetupRefused;
 use crate::tunnel::OnTunnel;
-use crate::{AuditEvent, Error, Gateway, LoginError, Principal, SetupError, SetupRefused};
+use crate::{AuditEvent, Error, Gateway, LoginError, Principal, SetupError};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Query, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::request::Parts;

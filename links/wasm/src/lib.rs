@@ -29,7 +29,7 @@ pub use wyrm_wasm_host::ComponentWorld;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use wyrm_core::codec::CodecError;
@@ -37,12 +37,16 @@ use wyrm_core::meta::Writable;
 use wyrm_core::{DecodeBudget, NodeMeta, TypeCode, Value};
 use wyrm_link_sdk::driver::{Driver, DriverError, PointId};
 use wyrm_link_sdk::{ParamEnum, Params};
-use wyrm_wasm_host::{DriverWorld, Host, Limits, LinkDriver, NetPolicy, Slot};
+use wyrm_wasm_host::{
+    CacheSlot, CodeCache, DriverWorld, Host, Limits, LinkDriver, NetPolicy, Slot,
+};
 
 /// Component stores of the brokers in this process (one in `wyrmd`; tests
 /// run several).
 static ROOTS: std::sync::RwLock<Vec<PathBuf>> = std::sync::RwLock::new(Vec::new());
 static HOST: OnceLock<Result<Host, String>> = OnceLock::new();
+/// Where that host keeps compiled code on disk.
+static DISK: OnceLock<CacheSlot> = OnceLock::new();
 
 /// Where the components are: `<root>/<package>.wasm`. Each broker of the
 /// process adds its store.
@@ -53,8 +57,26 @@ pub fn set_component_root(root: PathBuf) {
     }
 }
 
+fn disk() -> &'static CacheSlot {
+    DISK.get_or_init(CacheSlot::default)
+}
+
+/// The compiled code of the components of this process is kept in `cache` from now on
+/// (ADR 0086); `None`: nowhere. The caller answers for the directory ([`CodeCache::open`]).
+pub fn set_code_cache(cache: Option<Arc<CodeCache>>) {
+    disk().set(cache);
+}
+
+/// The compiled code of the component with SHA-256 `sha` is not kept in memory any more: its
+/// package is removed. A link that runs it goes on.
+pub fn forget_component(sha: &str) {
+    if let Some(Ok(h)) = HOST.get() {
+        h.forget(sha);
+    }
+}
+
 fn host() -> Result<&'static Host, DriverError> {
-    HOST.get_or_init(|| Host::new().map_err(|e| e.to_string()))
+    HOST.get_or_init(|| Host::with_cache(disk().clone()).map_err(|e| e.to_string()))
         .as_ref()
         .map_err(|e| DriverError::Transport(format!("wasm host: {e}")))
 }

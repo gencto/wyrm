@@ -1,7 +1,7 @@
 use super::*;
 
 /// A host with Landlock of `abi`, started in `mode`.
-fn host(abi: u8, mode: Mode) -> Isolation {
+pub(crate) fn host(abi: u8, mode: Mode) -> Isolation {
     Isolation {
         mode,
         launcher: Some("/wyrmd".into()),
@@ -314,4 +314,30 @@ fn a_root_that_does_not_answer_is_left_out() {
         "{:?}",
         began.elapsed()
     );
+}
+
+/// Whether every process link would be held, by the host and by `extra`.
+#[test]
+fn whether_links_are_held() {
+    let p = place("held");
+    let all = |i: Isolation| i.unheld(&p.data);
+    assert_eq!(all(host(6, Mode::BestEffort)), None);
+    assert_eq!(
+        all(host(1, Mode::BestEffort)),
+        None,
+        "partial: writes are refused"
+    );
+    assert!(all(host(0, Mode::BestEffort)).is_some());
+    let why = all(host(6, Mode::Off)).unwrap();
+    assert!(why.contains("off"), "{why}");
+    let with = |dir: &Path| Isolation {
+        extra: BTreeMap::from([("a".to_owned(), vec![dir.to_owned()])]),
+        ..host(6, Mode::BestEffort)
+    };
+    let own = p.root.join("own");
+    std::fs::create_dir(&own).unwrap();
+    assert_eq!(all(with(&own)), None);
+    for at in [&p.root, &p.data, &p.data.join("packages")] {
+        assert!(all(with(at)).is_some(), "{}", at.display());
+    }
 }

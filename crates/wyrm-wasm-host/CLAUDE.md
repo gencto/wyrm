@@ -16,6 +16,8 @@ Iteration 8 (first version): `wyrm-wasm-host` and the flow node `wasm` (`put_art
 
 Sockets of a driver (ADR 0086 step 3): `src/driver.rs` only moves the calls to a `DriverIo`, which the embedder gives with `DriverRunner::set_io` for the time of one open connection; without it every call is refused. The grants are the embedder's (`links/wasm/src/driver/net.rs`). `src/driver/wake.rs` waits for the sockets and for the `Signal` together.
 
+Compiled code: `Host::load` looks in memory, then in the `CacheSlot` (`crates/wyrm-wasm-cache`), then compiles, one turn per SHA-256. What came from disk passes the same check of its imports. Only what was accepted is kept. `Host::compiles()` tells a test whether the code came from the cache.
+
 ## Data from a component
 
 It is decoded only through a `DecodeBudget`. The arguments of an app's host calls share the budget in `Ctx`, which `arm` renews before each call (`Ctx::decode`); one over it fails the event with `resource_exhausted`, as too many commands do. An app's error goes through `app_error`. The caller decodes what a call returns, with a budget of its own.

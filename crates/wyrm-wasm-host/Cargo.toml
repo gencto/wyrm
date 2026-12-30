@@ -14,6 +14,7 @@ wyrm-link-api.workspace = true
 rustix = { workspace = true, features = ["event"] }
 wyrm-core.workspace = true
 wyrm-malloc.workspace = true
+wyrm-wasm-cache.workspace = true
 minicbor.workspace = true
 wasmparser = { workspace = true, features = ["component-model"] }
 thiserror.workspace = true
