@@ -270,16 +270,8 @@ impl Admin {
         self.ctl
             .looks(move |ctl| ctl.check_roots(&host, &new))
             .await??;
-        // what was looked at is what is edited: an operation may have taken the link meanwhile
-        if let Some(e) = self.ctl.link_busy(id) {
-            return Err(e);
-        }
-        if self.def(id)? != def {
-            return Err(LinkError::new(
-                Status::Busy,
-                format!("link {id} was changed meanwhile; try again"),
-            ));
-        }
+        // what was looked at is what is edited, and no operation takes the link until it is
+        let edit = self.ctl.edit_of(&def)?;
         let old_params = decode_params(&def.params);
         let drops_key =
             def.driver == AGENT_DRIVER && !agent_keys_to_drop(&old_params, &params).is_empty();
@@ -318,6 +310,7 @@ impl Admin {
         let rev = self.def(id)?.rev;
         self.ctl
             .record(sub, op, id, Status::Ok, &format!("rev {rev}"));
+        drop(edit);
         if def.driver == AGENT_DRIVER {
             // allowed_prefixes scope its key in every link's trust list
             self.ctl.schedule_reload(Rebuild::AgentKey, id);

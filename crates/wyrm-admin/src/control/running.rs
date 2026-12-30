@@ -874,6 +874,47 @@ mod tests {
         b.session.close().await.unwrap();
     }
 
+    /// `action` goes on until it waits for the first time.
+    async fn waits<T>(action: &mut std::pin::Pin<Box<impl std::future::Future<Output = T>>>) {
+        let first = std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(action.as_mut().poll(cx).is_pending())
+        });
+        assert!(first.await, "it is under way");
+    }
+
+    /// An edit writes over the params that it read, with nothing of others in between.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_edit_is_of_what_it_read() {
+        let b = attached("edit-of", vec![def("z", "slow", 1)]).await;
+        b.gate.go.add_permits(5);
+        b.until("it runs", |b| b.up() == 1).await;
+        let admin = b.admin();
+        let to = |net: &str| Value::Map([("net".to_owned(), net.into())].into());
+        let edit = || Box::pin(admin.update_params("z", to("mine"), "t", AuditOp::Update));
+        let has = || decode_params(&b.ctl.registry().links["z"].params);
+
+        let mut meanwhile = edit();
+        waits(&mut meanwhile).await;
+        let (id, mode) = ("z".to_owned(), Mode::Embedded);
+        let params = params("theirs");
+        b.ctl.apply(Op::Update { id, mode, params }).unwrap();
+        assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
+        assert_eq!(has(), to("theirs"));
+
+        let mut meanwhile = edit();
+        waits(&mut meanwhile).await;
+        let held = b.ctl.claim_link("z").unwrap();
+        assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
+        assert_eq!(has(), to("theirs"));
+        drop(held);
+
+        edit().await.unwrap();
+        assert_eq!(has(), to("mine"));
+        drop(b.ctl.claim_link("z").unwrap());
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
     /// The process of a driver has no net list: who moves a component there is told.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_component_becomes_a_process_only_when_that_is_accepted() {

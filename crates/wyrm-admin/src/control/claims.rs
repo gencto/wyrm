@@ -19,6 +19,8 @@ pub(super) struct Claims {
     packages: Mutex<BTreeMap<String, Phase>>,
     /// Links that a restore replaces or `use_package` moves now.
     links: Mutex<BTreeSet<String>>,
+    /// Links whose definition is read, compared and written now, with how many do it.
+    edits: Mutex<BTreeMap<String, usize>>,
     /// The ids that become links now.
     new_links: Mutex<BTreeSet<String>>,
     /// The links whose private data the running backup copies.
@@ -101,6 +103,27 @@ impl Drop for LinkClaim {
     }
 }
 
+/// A short change of a link's definition: what is read under it is what is written over. No
+/// operation takes the link or its package meanwhile, so none of them goes on with the definition
+/// from before the change. Taken after every wait of the action, given back before a restart. Two
+/// edits do not refuse each other: the registry has them one after the other.
+pub(super) struct Edit {
+    claims: Arc<Claims>,
+    id: String,
+}
+
+impl Drop for Edit {
+    fn drop(&mut self) {
+        let mut edits = lock(&self.claims.edits);
+        match edits.get_mut(&self.id) {
+            Some(n) if *n > 1 => *n -= 1,
+            Some(_) | None => {
+                edits.remove(&self.id);
+            }
+        }
+    }
+}
+
 /// An id that becomes a link: until it is dropped nobody else makes a link of it, so the
 /// files in `links/<id>` and the registry are of one install.
 pub(super) struct NewLink {
@@ -167,8 +190,8 @@ impl Drop for LongStep {
 
 impl Claims {
     /// Take package `name`; `busy` while another operation has it, while the broker is taken, or
-    /// while a backup copies the data of one of its `links`, which are read after the claim: a
-    /// backup or a restore that starts now sees it.
+    /// while a backup copies the data of one of its `links` or an [`Edit`] changes one. They are
+    /// read after the claim: a backup, a restore or an edit that starts now sees it.
     pub fn package(
         self: &Arc<Self>,
         name: &str,
@@ -186,14 +209,15 @@ impl Claims {
             name: name.to_owned(),
         };
         let links = links();
-        match self.broker_taken().or_else(|| self.copied(&links)) {
+        let others = || self.copied(&links).or_else(|| self.edited(&links));
+        match self.broker_taken().or_else(others) {
             Some(e) => Err(e),
             None => Ok(claim),
         }
     }
 
     /// Take link `id`; `busy` while another operation has it, while the broker is taken, or while
-    /// a backup copies its data.
+    /// a backup copies its data or an [`Edit`] changes it.
     pub fn link(self: &Arc<Self>, id: &str) -> Result<LinkClaim, LinkError> {
         if !lock(&self.links).insert(id.to_owned()) {
             return Err(link_held(id));
@@ -202,12 +226,30 @@ impl Claims {
             claims: self.clone(),
             id: id.to_owned(),
         };
-        match self
-            .broker_taken()
-            .or_else(|| self.copied(&[id.to_owned()]))
-        {
+        let me = [id.to_owned()];
+        let others = || self.copied(&me).or_else(|| self.edited(&me));
+        match self.broker_taken().or_else(others) {
             Some(e) => Err(e),
             None => Ok(claim),
+        }
+    }
+
+    /// Change the definition of link `id`; `busy` while an operation holds it or its package,
+    /// which `package_of` names.
+    pub fn edit(
+        self: &Arc<Self>,
+        id: &str,
+        package_of: impl Fn(&str) -> Option<String>,
+    ) -> Result<Edit, LinkError> {
+        *lock(&self.edits).entry(id.to_owned()).or_default() += 1;
+        let edit = Edit {
+            claims: self.clone(),
+            id: id.to_owned(),
+        };
+        let package = || self.package_busy(&package_of(id)?);
+        match self.link_busy(id).or_else(package) {
+            Some(e) => Err(e),
+            None => Ok(edit),
         }
     }
 
@@ -349,6 +391,13 @@ impl Claims {
         )))
     }
 
+    /// The `busy` of an operation on one of `links` while an [`Edit`] changes it.
+    fn edited(&self, links: &[String]) -> Option<LinkError> {
+        let edits = lock(&self.edits);
+        let l = links.iter().find(|l| edits.contains_key(*l))?;
+        Some(busy(format!("link {l} is being changed; try again")))
+    }
+
     /// Who asked to stop the check of package `name` and roll back.
     pub fn stop_requested(&self, name: &str) -> Option<String> {
         match lock(&self.packages).get(name) {
@@ -375,6 +424,11 @@ fn link_held(id: &str) -> LinkError {
     ))
 }
 
+/// What an action read of link `id` is not what the link is.
+pub(super) fn changed_meanwhile(id: &str) -> LinkError {
+    busy(format!("link {id} was changed meanwhile; try again"))
+}
+
 /// The package that link `id` runs from.
 fn package_of(ctl: &Control, id: &str) -> Option<String> {
     let reg = ctl.snapshot();
@@ -393,6 +447,20 @@ impl Control {
     /// [`Claims::link`].
     pub(super) fn claim_link(&self, id: &str) -> Result<LinkClaim, LinkError> {
         self.claims.link(id)
+    }
+
+    /// [`Claims::edit`].
+    pub(super) fn claim_edit(&self, id: &str) -> Result<Edit, LinkError> {
+        self.claims.edit(id, |id| package_of(self, id))
+    }
+
+    /// [`Claims::edit`] of a link that was read as `def`; `busy` too when it is another one now.
+    pub(super) fn edit_of(&self, def: &LinkDef) -> Result<Edit, LinkError> {
+        let edit = self.claim_edit(&def.id)?;
+        match self.snapshot().links.get(&def.id) == Some(def) {
+            true => Ok(edit),
+            false => Err(changed_meanwhile(&def.id)),
+        }
     }
 
     /// [`Claims::new_link`].
@@ -509,6 +577,35 @@ mod tests {
     #[test]
     fn a_package_and_a_backup_of_its_link() {
         one_at_a_time(package, copying);
+    }
+
+    fn edit(c: &Arc<Claims>) -> Result<Edit, LinkError> {
+        c.edit("l", |_| Some("p".to_owned()))
+    }
+
+    #[test]
+    fn an_edit_and_the_package() {
+        one_at_a_time(edit, package);
+    }
+
+    #[test]
+    fn an_edit_and_an_operation_on_the_link() {
+        one_at_a_time(edit, |c| c.link("l"));
+    }
+
+    #[test]
+    fn edits_of_one_link_do_not_refuse_each_other() {
+        let claims = Arc::new(Claims::default());
+        let (one, two) = (edit(&claims).unwrap(), edit(&claims).unwrap());
+        drop(one);
+        assert_eq!(package(&claims).err().unwrap().status, Status::Busy);
+        drop(two);
+        assert!(package(&claims).is_ok() && claims.link("l").is_ok());
+        // one that is refused leaves nothing
+        let held = package(&claims).unwrap();
+        assert_eq!(edit(&claims).err().unwrap().status, Status::Busy);
+        drop(held);
+        assert!(package(&claims).is_ok());
     }
 
     #[test]
