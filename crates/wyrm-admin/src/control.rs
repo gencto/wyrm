@@ -92,7 +92,7 @@ use consent::{Accepted, Ask, Asks, Owner};
 pub(crate) use declare::*;
 use enrollment::*;
 pub use errors::*;
-use host_grants::{HostAsk, PackageSource, Trust};
+use host_grants::{PackageSource, Trust};
 use install::*;
 pub use isolated::{check_isolation, Checked};
 use links::*;

@@ -18,6 +18,7 @@
 use super::backups::{
     broker_made_secret, link_prefix, make_private_dir, FileError, StageDir, StageError,
 };
+use super::consent::LinkRights;
 use super::*;
 use crate::backup::{self as format, Kind, Manifest, SectionName};
 use wyrm_core::decode::{self, ArgValue, DecodeError};
@@ -1591,17 +1592,21 @@ impl Admin {
         sub: &str,
     ) -> Result<String, RestoreError> {
         let mut message = String::new();
-        let host = r.def.host.clone().unwrap_or_default();
+        // its grants come last, with its data in place
+        let rights = LinkRights {
+            host: r.def.host.clone().unwrap_or_default(),
+            grants: Vec::new(),
+        };
         let given = accepted
-            .gives(&Owner::Link(r.def.id.clone()), host)
+            .gives(&Owner::Link(r.def.id.clone()), rights)
             .map_err(RestoreError::Install)?;
         let reply = self
             .install_link(
                 id.to_owned(),
                 r.def.driver.clone(),
-                Some(r.def.mode),
+                r.def.mode,
                 params,
-                HostAsk::Given(given),
+                given,
                 sub,
             )
             .await

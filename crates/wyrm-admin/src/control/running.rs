@@ -436,12 +436,12 @@ mod tests {
     fn install(
         admin: &Admin,
     ) -> impl std::future::Future<Output = wyrm_link_sdk::Result<Option<Value>>> + '_ {
-        admin.install_link(
+        admin.install_by_driver(
             "far".into(),
             "device".into(),
             Some(Mode::External),
-            Value::Map(Default::default()),
-            HostAsk::Person { accept: false },
+            BTreeMap::new(),
+            false,
             "t",
         )
     }
@@ -711,6 +711,78 @@ mod tests {
         b.session.close().await.unwrap();
     }
 
+    /// An update whose answer is not for all that its links get changes nothing. One that does not
+    /// give them all of it, although it was accepted, ends as one that failed, also when no link
+    /// is missed: back on the old version, or on the new one with the reason in the report.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_update_that_does_not_give_the_accepted_rights_fails() {
+        let gate = gate();
+        let (ctl, _asks) = control_asking("update-rights", Arc::new(Slow(gate.clone())));
+        let b = attached_to(ctl, gate, Vec::new()).await;
+        let admin = b.admin();
+        let zip = |version: &str| {
+            let none = serde_json::json!({ "host": {} });
+            super::super::asks::zip("acme", version, PackageKind::Process, none, "")
+        };
+        let opts = || UpdateOpts::default();
+        let source = PackageSource::person("zip");
+        admin
+            .install_package("a", zip("1.0.0"), source, "t", opts())
+            .await
+            .unwrap();
+        // the check expects no answer of it
+        let (id, stopped) = ("a".to_owned(), true);
+        b.ctl.apply(Op::SetLinkStopped { id, stopped }).unwrap();
+        let unpacked = |version: &str, path: &str| {
+            let mut u = packages::unpack(&zip(version), &b.ctl.packages_root(), "zip", 1).unwrap();
+            u.def.requester = vec![crate::registry::LinkGrant::new(path, Perm::Read)];
+            u
+        };
+        let package = || b.ctl.registry().packages["acme"].clone();
+
+        let new = unpacked("2.0.0", "wy/{site}/downstream/plc");
+        let change = updates::Change {
+            links: updates::links_of(&b.ctl, "acme"),
+            asks: Asks::default(),
+        };
+        let claim = b.ctl.claim_package("acme").unwrap();
+        let old = package();
+        let e = admin.update_package(&old, new, change, opts(), "t", claim);
+        let e = e.await.unwrap_err().to_string();
+        assert!(e.contains("nothing is given"), "{e}");
+        assert_eq!(package(), old);
+
+        for (version, back_s) in [("2.0.0", 0), ("3.0.0", 1)] {
+            let old = package();
+            // the registry takes no grant like this
+            let new = unpacked(version, "sys/x");
+            let marks = super::super::params_reach::Marks::default();
+            let change = admin.change_to(&old, &new, marks).await.unwrap();
+            let opts = UpdateOpts {
+                accept: true,
+                auto_rollback_s: back_s,
+                ..opts()
+            };
+            let claim = b.ctl.claim_package("acme").unwrap();
+            let said = admin.update_package(&old, new, change, opts, "t", claim);
+            let said = said.await.unwrap();
+            let why = "the accepted rights were not all applied";
+            assert!(said.contains(why), "{said}");
+            b.until("the check has ended", |b| !b.ctl.package_updating("acme"))
+                .await;
+            let now = package();
+            let report = now.last_update.unwrap();
+            assert!(report.reason.starts_with(why), "{}", report.reason);
+            let (end, on) = match back_s {
+                0 => (crate::registry::UpdateResult::Failed, version),
+                _ => (crate::registry::UpdateResult::RolledBack, "2.0.0"),
+            };
+            assert_eq!((report.result, now.version.as_str()), (end, on));
+        }
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
     /// Who made the image answered for what its package reaches on the host: the link has it, and
     /// nobody is asked. A person is.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -798,6 +870,54 @@ mod tests {
         );
         b.until("it runs with the edit", |b| b.up() == 1).await;
         assert_eq!(b.asked().pop(), Some(narrow()));
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// A rebuild of the router waits for a person's install on a package, and none begins
+    /// meanwhile. The link has its grants from the first moment, also when it does not come up.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_rebuild_waits_for_an_install_by_driver() {
+        let (b, _asks) = two_forms("install-rebuild", "pkg:snmp-wasm", "").await;
+        b.gate.go.add_permits(1);
+        b.until("it runs", |b| b.up() == 1).await;
+        let mut p = b.ctl.registry().packages["snmp-wasm"].clone();
+        let grant = crate::registry::LinkGrant::new("wy/{site}/downstream/x", Perm::Read);
+        p.requester = vec![grant.clone()];
+        b.ctl.apply(Op::PutPackage(p)).unwrap();
+        let install = |id: &str| {
+            let (admin, id) = (b.admin(), id.to_owned());
+            tokio::spawn(async move {
+                let (driver, none) = ("pkg:snmp-wasm".to_owned(), BTreeMap::new());
+                admin
+                    .install_by_driver(id, driver, None, none, true, "t")
+                    .await
+            })
+        };
+        let has = |id: &str| b.ctl.registry().links[id].grants.clone();
+
+        let under_way = install("y");
+        b.until("it starts", |b| b.asked().len() == 2).await;
+        assert_eq!(has("y"), std::slice::from_ref(&grant));
+        let keys = b.ctl.secrets.names("y");
+        assert!(keys.iter().any(|k| k == wyrm_link_sdk::REQUESTER_KEY));
+        let ctl = b.ctl.clone();
+        let rebuild = tokio::spawn(async move { ctl.quiesce(Duration::from_secs(60)).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!rebuild.is_finished());
+        assert_eq!(
+            install("x").await.unwrap().unwrap_err().status,
+            Status::Busy
+        );
+        assert!(!b.ctl.registry().links.contains_key("x"));
+        b.gate.go.add_permits(1);
+        under_way.await.unwrap().unwrap();
+        rebuild.await.unwrap();
+        b.ctl.reopen();
+
+        b.at.embedded.state().closed = true;
+        assert!(install("x").await.unwrap().is_err());
+        assert_eq!(has("x"), [grant]);
         b.at.stop().await;
         b.session.close().await.unwrap();
     }

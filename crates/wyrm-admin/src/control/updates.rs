@@ -78,6 +78,13 @@ pub enum PointApplyError {
 pub enum RightsError {
     #[error("{0}")]
     Grant(#[source] LinkError),
+    /// The params of a link cannot be read, so its new network entries have no place.
+    #[error("link {link}: params: {why}; correct them before the update")]
+    Unread {
+        link: String,
+        #[source]
+        why: wyrm_core::decode::DecodeError,
+    },
     /// A link's params with the new network entries were not encoded.
     #[error("{0}")]
     Params(#[source] LinkError),
@@ -122,6 +129,9 @@ pub enum UpdateError {
     /// What an earlier install left in the version's place was not removed.
     #[error(transparent)]
     Left(FileError),
+    /// The answer is not for all that the links get.
+    #[error(transparent)]
+    Rights(RightsError),
     /// What the links would reach was not found out.
     #[error("{}", .0.message)]
     Looks(#[source] LinkError),
@@ -469,7 +479,7 @@ struct TakenPoints {
 /// The links that an update puts on the new version, with what they are asked for
 /// ([`Admin::change_to`]).
 pub(super) struct Change {
-    links: Vec<LinkDef>,
+    pub links: Vec<LinkDef>,
     pub asks: Asks,
 }
 
@@ -1517,6 +1527,9 @@ pub(super) struct UpdatePlan {
     auto_rollback_s: u32,
     /// A link took the new code by a hot start.
     hot: bool,
+    /// Why the links do not have all the rights that were accepted: the update did not go well,
+    /// also when each link answers.
+    not_given: Option<String>,
     sub: String,
     /// The time the check has left.
     left: Duration,
@@ -1532,6 +1545,23 @@ impl UpdatePlan {
             0 => REPORT_WAIT_S,
             s => s,
         }
+    }
+
+    /// Why this is not a good update, given how its links are now.
+    fn why(&self, health: &Health) -> Option<String> {
+        let links = (!health.good()).then(|| health.why(self.wait_s()));
+        let all: Vec<String> = self.not_given.iter().cloned().chain(links).collect();
+        (!all.is_empty()).then(|| all.join("; "))
+    }
+
+    /// How an update ends that keeps the new version.
+    fn end(&self, health: &Health) -> (UpdateResult, String) {
+        let result = match health.down.is_empty() && self.not_given.is_none() {
+            true => UpdateResult::Ok,
+            false => UpdateResult::Failed,
+        };
+        let why = self.why(health).map(|w| format!("{w} (not rolled back)"));
+        (result, why.unwrap_or_default())
     }
 }
 
@@ -1658,6 +1688,22 @@ pub(super) fn as_asks(
     grants.chain(net).chain(Ask::of_host(host)).collect()
 }
 
+/// The params of link `l`, to add network entries to them.
+fn stored_params(l: &LinkDef) -> Result<StoredParams, RightsError> {
+    StoredParams::read(&l.params).map_err(|why| RightsError::Unread {
+        link: l.id.clone(),
+        why,
+    })
+}
+
+/// What a link lacks: of the host, grants, network entries.
+type Lacks<'a> = (
+    &'a LinkDef,
+    crate::registry::HostGrants,
+    Vec<LinkGrant>,
+    Vec<String>,
+);
+
 impl Admin {
     /// This responder's handles for a task that outlives the request (the
     /// health check): the same tree, control plane and embedded links.
@@ -1748,6 +1794,31 @@ impl Admin {
         })
     }
 
+    /// What each of `links` lacks of what the version `new` asks for. `Err`: `accepted` is not for
+    /// all of it, or the params of a link that gets network entries cannot be read.
+    fn rights_to_apply<'a>(
+        &self,
+        links: &'a [LinkDef],
+        new: &PackageDef,
+        app: Option<&Capabilities>,
+        accepted: &Accepted,
+    ) -> Result<Vec<Lacks<'a>>, RightsError> {
+        accepted.check(&Owner::Package(new.name.clone()));
+        let mut rights = Vec::new();
+        for l in links {
+            let host = self.ctl.host_missing(l, new);
+            let (grants, net) = missing_rights(l, new, app);
+            accepted
+                .covers(&Owner::Link(l.id.clone()), &as_asks(&grants, &net, &host))
+                .map_err(RightsError::Grant)?;
+            if !net.is_empty() && l.origin != Origin::Config {
+                stored_params(l)?;
+            }
+            rights.push((l, host, grants, net));
+        }
+        Ok(rights)
+    }
+
     /// Give the links of the package what the new version asks for and they
     /// lack (the caller accepted it): grants as `links/<id>/~act/grant`
     /// does, network entries added to the link's `net` param. `true` when a
@@ -1760,16 +1831,7 @@ impl Admin {
         accepted: &Accepted,
         sub: &str,
     ) -> Result<bool, RightsError> {
-        accepted.check(&Owner::Package(new.name.clone()));
-        let mut rights = Vec::new();
-        for l in links {
-            let host = self.ctl.host_missing(l, new);
-            let (grants, net) = missing_rights(l, new, app);
-            accepted
-                .covers(&Owner::Link(l.id.clone()), &as_asks(&grants, &net, &host))
-                .map_err(RightsError::Grant)?;
-            rights.push((l, host, grants, net));
-        }
+        let rights = self.rights_to_apply(links, new, app, accepted)?;
         let (mut granted, mut params_changed) = (false, false);
         for (l, host, grants, net) in rights {
             if !host.is_empty() {
@@ -1791,13 +1853,7 @@ impl Admin {
                 warn!(link = %l.id, "net {}: the link is defined in wyrmd.json5; add it there", net.join(","));
                 continue;
             }
-            let stored = match StoredParams::read(&l.params) {
-                Ok(p) => p,
-                Err(e) => {
-                    warn!(link = %l.id, "params: {e}; its net is left as it is");
-                    continue;
-                }
-            };
+            let stored = stored_params(l)?;
             let mut all = stored.net_list();
             all.extend(net.iter().cloned());
             let mut params = stored.rest;
@@ -1876,8 +1932,8 @@ impl Admin {
 
     /// The links of an update on the new version `def`: the rights the
     /// installer accepted, then a start (a hot start where it may) of each.
-    /// What did not go is added to the result `m`; returns whether a link
-    /// was hot started.
+    /// What did not go is added to the result `m`. Returns whether a link was hot started, and
+    /// why the rights were not all applied: the update then ends as one that failed.
     async fn links_on_new_version(
         &self,
         links: &[LinkDef],
@@ -1886,12 +1942,13 @@ impl Admin {
         accepted: &Accepted,
         sub: &str,
         m: &mut String,
-    ) -> bool {
-        let params_changed = match self.apply_rights(links, def, app, accepted, sub) {
-            Ok(changed) => changed,
+    ) -> (bool, Option<String>) {
+        let (params_changed, not_given) = match self.apply_rights(links, def, app, accepted, sub) {
+            Ok(changed) => (changed, None),
             Err(e) => {
-                m.push_str(&format!("; the accepted rights were not all applied: {e}"));
-                true
+                let why = format!("the accepted rights were not all applied: {e}");
+                m.push_str(&format!("; {why}"));
+                (true, Some(why))
             }
         };
         // a link whose params changed reads them at a start, not a hot start
@@ -1901,7 +1958,7 @@ impl Admin {
         if !failed.is_empty() {
             m.push_str(&format!("; not restarted: {}", failed.join(", ")));
         }
-        hot
+        (hot, not_given)
     }
 
     /// The links that run `old`, with what they are asked for on the version `new`.
@@ -1960,6 +2017,9 @@ impl Admin {
             // what more than one link is asked is read once
             asks: BTreeSet::from_iter(asks.words()).into_iter().collect(),
         })?;
+        // a fault of the answer shows here, while nothing has changed
+        self.rights_to_apply(&links, &def, app, &accepted)
+            .map_err(UpdateError::Rights)?;
         let reuse = clear_or_reuse_version_dir(old, &def, &root)?;
 
         // Before anything stops: each link's keys.
@@ -2054,7 +2114,7 @@ impl Admin {
         if let Some(n) = note {
             m.push_str(&format!("; {n}"));
         }
-        let hot = self
+        let (hot, not_given) = self
             .links_on_new_version(&links, &def, app, &accepted, sub, &mut m)
             .await;
         if !points.is_empty() {
@@ -2076,6 +2136,7 @@ impl Admin {
                 .collect(),
             auto_rollback_s: opts.auto_rollback_s,
             hot,
+            not_given,
             sub: sub.to_owned(),
             left: Duration::ZERO,
             _claim: claim,
@@ -2096,7 +2157,6 @@ impl Admin {
         use std::sync::atomic::Ordering::SeqCst;
         let ctl = self.ctl.clone();
         let name = plan.name.clone();
-        let wait_s = plan.wait_s();
         let settle = if plan.hot { SETTLE_HOT } else { SETTLE };
         let deadline = tokio::time::Instant::now() + plan.left;
         let leaf = format!("packages/{name}/last_update");
@@ -2146,7 +2206,7 @@ impl Admin {
         health.fill(&mut report);
         let rollback = match &stopped {
             Some(who) => Some(format!("stopped by {who}")),
-            None if !health.good() && plan.auto_rollback_s > 0 => Some(health.why(wait_s)),
+            None if plan.auto_rollback_s > 0 => plan.why(&health),
             None => None,
         };
         match rollback {
@@ -2169,15 +2229,7 @@ impl Admin {
                 }
             }
             None => {
-                if health.down.is_empty() {
-                    report.result = UpdateResult::Ok;
-                    if !health.gone.is_empty() {
-                        report.reason = format!("{} (not rolled back)", health.why(wait_s));
-                    }
-                } else {
-                    report.result = UpdateResult::Failed;
-                    report.reason = format!("{} (not rolled back)", health.why(wait_s));
-                }
+                (report.result, report.reason) = plan.end(&health);
                 self.finish(&name, report, &plan.sub).await;
             }
         }

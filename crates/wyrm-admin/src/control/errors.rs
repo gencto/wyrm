@@ -166,12 +166,6 @@ pub enum InstallError {
     /// The link was not installed.
     #[error("{0}")]
     Link(#[source] LinkError),
-    /// A grant the package asks for was not set.
-    #[error("{0}")]
-    Grant(#[source] LinkError),
-    /// The link did not start again with its grants.
-    #[error("{0}")]
-    Restart(#[source] LinkError),
     #[error("no packages.repository")]
     NoRepository,
     /// The index was not read; holds why, as the catalogue shows it.
