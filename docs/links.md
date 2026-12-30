@@ -924,8 +924,38 @@ framework `wasm` driver (section 8). A component of world `wyrm:driver@0.1.0`
 is a driver of the framework itself (ADR 0086, `wyrm_link_guest::export_driver!`):
 it runs on the driver `driver`, its connections, devices and points come from its
 own Add actions, and it takes `net`, `serial`, `memory_mb` and `call_ms` but no
-`store_mb`. Until step 3 of that ADR it has no sockets and no ports: one that
-imports them is refused. An app's version comes from its import
+`store_mb`. It may use UDP (`export_driver!(MyDriver, udp)`); one that imports TCP
+or serial ports is refused.
+
+**Where a driver component may send.** Two things open an address to it:
+
+- an entry of the link's param `net` (`udp:…`, section 8);
+- an address that a person enters in a connection, in a param that the driver marks
+  (`#[param(reach = "udp", port = "port")]`, or `default_port = 161` for `host[:port]`). The install
+  says which params these are. The default of the param opens nothing, also after
+  an update with another default: the link keeps no text that is a default, and gets that of the new version.
+  Loopback,
+  link-local, multicast and broadcast addresses need an entry of `net` as well.
+
+An address that came with an import (▸ Import, or an import action of the driver) opens nothing
+until somebody enters it with ▸ Edit. Until then the connection is `failed` and says so.
+A datagram from anybody else is dropped; `attr.udp_dropped` of the link's root counts them.
+
+**Two forms of one driver.** A driver crate may ship as a process package and as a component
+(`snmp` and `snmp-wasm`). The crate stays `kind = "process"` and names its component:
+
+```toml
+[package.metadata.wyrm-link.wasm]
+name = "snmp-wasm"
+default-features = false   # its default features are the native form
+```
+
+`wyr link pack --kind wasm` builds it. `sys/links/<id>` ▸ **Use package** `{package, accept?}`
+puts a link on the other package, which must be installed: id, tree, passwords and grants stay. On
+the way back the params of the component (`net`, `memory_mb`, `call_ms`) go. Use the component on
+64-bit boards; on ARMv7 it runs in an interpreter and costs several times the CPU.
+
+An app's version comes from its import
 `wyrm:app/host@<version>`. A manifest whose `world` is not the component's
 (with a version: not its version), an app world version the broker does not
 run, and capabilities on a driver or point component, are refused.

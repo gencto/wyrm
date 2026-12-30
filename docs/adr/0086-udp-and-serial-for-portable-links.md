@@ -1,7 +1,7 @@
 # ADR 0086: UDP and serial ports for portable links, and drivers as components
 
-- Status: accepted 2026-12-28; steps 1 and 2 are built ("Step 1 as built", "Step 2 as built"),
-  steps 3 to 8 are not
+- Status: accepted 2026-12-28; steps 1 to 3 are built ("Step 1 as built", "Step 2 as built",
+  "Step 3 as built"), steps 4 to 8 are not
 - Asked by: the owner, after ADR 0083 made every link a package
 - Touches: ADR 0004 (driver framework), 0010 and 0012 (WASM host, `net`; 0012 and 0023 left UDP and
   serial out as "another explicit import"), 0023 and 0030 (portable
@@ -9,7 +9,7 @@
 
 **How to read the evidence.** Line numbers are of main `1d947bf8`, from before ADR 0084 moved the
 package code to `crates/wyrm-packages`. "Measured" means counted or read in the code or in a document
-of the repository. "Estimate" and "assumption" are marked. Outside steps 1 and 2 nothing was compiled:
+of the repository. "Estimate" and "assumption" are marked. Outside steps 1 to 3 nothing was compiled:
 every statement that other code will build for wasm32 is an assumption until its step proves it.
 Code lines are lines without comments, blank lines, unit tests and simulators.
 
@@ -616,7 +616,16 @@ simulators on another host, the three forms (in the broker, process, component),
    `KEY_MS` = 3 000 for slow boards). In the interpreter this is the step most likely to break
    `call_ms`.
 
-### Gates (proposed; the owner sets them)
+### Gates
+
+**Decided by the owner on 2026-12-29, after the figures of step 2.** They replace the table below, which
+is the first proposal:
+
+1. Driver components are for 64-bit boards. On ARMv7 a protocol keeps its process package.
+2. CPU: at most 1.5 times the **process form**. Step 3 measures that form for the first time.
+3. Private memory: at most 2 MiB for a link with a component of its own.
+
+The gates for the first value and for missed polls stay as proposed.
 
 | Gate | Pi 4B | BPI-M2U |
 |---|---|---|
@@ -737,7 +746,7 @@ The owner accepted the design with each recommended answer (2026-12-28):
 2. An address or serial path that a person with `config` types into a connection is the grant for it,
    with the seven rules of section 5. DNS names that lead to private addresses are included.
 3. The process package is the default until a protocol has passed the gates (`prefer`).
-4. The gates hold for step 2 and are set again with its figures.
+4. The gates hold for step 2 and are set again with its figures (set on 2026-12-29, see "Gates").
 5. SNMP is the pilot, then M-Bus.
 6. Listening for TCP is out. Server kinds stay in the process packages.
 7. Stop after step 5 and review.
@@ -1033,7 +1042,7 @@ gate is evidence for a pass, if the process form costs no less than the native o
 open until step 3 measures the process form. A failure on the BPI-M2U only keeps the process package on
 ARMv7 (see "Gates"); the Pi 4B decides whether to go on.
 
-**Gates, proposed again (the owner sets them):**
+**Gates, proposed again.** The owner decided otherwise on 2026-12-29: see "Gates".
 
 | Gate | Pi 4B | BPI-M2U |
 |---|---|---|
@@ -1065,3 +1074,131 @@ docker run --rm -v "$PWD":/src:ro -v wyrm-bench-target:/target -v "$PWD/target/b
 Copy `driver_boundary` and `wyrm_link_mock.wasm` to the board and run
 `./driver_boundary --component wyrm_link_mock.wasm`. The program is static and needs nothing else. All
 cases take about ten minutes; `--only memory` and `--runs 1` make it shorter.
+
+## Step 3 as built
+
+`links/snmp` is one source in both forms: compiled in or as a process, as before, and a component with
+`export_driver!(SnmpDriver, udp)`. The trait `Driver` did not change.
+
+- `crates/wyrm-wasm-host/src/driver.rs`: the host side of `wyrm:io/udp`. It bounds and moves the calls;
+  the sockets and the grants belong to a `DriverIo` that the embedder gives for one open connection.
+- `links/wasm/src/driver/net.rs`: that `DriverIo`, on the same `IoTable` as an app's sockets, and
+  `peers`, the one reader of the addresses that a person entered.
+- `crates/wyrm-link-io/src/guest_net.rs`: `UdpSocket` and `lookup_host` for wasm32.
+- `crates/wyrm-driver-api`: the mark `reach` of a param; `#[param(reach = "udp", port = "port")]` and
+  `#[param(reach = "udp", default_port = 161)]` in the derive.
+- `crates/wyrm-admin/src/control/use_package.rs`: `sys/links/<id> ▸ use_package`.
+- `links/official.json`: `snmp` has the forms `process` (`snmp`) and `wasm` (`snmp-wasm`), and
+  `prefer: process`.
+
+**Where it differs from the design above, and why:**
+
+| Design | Built | Why |
+|---|---|---|
+| No import without a grant, refused at the install and at the load (the order for this step) | `tcp`, `serial` and an unknown import are refused at both. A component that imports `udp` with no `udp:` entry in its manifest installs with a note, as step 1 has it for apps. It reaches nothing until a person enters an address | The grant of a driver is the address in the connection, which nobody has entered at the install. A refusal would refuse every SNMP package. The check is at each bind, send and receive |
+| An address that a person enters is the grant | Also asked: who entered it. An address that came with an import, of a file or of what the component's own `convert` returned, is no grant until somebody enters the params with ▸ Edit, or `net` lists it. The framework keeps the mark `imported` in the stored connection | Else a component could write the address itself |
+| The install, import and restore show the network list | They show the addresses in connections too (`EmbeddedHost::typed_addresses`, by the function that the running link uses). When the component is not loaded in this broker, nobody knows which params are addresses: then each connection that differs is asked for by its name | A restore that changes only the `host` of a connection opens a new address |
+| The install result lists the marked fields | Yes, with the defaults of the address and of its port. An update asks when the new version marks others or has other defaults | |
+| An address equal to its default grants nothing | The same, and the stored tree leaves it out, as every text of a connection that is a default. The next version fills in its own | "Equal to the default" is true for one version only. So a text that nobody changed follows the default of a new version of the component; in a native link only an address does |
+| A connection or a device | Marks only on a connection. `describe` with one on a device is refused | A socket belongs to a connection. A bus with one address for each device needs more |
+| `prefer: wasm` for 64-bit hosts only | `prefer` is one word for all hosts and says which package a link gets when nobody names one. SNMP says `process` | No protocol prefers the component yet |
+| `wasm_lacks`, the kinds that only the process form has | Not built | SNMP lacks none. The first protocol with a server kind needs it |
+| `wyr link pack` and default features | `[package.metadata.wyrm-link.wasm]` with `name` and `default-features = false` in the crate's `Cargo.toml` | The open point of step 2 |
+| The two forms behave alike | One difference: ICMP "port unreachable" is not told to a component. A dead agent is a silent one there | The host cannot say to whom the error belongs without telling of addresses outside the grant |
+
+**The other package.** `use_package {package, accept?}` stops the link, puts it on the other form and
+starts it. Its id, tree, sealed passwords and grants stay. It asks for what the package wants and the
+link has not got, unless `accept` is set. On the way back to the process the params of the component go
+(`net`, `memory_mb`, `call_ms`). While it moves the link it holds the claim of the
+package, so no update or removal of that package runs beside it. Only two packages that `links/official.json` names for one link are forms
+of one driver. A link of `wyrmd.json5` whose driver is `pkg:<name>` is refused, because the file wins at
+the next start.
+
+**Bounds.** 4 sockets for a connection, 4 groups for a socket, a datagram of 65 507 bytes, 4 names being
+resolved at once for a link, 64 handles in one wait. The engine refuses the arguments of one import above 4 MiB and 64 KiB
+before it copies them (as in step 2); these smaller bounds are checked on the copy, before it is used. A wait
+ends with the call, so no call of the guest outlives its operation. `describe`, `check` and `convert` have no
+sockets. Each opening of a connection has a new table of sockets, so what was granted before an edit is
+closed. A datagram from an address without a grant is dropped, and `attr.udp_dropped` on the root of the
+link counts it.
+
+**Waiting.** The thread of a connection waits with `poll(2)` on its sockets and on one more descriptor,
+which a cut writes to. No thread stands between the network and the component.
+
+**What breaks.** Nothing that is installed. A driver component of step 2 may have no param named
+`imported`. `prefer` and `wasm_min_broker` are in the list that
+is compiled into a broker; the published index has the field `min_broker` as before, now with the value of the form.
+
+### What was measured in step 3
+
+`links/snmp/examples/snmp_forms.rs` runs SNMP in its three forms against the simulator, which has a process
+of its own that is not counted: compiled in ("embedded"), as a process of its own with mTLS to the host
+("process"; its figures are the sum of both processes), and as a component. The process is the bench program itself, so its program pages are not
+those of a package; its anonymous memory is the fair figure. Medians of three runs, five for the memory.
+A case is links × connections × devices × points; every point is polled once a second,
+at most 20 in a request. No poll was missed in any form.
+
+CPU, ms per second. The Mac is an M4 Max in use, the container is linux/arm64 with the static board binary
+on the same Mac:
+
+| Case | Mac: embedded / process / component | of the process | Container: embedded / process / component | of the process |
+|---|---|---|---|---|
+| 1×1×5×100, 500 values/s | 4.7 / 8.3 / 9.4 | 1.13 | 5.5 / 8.7 / 9.2 | 1.06 |
+| 1×1×10×100, 1 000 values/s | 8.1 / 13.7 / 10.0 | 0.73 | 9.3 / 14.5 / 14.6 | 1.01 |
+| 1×1×20×100, 2 000 values/s | 13.6 / 22.0 / 16.6 | 0.75 | 15.7 / 22.7 / 20.7 | 0.91 |
+| 1×20×1×100, 20 agents | 34.3 / 36.8 / 49.7 | 1.35 | 43.5 / 28.5 / 39.1 | 1.37 |
+| 1×1×100×1, 100 polls/s of one value | 4.8 / 11.5 / 11.6 | 1.01 | 6.4 / 18.4 / 17.5 | 0.95 |
+| SNMPv3, 1×1×20×100 | 14.5 / 23.9 / 21.2 | 0.89 | 17.4 / 25.1 / 25.0 | 1.00 |
+
+In these rows nobody subscribes to the values. With a subscriber on all of them (`cpu-watched/`, container): 500 values/s
+5.7 / 9.5 / 10.9 (1.15), 2 000 values/s 17.9 / 25.6 / 24.4 (0.95), 100 polls/s of one value 7.0 / 20.7 / 16.4 (0.79).
+The time of one poll (a part of figure 5) was not measured: the link does not show it from outside.
+
+The ARMv7 binary was run under qemu-user only, and there without its component form: the emulator does not have the socket
+option `IP_MULTICAST_ALL`, which the host sets on every socket of a component. A Linux kernel has it.
+
+An earlier run in the container on the busier machine gave 1.24, 1.07, 1.04, 1.18, 0.91 and 0.96. Single
+rows are uncertain by a quarter. Many connections with little to do each are the dearest shape of the component: each one has a
+thread and an instance.
+
+`~set` with its read-back beside 1 000 values a second, and the start:
+
+| Figure | Mac: embedded / process / component | Container: embedded / process / component |
+|---|---|---|
+| `~set` p50, ms | 0.95 / 1.39 / 1.30 | 1.07 / 1.57 / 1.63 |
+| `~set` p99, ms | 4.0 / 3.4 / 4.1 | 21.0 / 21.8 / 30.1 |
+| First value after the start, ms | 15 / 29 / 408 | 30 / 148 / 2 219 |
+| The same with SNMPv3, ms | 28 / 38 / 424 | 49 / 150 / 2 383 |
+| First value, tree of 10 000 points, ms | 391 / 415 / 889 | 2 046 / 2 099 / 4 482 |
+| Peak resident memory of the first start, MiB | 14 / 29 / 54 | 12 / 23 / 36 |
+
+The start in the container was measured on a busier machine than the CPU, so only its ratios say
+something. Nearly all of the start of the component is its compile.
+
+Memory at rest, `smaps_rollup`, in the container, MiB, 50 points for each connection:
+
+| Links × connections | Embedded: private / anonymous | Process | Component |
+|---|---|---|---|
+| no link | 7.0 / 1.3 | 7.0 / 1.3 | 7.0 / 1.3 |
+| 1 × 1 | 10.2 / 2.6 | 8.5 / 4.9 | 19.8 / 6.3 |
+| 1 × 4 | 13.0 / 5.4 | 11.5 / 7.9 | 23.3 / 9.8 |
+| 1 × 10 | 18.3 / 10.7 | 17.0 / 13.6 | 30.0 / 16.6 |
+| 2 × 1, two components | 11.1 / 3.5 | 10.5 / 8.1 | 23.5 / 10.0 |
+| 4 × 1, four components | 12.7 / 5.1 | 16.8 / 14.6 | 29.7 / 16.2 |
+
+| Gate, decided on 2026-12-29 | Reading here (a board decides) |
+|---|---|
+| CPU at most 1.5 times the process form | Holds here: 0.73 to 1.37, and 0.79 to 1.15 with a subscriber. The case of 20 agents (1.35 and 1.37) is within the noise of the gate, so the Pi 4B decides |
+| At most 2 MiB for a link with a component of its own | **Not met.** A further link with its own component costs 3.1 to 3.7 MiB, all of it anonymous. As a process it costs 3.2 (anonymous), compiled in 0.8 |
+| First value at most 5 s later than the process form | Holds here (0.4 and 2.1 s). A slower core compiles longer, so the Pi 4B may come near the bound |
+| No poll missed | Holds |
+
+So for SNMP the component takes no less memory than a process. `mockdev` cost 1.9 MiB for the same
+step: SNMP has more code, and each further connection costs it 1.1 MiB here (compiled in 0.9, as a process 1.0).
+The first component of a broker costs about 9 MiB more, once. Not measured: a second link of the
+same package, which shares the compiled code.
+
+**The same on a board.** Build as in step 2, with `-p wyrm-link-snmp --example snmp_forms`, and the component
+with `cargo build --release -p wyrm-link-snmp --lib --no-default-features --features wasm --target
+wasm32-unknown-unknown`. Stop the broker and run `./snmp_forms --component wyrm_link_snmp.wasm`.
+`--only <word>` takes a part of the cases (`cpu/`, `memory/`, `set/`, `start/`), `--runs` and `--secs` their number and length.
