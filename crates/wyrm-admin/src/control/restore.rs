@@ -1078,13 +1078,16 @@ fn checked_package(
         .map_err(|e| RestoreError::PackageInvalid(e.to_string()))
 }
 
-/// What a package of a backup asks for, as `install_*` shows it: the
-/// network of its capabilities and its requester grants. One list for
-/// `install_backup` and for the broker restore.
-pub(super) fn package_asks(p: &packages::Unpacked) -> Asks {
+/// What a package of a backup, whose component has `marks`, asks for: the
+/// network of its capabilities, its requester grants, what it reaches on the
+/// host and its marked params. One list for `install_backup` and for the
+/// broker restore.
+pub(super) fn package_asks(p: &packages::Unpacked, marks: &params_reach::Marks) -> Asks {
+    let of = Owner::Package(p.def.name.clone());
     let mut asks = rights_of(&p.def, p.app.as_ref());
     let host = crate::official::host_asked(&p.def);
-    asks.together(&Owner::Package(p.def.name.clone()), Ask::of_host(&host));
+    asks.together(&of, Ask::of_host(&host));
+    asks.each(&of, marks.ask());
     asks
 }
 
@@ -1101,17 +1104,28 @@ fn history_row(path: String, v: Value) -> Result<(String, u64, Value, Quality), 
 }
 
 /// What a link backup asks for that an installer must have seen: the
-/// link's requester grants and network allowlist and, for a package this
-/// install brings (`package`), the grants and the network its manifest
-/// asks for, as `install_*` shows them. What it asks of the host is in `host` ([`Admin::host_of_backup`]).
+/// link's requester grants and network allowlist, and the asks of a package
+/// this install brings (`of_package`, from [`package_asks`]). When it names a
+/// component that `existing`, the link here that it replaces, does not, it
+/// says what runs.
 fn asks_of(
     def: &LinkDef,
-    package: Option<&packages::Unpacked>,
+    of_package: Asks,
     known: params_reach::Known<'_>,
+    existing: Option<&LinkDef>,
 ) -> Asks {
     let of = Owner::Link(def.id.clone());
-    let mut asks = package.map(package_asks).unwrap_or_default();
-    match ParamsReach::of(def, known) {
+    let mut asks = of_package;
+    let reach = ParamsReach::of(def, known);
+    // its driver is the same, or the restore is refused; an external link runs elsewhere
+    let existing = existing.filter(|_| def.mode != Mode::External);
+    if let (Some(old), Ok(new)) = (existing, &reach) {
+        let old = ParamsReach::of(old, known).unwrap_or_default();
+        if !new.components().is_subset(&old.components()) {
+            asks.each(&of, [Ask::OtherCode(new.code_words(&def.driver))]);
+        }
+    }
+    match reach {
         Ok(r) => {
             asks.each(&of, r.untold_ask(None));
             asks.together(&of, r.net.into_iter().map(Ask::network));
@@ -1137,6 +1151,7 @@ fn in_words(asks: &Asks) -> Vec<String> {
     let row = |r: &consent::Row| {
         let words = match r.asks() {
             [Ask::Unreadable(e)] => format!("network: {e}"),
+            [Ask::OtherCode(_)] => format!("runs {}", r.words()),
             _ => r.words(),
         };
         match &r.of {
@@ -1149,7 +1164,16 @@ fn in_words(asks: &Asks) -> Vec<String> {
 
 impl Control {
     /// [`asks_of`] with what this broker knows of the components.
-    fn asks_of_backup(&self, def: &LinkDef, brings: Option<&packages::Unpacked>) -> Asks {
+    async fn asks_of_backup(
+        self: &Arc<Self>,
+        def: &LinkDef,
+        brings: Option<&packages::Unpacked>,
+        existing: Option<&LinkDef>,
+    ) -> Asks {
+        let of_package = match brings {
+            Some(p) => package_asks(p, &self.marks_of(p).await),
+            None => Asks::default(),
+        };
         let reg = self.snapshot();
         let here = params_reach::typed_in(&reg, &*self.host);
         // a package that comes with the backup is not the one that is here
@@ -1162,7 +1186,7 @@ impl Control {
             drivers: &self.host.drivers(),
             typed: &typed,
         };
-        asks_of(def, brings, known)
+        asks_of(def, of_package, known, existing)
     }
 }
 
@@ -1262,7 +1286,7 @@ impl Admin {
             .as_ref()
             .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
         let of = Owner::Link(r.def.id.clone());
-        let mut asks = ctl.asks_of_backup(&r.def, brings);
+        let mut asks = ctl.asks_of_backup(&r.def, brings, existing.as_ref()).await;
         if !r.files.is_empty() {
             asks.each(&of, [Ask::StoredData]);
         }
@@ -2138,7 +2162,39 @@ mod tests {
         package: Option<&packages::Unpacked>,
         known: params_reach::Known<'_>,
     ) -> Vec<String> {
-        in_words(&super::asks_of(def, package, known))
+        let marks = params_reach::Marks::default();
+        let of_package = package.map(|p| package_asks(p, &marks));
+        in_words(&super::asks_of(
+            def,
+            of_package.unwrap_or_default(),
+            known,
+            None,
+        ))
+    }
+
+    /// The code of an external link runs elsewhere: no row says what it is.
+    #[test]
+    fn other_code_is_that_of_a_link_the_broker_runs() {
+        let link = |mode, code: &str| LinkDef {
+            id: "l".into(),
+            driver: "wasm".into(),
+            mode,
+            params: encode_params(&Value::Map([("component".into(), code.into())].into())).unwrap(),
+            token_hash: "h".into(),
+            rev: 1,
+            origin: Origin::Runtime,
+            created: 1,
+            display: None,
+            granted: None,
+            log_level: None,
+            grants: Vec::new(),
+            host: None,
+        };
+        for (mode, asks) in [(Mode::External, 0), (Mode::Embedded, 1)] {
+            let (def, old) = (link(mode, "second"), link(mode, "first"));
+            let said = super::asks_of(&def, Asks::default(), NONE, Some(&old));
+            assert_eq!(said.rows().len(), asks, "{}", mode.name());
+        }
     }
 
     #[test]

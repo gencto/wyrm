@@ -93,8 +93,8 @@ fn host_restored(def: &LinkDef, reg: &Registry) -> HostGrants {
 }
 
 /// What takes the claims out of `reg`, the registry of a backup, before it is in place: no
-/// package counts as the project's (its bytes were not checked here), and each link has
-/// [`host_restored`].
+/// package counts as the project's (its bytes were not checked here), each link has
+/// [`host_restored`], and no link has earlier params: its revisions start with the restored one.
 pub(super) fn without_claims(reg: &Registry) -> Vec<Op> {
     let claims = |p: &PackageDef| p.official || p.previous.as_ref().is_some_and(|b| b.def.official);
     let packages = reg.packages.values().filter(|p| claims(p)).map(|p| {
@@ -109,7 +109,8 @@ pub(super) fn without_claims(reg: &Registry) -> Vec<Op> {
         id: d.id.clone(),
         host: host_restored(d, reg),
     });
-    packages.chain(links).collect()
+    let earlier = reg.history.keys().cloned().map(Op::ForgetParams);
+    packages.chain(links).chain(earlier).collect()
 }
 
 /// All that link `def` of `reg`, the registry of a backup, can reach with no person asked
@@ -821,10 +822,18 @@ mod tests {
         for d in restored.links.values() {
             ctl.apply(Op::Install(d.clone())).unwrap();
         }
+        // a restored link starts with no earlier revision
+        let (id, params) = ("plain".to_owned(), restored.links["plain"].params.clone());
+        let mode = Mode::Process;
+        ctl.apply(Op::Update { id, mode, params }).unwrap();
+        let brought = ctl.registry().history.clone();
+        assert_eq!(brought["plain"].len(), 1);
+        restored.history = brought;
         for op in without_claims(&restored) {
             ctl.apply(op).unwrap();
         }
         let reg = ctl.registry();
+        assert!(reg.history.is_empty());
         for p in reg.packages.values() {
             assert!(!p.official, "{}", p.name);
             assert!(p.previous.as_ref().is_none_or(|b| !b.def.official));
