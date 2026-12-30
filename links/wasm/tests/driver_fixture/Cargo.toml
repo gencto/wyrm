@@ -17,8 +17,12 @@ tcp = []
 udp = []
 # a next version of `udp`: another default of an address, and nothing else
 moved = ["udp"]
-# and one address more, which was a plain text before
+# and more addresses: one was a plain text before, one a choice
 later = ["moved"]
+# a connection with a param that has the name of a field of the tree
+kind = ["udp"]
+# says in the default of an address what the clocks and the random bytes are
+fickle = []
 # answers what no honest driver answers
 wild = []
 # computes for long in `check`

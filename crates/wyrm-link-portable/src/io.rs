@@ -33,7 +33,7 @@ use crate::services::{lock, resolve_with, timed_out, MAX_CONNS};
 pub const MAX_SERIAL_BYTES: usize = 64 << 10;
 /// Addresses of resolved names that a link holds at once; the oldest goes first.
 const MAX_ANSWERS: usize = 64;
-/// Names that a link looks up at once. A lookup is a thread that ends with the system's resolver,
+/// Names that one table looks up at once: of an app, or of one connection of a driver. A lookup is a thread that ends with the system's resolver,
 /// also when the caller did not wait for it.
 const MAX_LOOKUPS: usize = 4;
 /// Datagrams of strangers that one `udp_recv` drops without waiting. The rest waits for the next.

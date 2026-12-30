@@ -202,14 +202,15 @@ wyrm_core::name_enum! {
 }
 
 /// No param of level `tier` has the name of a field that the framework reads there. `many`: the
-/// level has several kinds, and `kind` picks one.
+/// level has several kinds, and `kind` picks one. A connection never has a param `kind`: another
+/// version may have several kinds, and then the stored tree has the id of one there.
 fn is_taken(tier: Tier, many: bool, name: &str) -> bool {
     Field::from_name(name).is_some_and(|f| match f {
         Field::Name | Field::Display => true,
         Field::Enabled => tier != Tier::Point,
         Field::Devices | Field::Imported => tier == Tier::Conn,
         Field::Points | Field::Folders => tier == Tier::Dev,
-        Field::Kind => many,
+        Field::Kind => many || tier == Tier::Conn,
     })
 }
 

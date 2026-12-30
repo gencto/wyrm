@@ -470,7 +470,7 @@ async fn a_default_is_no_grant_after_an_update() {
             );
         })
     };
-    let defaults = ["192.0.2.7:9", "192.0.2.8:9", "192.0.2.17:9", "192.0.2.18:9"];
+    let defaults = [7, 8, 17, 18, 27, 28].map(|n| format!("192.0.2.{n}:9"));
     // `spare` as a form sends it: filled in, with the default
     let new = [("name", "c".into()), ("spare", "192.0.2.7".into())];
     for (component, add) in [("udp", true), ("later", false)] {
@@ -483,26 +483,61 @@ async fn a_default_is_no_grant_after_an_update() {
             state(&h, "c").as_deref() == Some("connected")
         })
         .await;
-        for to in defaults {
-            let a = act(&h, "c", "say", map(&[("to", to.into())])).await;
+        for to in &defaults {
+            let a = act(&h, "c", "say", map(&[("to", to.as_str().into())])).await;
             let why = a.err.clone().unwrap_or_default();
             assert!(why.contains("net list"), "{component} {to}: {a:?}");
         }
         h.stop().await;
     }
     std::fs::remove_dir_all(&dir).unwrap();
-    let marks = |name: &str| {
-        let store = std::env::temp_dir().join(format!("wyrm-testdev-{}", std::process::id()));
-        let file = store.join(format!("{name}.wasm"));
-        wyrm_link_wasm::driver::marked_params(name, &std::fs::read(file).unwrap()).unwrap()
-    };
-    let (old, new) = (marks("udp"), marks("later"));
+    let (old, new) = (marks("udp").unwrap(), marks("later").unwrap());
     assert_eq!(old.len(), 2, "{old:?}");
     assert_eq!(
         new.iter().filter(|m| !old.contains(m)).count(),
-        2,
+        3,
         "{new:?}"
     );
+}
+
+/// What a person who installs the component `name` of this store reads.
+fn marks(name: &str) -> wyrm_link_sdk::Result<Vec<String>> {
+    let store = std::env::temp_dir().join(format!("wyrm-testdev-{}", std::process::id()));
+    let file = store.join(format!("{name}.wasm"));
+    wyrm_link_wasm::driver::marked_params(name, &std::fs::read(file).unwrap())
+}
+
+/// `kind` of a connection is the framework's, also when the component has one kind: with several
+/// ones another version has left an id of its own there.
+#[test]
+fn a_connection_has_no_param_kind() {
+    if !built("a_connection_has_no_param_kind") {
+        return;
+    }
+    let e = marks("kind").unwrap_err();
+    assert!(e.message.contains("\"kind\": a field of the tree"), "{e}");
+}
+
+/// The params that a person was told of are those of the link that runs: the component finds
+/// nothing in `describe` that differs from one time to the next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_component_says_the_same_of_itself_each_time() {
+    if !built("a_component_says_the_same_of_itself_each_time") {
+        return;
+    }
+    let told = marks("fickle").unwrap();
+    std::thread::sleep(Duration::from_millis(2));
+    assert_eq!(marks("fickle").unwrap(), told);
+    let shown = told
+        .iter()
+        .find_map(|m| m.split("spare is ").nth(1))
+        .unwrap();
+    let h = TestHarness::<DriverLink>::start(config("fickle", tree(&[]))).await;
+    let action = h.ctx().meta("").unwrap().actions.unwrap()["add_connection"].clone();
+    let form = format!("{action:?}");
+    let default = shown.split(" at first").next().unwrap();
+    assert!(form.contains(default), "{default}\n{form}");
+    h.stop().await;
 }
 
 /// Security: a typed address of loopback opens nothing by itself, and an entry of `net` opens

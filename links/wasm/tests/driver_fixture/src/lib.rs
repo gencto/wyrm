@@ -3,17 +3,17 @@
 
 mod testdev;
 
-#[cfg(not(any(feature = "tcp", feature = "wild", feature = "slow")))]
+#[cfg(not(any(feature = "tcp", feature = "wild", feature = "slow", feature = "fickle")))]
 #[cfg(not(feature = "udp"))]
 wyrm_link_guest::export_driver!(testdev::TestDev);
 #[cfg(all(
     feature = "udp",
-    not(any(feature = "tcp", feature = "wild", feature = "slow"))
+    not(any(feature = "tcp", feature = "wild", feature = "slow", feature = "fickle"))
 ))]
 wyrm_link_guest::export_driver!(testdev::TestDev, udp);
 
 /// Each call of the world, `testdev`'s own but where `$name` says otherwise.
-#[cfg(any(feature = "tcp", feature = "wild", feature = "slow"))]
+#[cfg(any(feature = "tcp", feature = "wild", feature = "slow", feature = "fickle"))]
 mod raw {
     use crate::testdev::TestDev;
     use wyrm_link_guest::bindings::driver as world;
@@ -31,8 +31,21 @@ mod raw {
     struct Raw;
 
     impl world::Guest for Raw {
+        #[cfg(not(feature = "fickle"))]
         fn describe() -> Vec<u8> {
             real::describe::<TestDev>()
+        }
+        #[cfg(feature = "fickle")]
+        fn describe() -> Vec<u8> {
+            use world::wyrm::io::{clock, random};
+            use wyrm_driver_api::wire::{decode, encode, Describe};
+            let mut d: Describe =
+                decode("describe", &real::describe::<TestDev>(), usize::MAX).unwrap();
+            let bytes = random::bytes(8).unwrap();
+            let seen = [clock::now_us(), clock::monotonic_us()];
+            let host = d.conn[0].params.iter_mut().find(|p| p.name == "spare");
+            host.unwrap().default = Some(format!("{seen:?} {bytes:?}").into());
+            encode(&d)
         }
         #[cfg(not(any(feature = "wild", feature = "slow")))]
         fn check(level: u8, configs: Vec<u8>) -> Answer {

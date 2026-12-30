@@ -53,6 +53,24 @@ pub struct Conn {
         param(default = "192.0.2.18", reach = "udp", default_port = 9)
     )]
     pub third: String,
+    /// A choice whose names are the driver's, and a text in the later version.
+    #[cfg(not(feature = "later"))]
+    #[param(default = "192.0.2.27", enum)]
+    pub mode: Mode,
+    #[cfg(feature = "later")]
+    #[param(default = "192.0.2.28", reach = "udp", default_port = 9)]
+    pub mode: String,
+    #[cfg(feature = "kind")]
+    #[param(default = "")]
+    pub kind: String,
+}
+
+#[cfg(not(feature = "later"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
+pub enum Mode {
+    #[param(name = "192.0.2.27")]
+    One,
+    Other,
 }
 
 #[derive(Debug, Clone, PartialEq, Params)]

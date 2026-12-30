@@ -168,12 +168,17 @@ pub(crate) struct DriverCtx {
     cut_at: Option<Instant>,
     logs: u32,
     start: Instant,
+    /// Until the first call that is not `describe` the clocks stand at 0 and random bytes are 0.
+    /// What the component says of itself is then the same in each instance: the params that a
+    /// person was told of at the install are those of the link that runs.
+    fixed: bool,
     /// The sockets of the open connection.
     io: Option<Box<dyn DriverIo>>,
 }
 
 impl DriverCtx {
-    fn begin(&mut self, op: Op) {
+    fn begin(&mut self, op: Op, fixed: bool) {
+        self.fixed &= fixed;
         self.op = op;
         self.cut_at = (op.seq == 0).then(Instant::now);
         self.logs = 0;
@@ -452,10 +457,20 @@ impl World for FrameworkWorld {
         let mut l = Linker::new(engine);
         let mut clock = l.instance(Import::IoClock.name())?;
         clock.func_wrap("monotonic-us", |cx, ()| {
-            import(cx, |d| Ok(micros(d.start.elapsed())))
+            import(cx, |d| {
+                Ok(match d.fixed {
+                    true => 0,
+                    false => micros(d.start.elapsed()),
+                })
+            })
         })?;
         clock.func_wrap("now-us", |cx, ()| {
-            import(cx, |_| Ok(wyrm_core::clock::now_us()))
+            import(cx, |d| {
+                Ok(match d.fixed {
+                    true => 0,
+                    false => wyrm_core::clock::now_us(),
+                })
+            })
         })?;
         l.instance(Import::IoRandom.name())?
             .func_wrap("bytes", |cx, (n,): (u32,)| {
@@ -464,7 +479,7 @@ impl World for FrameworkWorld {
                         return Ok(Err(refused(format!("random: at most {MAX_RANDOM} bytes"))));
                     }
                     let mut out = vec![0; usize::try_from(n).unwrap_or(0)];
-                    Ok(match d.host.random(&mut out) {
+                    Ok(match d.fixed || d.host.random(&mut out) {
                         true => Ok(out),
                         false => Err(refused("random: the system gave none")),
                     })
@@ -559,6 +574,7 @@ impl DriverRunner {
                 cut_at: None,
                 logs: 0,
                 start: Instant::now(),
+                fixed: true,
                 io: None,
             }),
             ..Ctx::new(limits.memory_bytes)
@@ -596,11 +612,20 @@ impl DriverRunner {
         op: Op,
         f: impl FnOnce(&framework_world::FrameworkDriver, &mut Store<Ctx>) -> wasmtime::Result<R>,
     ) -> Result<R, Error> {
+        self.call_as(false, op, f)
+    }
+
+    fn call_as<R>(
+        &mut self,
+        fixed: bool,
+        op: Op,
+        f: impl FnOnce(&framework_world::FrameworkDriver, &mut Store<Ctx>) -> wasmtime::Result<R>,
+    ) -> Result<R, Error> {
         let Some((store, world)) = self.live.as_mut() else {
             return Err(Error::Trap("no instance".into()));
         };
         if let Some(d) = store.data_mut().driver.as_mut() {
-            d.begin(op);
+            d.begin(op, fixed);
         }
         arm(store, &self.limits)?;
         let r = f(&world.0, store);
@@ -621,8 +646,10 @@ impl DriverRunner {
         }
     }
 
+    /// The same answer in each instance: see `DriverCtx::fixed`. The limits do not change it either,
+    /// since a component that goes past one is ended and has no answer.
     pub fn describe(&mut self) -> Result<Vec<u8>, Error> {
-        self.call(Op::pure(), |w, s| w.call_describe(s))
+        self.call_as(true, Op::pure(), |w, s| w.call_describe(s))
     }
 
     pub fn check(&mut self, level: u8, configs: &[u8]) -> Result<Answer, Error> {
@@ -711,6 +738,7 @@ mod tests {
             cut_at: None,
             logs: 0,
             start: Instant::now(),
+            fixed: false,
             io: None,
         }
     }

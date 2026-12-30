@@ -88,6 +88,8 @@ pub fn built(test: &str) -> bool {
             ("tcp", "tcp"),
             ("udp", "udp"),
             ("later", "later"),
+            ("kind", "kind"),
+            ("fickle", "fickle"),
             ("wild", "wild"),
             ("slow", "slow"),
         ] {
