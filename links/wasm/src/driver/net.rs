@@ -360,6 +360,7 @@ impl DriverIo for Sockets {
 mod tests {
     use super::*;
     use wyrm_core::TypeCode;
+    use wyrm_link_portable::services::MAX_CONNS;
 
     fn kinds() -> [Kind; 1] {
         let port = ParamSpec {
@@ -420,5 +421,15 @@ mod tests {
         // a handle is never given again
         assert!(open(&mut s).unwrap().0 > first.0);
         assert!(s.serial_lines(first).is_err());
+        // the port is one of the handles of the connection, whichever comes last
+        let full = |s: &mut Sockets| {
+            let bound = std::iter::from_fn(|| s.udp_bind(&UdpOptions::default()).ok());
+            bound.take(100).count()
+        };
+        assert_eq!(full(&mut s), MAX_CONNS - 1);
+        let p = s.port.take().unwrap();
+        assert_eq!(full(&mut s), 1);
+        assert_eq!(open(&mut s).unwrap_err().status, Status::ResourceExhausted);
+        drop(p);
     }
 }

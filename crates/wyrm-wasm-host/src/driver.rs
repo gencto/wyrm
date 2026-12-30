@@ -1026,6 +1026,120 @@ mod tests {
         t.join().unwrap();
     }
 
+    /// A serial port on which nobody answers; it does nothing else.
+    struct Silent {
+        far: std::os::unix::net::UnixStream,
+        begun: bool,
+    }
+
+    type Answer<T> = Result<T, AppError>;
+
+    impl DriverIo for Silent {
+        fn udp_bind(&mut self, _: &UdpOptions) -> Answer<SockId> {
+            unreachable!()
+        }
+        fn udp_local_addr(&mut self, _: SockId) -> Answer<(IpAddr, u16)> {
+            unreachable!()
+        }
+        fn udp_route(&mut self, _: IpAddr) -> Answer<IpAddr> {
+            unreachable!()
+        }
+        fn udp_resolve(&mut self, _: &str, _: Duration) -> Answer<Vec<IpAddr>> {
+            unreachable!()
+        }
+        fn udp_send(&mut self, _: SockId, _: SocketAddr, _: &[u8], _: Duration) -> Answer<()> {
+            unreachable!()
+        }
+        fn udp_recv(&mut self, _: SockId, _: u32) -> Answer<Option<Datagram>> {
+            unreachable!()
+        }
+        fn udp_join(&mut self, _: SockId, _: IpAddr, _: Option<IpAddr>) -> Answer<()> {
+            unreachable!()
+        }
+        fn udp_leave(&mut self, _: SockId, _: IpAddr, _: Option<IpAddr>) -> Answer<()> {
+            unreachable!()
+        }
+        fn udp_multicast(&mut self, _: SockId, _: u8, _: bool) -> Answer<()> {
+            unreachable!()
+        }
+        fn udp_close(&mut self, _: SockId) {}
+        fn serial_names(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn serial_open(&mut self, _: &str, _: &SerialSettings, _: Pause<'_>) -> Answer<PortId> {
+            unreachable!()
+        }
+        fn serial_configure(&mut self, _: PortId, _: &SerialSettings) -> Answer<()> {
+            unreachable!()
+        }
+        fn serial_write(&mut self, _: PortId, _: &[u8], _: Instant, _: Pause<'_>) -> Answer<()> {
+            unreachable!()
+        }
+        fn serial_take(&mut self, _: PortId, _: u32, _: u32) -> Answer<SerialGot> {
+            Ok(SerialGot::Wait {
+                begun: self.begun,
+                at_most: None,
+            })
+        }
+        fn serial_clear(&mut self, _: PortId, _: bool, _: bool) -> Answer<()> {
+            unreachable!()
+        }
+        fn serial_set_lines(&mut self, _: PortId, _: Option<bool>, _: Option<bool>) -> Answer<()> {
+            unreachable!()
+        }
+        fn serial_lines(&mut self, _: PortId) -> Answer<ModemLines> {
+            unreachable!()
+        }
+        fn serial_break(&mut self, _: PortId, _: u32, _: Duration, _: Pause<'_>) -> Answer<()> {
+            unreachable!()
+        }
+        fn serial_close(&mut self, _: PortId) {}
+        fn fd(&self, _: u32) -> Option<BorrowedFd<'_>> {
+            use std::os::fd::AsFd;
+            Some(self.far.as_fd())
+        }
+        fn holds(&self, _: u32) -> bool {
+            false
+        }
+    }
+
+    /// A read of a silent port ends with its own time, when `idle` is asked, and with the call.
+    #[test]
+    fn a_serial_read_ends_with_its_call() {
+        let (far, _near) = std::os::unix::net::UnixStream::pair().unwrap();
+        let s = Signal::default();
+        let read = |op: Op, begun: bool, ms: u32| {
+            let mut c = ctx(op, &s);
+            let far = far.try_clone().unwrap();
+            c.io = Some(Box::new(Silent { far, begun }));
+            let from = Instant::now();
+            let got = c.serial_recv(PortId(1), 10, ms, 0);
+            (got.map_err(|e| e.status), from.elapsed())
+        };
+        let quick = Duration::from_secs(10);
+        let (got, took) = read(op(5, false), false, 30);
+        assert_eq!(got, Ok(Vec::new()));
+        assert!(took >= Duration::from_millis(30) && took < quick);
+        s.ask(7);
+        let (got, took) = read(op(7, true), false, 30_000);
+        assert_eq!(got, Ok(Vec::new()));
+        assert!(took < quick, "{took:?}");
+        // the end of the call, within a frame too
+        for begun in [false, true] {
+            let end = Instant::now() + Duration::from_millis(30);
+            let (got, took) = read(
+                Op {
+                    end,
+                    ..op(8, false)
+                },
+                begun,
+                30_000,
+            );
+            assert_eq!(got.is_err(), begun, "{got:?}");
+            assert!(took < quick, "{took:?}");
+        }
+    }
+
     /// Security: a loop of host calls does not outlive its call.
     #[test]
     fn a_guest_that_goes_on_after_its_cut_traps() {

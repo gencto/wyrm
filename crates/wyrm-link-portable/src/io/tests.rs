@@ -889,6 +889,8 @@ fn a_cut_ends_each_wait_of_a_direct_port() {
     let end = Instant::now() + Duration::from_millis(100);
     let late = p.write(&vec![0; MAX_SERIAL_BYTES], end, &mut |_| true);
     assert_eq!(status(late), Status::Timeout);
+    let more = p.write(&vec![0; MAX_SERIAL_BYTES + 1], end, &mut |_| true);
+    assert_eq!(status(more), Status::InvalidParameter);
     let busy = SerialOpener::new(|_, _| Err(err(Status::Busy, "/dev/ttyUSB0: taken")));
     let mut asked = 0;
     let e = DirectPort::open(&busy, "/dev/ttyUSB0", &fast(), &mut |_| {
