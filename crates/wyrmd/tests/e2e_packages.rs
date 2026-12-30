@@ -2590,9 +2590,16 @@ async fn a_link_goes_from_process_to_component_and_back() {
     assert_eq!(was.grants.len(), 1);
 
     let to = |p: &str| map(&[("package", p.into())]);
-    // not installed, and a package of another driver
-    let e = c.invoke_one(&node, "use_package", to("snmp-wasm")).await;
-    assert!(e.unwrap_err().to_string().contains("not installed"));
+    // not installed, and a package of another driver; the client may still be on its way to the
+    // new router
+    let e = eventually("the new router answers", 40, || async {
+        let r = c.invoke_one(&node, "use_package", to("snmp-wasm")).await;
+        let e = r.unwrap_err();
+        let lost = e.is(wyrm_core::Status::Timeout) || e.is(wyrm_core::Status::Disconnected);
+        (!lost).then_some(e)
+    })
+    .await;
+    assert!(e.to_string().contains("not installed"), "{e}");
     let e = c.invoke_one(&node, "use_package", to("modbus")).await;
     assert!(e.unwrap_err().to_string().contains("no other form"));
     // the package comes with a link of its own, which goes
