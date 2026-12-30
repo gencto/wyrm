@@ -903,6 +903,37 @@ fn a_cut_ends_each_wait_of_a_direct_port() {
     assert!(begun.elapsed() < Duration::from_secs(10));
 }
 
+/// An echo longer than what the caller takes at a time is awaited whole.
+#[test]
+fn a_direct_port_drops_an_echo_longer_than_one_read() {
+    let mut s = fast();
+    s.rs485 = Some(Rs485 {
+        echo: true,
+        ..Rs485::default()
+    });
+    let (mut p, mut far) = direct(&s);
+    let (written, after) = std::sync::mpsc::channel::<()>();
+    // the write ends once the far end has read it, and only then the echo comes
+    let far = std::thread::spawn(move || {
+        let mut buf = [0u8; 60];
+        far.read_exact(&mut buf).unwrap();
+        after.recv().unwrap();
+        far.write_all(&buf).unwrap();
+        far.write_all(b"answer").unwrap();
+        far
+    });
+    let data: Vec<u8> = (0..60).collect();
+    let end = Instant::now() + Duration::from_secs(5);
+    p.write(&data, end, &mut |d| {
+        std::thread::sleep(d);
+        true
+    })
+    .unwrap();
+    written.send(()).unwrap();
+    assert_eq!(taken(&mut p, 10, 50_000), b"answer");
+    drop(far.join().unwrap());
+}
+
 /// The echo of a write that is longer than the kernel's buffer is taken in while it is sent, and
 /// none of it is an answer.
 #[test]

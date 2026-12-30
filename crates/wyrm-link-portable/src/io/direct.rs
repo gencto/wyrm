@@ -140,7 +140,12 @@ impl DirectPort {
         }
         let max = usize::try_from(max).map_or(MAX_SERIAL_BYTES, |m| m.clamp(1, MAX_SERIAL_BYTES));
         let gap = Duration::from_micros(gap_us.into());
-        self.pump(max);
+        // an echo is held until all of it came: it may be longer than what the caller asks for
+        let most = match self.rx.echo.is_empty() {
+            true => max,
+            false => MAX_SERIAL_BYTES,
+        };
+        self.pump(most);
         // the rest of an echo comes at once; without it this was an answer that begins the same
         if let Some(round) = self.rx.part() {
             let left = self.left(ECHO_WAIT);
