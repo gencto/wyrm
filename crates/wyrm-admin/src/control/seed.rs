@@ -39,8 +39,8 @@
 //! A `seed.json` that is missing or cannot be read installs nothing and
 //! writes no marker: it is tried again at every start, with a warning.
 
-use super::updates::UpdateOpts;
 use super::claims::LongStep;
+use super::updates::UpdateOpts;
 use super::{iso_utc, Admin, InstallError};
 use crate::nofollow::{self, NofollowError};
 use crate::packages::MAX_ZIP;

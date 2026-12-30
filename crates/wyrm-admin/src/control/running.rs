@@ -996,6 +996,60 @@ mod tests {
         b.session.close().await.unwrap();
     }
 
+    /// A person's install on a package has the package to its end, and no other operation has it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_install_by_driver_has_the_package() {
+        let (b, _asks) = two_forms("install-has", "pkg:snmp-wasm", "").await;
+        b.gate.go.add_permits(5);
+        b.until("it runs", |b| b.up() == 1).await;
+        let mut p = b.ctl.registry().packages["snmp-wasm"].clone();
+        p.requester = vec![crate::registry::LinkGrant {
+            path: "wy/{site}/downstream/x".into(),
+            perm: Perm::Read,
+        }];
+        b.ctl.apply(Op::PutPackage(p)).unwrap();
+        let admin = b.admin();
+        let install = |id: &str| {
+            let (id, driver) = (id.to_owned(), "pkg:snmp-wasm".to_owned());
+            Box::pin(admin.install_by_driver(id, driver, None, BTreeMap::new(), true, "t"))
+        };
+
+        let held = b.ctl.claim_package("snmp-wasm").unwrap();
+        assert_eq!(install("y").await.unwrap_err().status, Status::Busy);
+        assert!(!b.ctl.registry().links.contains_key("y"));
+        drop(held);
+
+        // whenever it waits, the package is its own
+        let mut under_way = install("y");
+        let mut times = 0;
+        std::future::poll_fn(|cx| {
+            let now = under_way.as_mut().poll(cx);
+            if now.is_pending() {
+                times += 1;
+                assert!(b.ctl.package_updating("snmp-wasm"), "wait {times}");
+            }
+            now
+        })
+        .await
+        .unwrap();
+        assert!(times > 1, "it waits for the marks and for the link");
+        assert_eq!(b.ctl.registry().links["y"].grants.len(), 1);
+        drop(b.ctl.claim_package("snmp-wasm").unwrap());
+
+        // an update starts the links that it asked for
+        let up = b.up();
+        let def = b.ctl.registry().packages["snmp-wasm"].clone();
+        b.gate.go.add_permits(5);
+        let none = admin.upgrade_links(&[], &def, false, "t").await;
+        assert_eq!((none, b.up()), ((Vec::new(), false), up));
+        assert_eq!(b.asked().len(), 2);
+        let y = b.ctl.registry().links["y"].clone();
+        admin.upgrade_links(&[y], &def, false, "t").await;
+        b.until("it started again", |b| b.asked().len() == 3).await;
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
     /// The process of a driver has no net list: who moves a component there is told.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_component_becomes_a_process_only_when_that_is_accepted() {

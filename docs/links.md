@@ -480,8 +480,10 @@ What the broker does, in this order:
    `wyrmd.json5`: the file has them, so add them there.
 
 While the check runs, the package and its links are the check's: another
-install of the package, `sys/packages/<name>` ▸ Remove and a link's Start,
-Stop and Remove answer `busy`. A rebuild of the router (another link was
+install of the package, a new link on it (`links ▸ install` too),
+`sys/packages/<name>` ▸ Remove and a link's Start, Stop, Remove, Update,
+Grant and Accept grants answer `busy`. A new link by the name of a driver
+holds its package in the same way until it has started. A rebuild of the router (another link was
 installed, a grant changed) does not wait for the check and is not held up
 by it: the check steps aside and goes on with the new router, with the time
 it had left (at least 30 s). The rebuild does wait for steps 1–6 and for a

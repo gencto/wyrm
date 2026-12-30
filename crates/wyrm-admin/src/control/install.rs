@@ -381,7 +381,9 @@ impl Admin {
     /// `links ▸ install`, and `upstream ▸ add_output` of a driver: a person makes the link `id` on
     /// `driver` (`mode` left out: what the driver runs as). On a package it gets what a link gets
     /// that comes with an install of the package, after the same asks; params that the person
-    /// gives are theirs. A driver of the build asks for nothing.
+    /// gives are theirs. A driver of the build asks for nothing. The package is this install's from
+    /// the version that is read and asked for to the link's last grant: `busy` while another
+    /// operation has it.
     pub(super) async fn install_by_driver(
         &self,
         id: String,
@@ -392,7 +394,13 @@ impl Admin {
         sub: &str,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let new = self.ctl.new_link(&id)?;
-        let on = self.runs_on(&id, driver, mode, &Value::Map(params.clone()))?;
+        let runs_on = || self.runs_on(&id, driver.clone(), mode, &Value::Map(params.clone()));
+        let _package = match runs_on()?.package {
+            Some(p) => Some(self.ctl.claim_package(&p.name)?),
+            None => None,
+        };
+        // the package as it is under the claim
+        let on = runs_on()?;
         let Some(p) = on.package.clone() else {
             let host = host_grants::of_build(&on.driver, on.mode);
             return self
@@ -800,7 +808,7 @@ impl Admin {
         Ok(message)
     }
 
-    /// After an upgrade, the links of package `def` run the new version:
+    /// After an upgrade, `links`, those of package `def`, run the new version:
     /// an app component's running links swap code in place (hot start, ADR
     /// 0023: the tree stays, the store carries over); every other link of the
     /// package stops and starts from the new files. One link that fails does
@@ -808,11 +816,11 @@ impl Admin {
     /// also audited, and whether any link was hot started.
     pub(super) async fn upgrade_links(
         &self,
+        links: &[LinkDef],
         def: &PackageDef,
         app: bool,
         sub: &str,
     ) -> (Vec<String>, bool) {
-        let driver = format!("{}{}", packages::DRIVER_PREFIX, def.name);
         let mut failed = Vec::new();
         let swapped = if def.kind == PackageKind::Wasm && app {
             match self.ctl.host.reload_package(&def.name).await {
@@ -825,8 +833,7 @@ impl Admin {
         } else {
             Vec::new()
         };
-        let reg = self.ctl.registry();
-        for l in reg.links.values().filter(|l| l.driver == driver) {
+        for l in links {
             if swapped.contains(&l.id) {
                 self.ctl
                     .record(sub, AuditOp::HotStart, &l.id, Status::Ok, &def.version);

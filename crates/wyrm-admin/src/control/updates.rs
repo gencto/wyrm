@@ -1681,7 +1681,7 @@ impl Admin {
         };
         // a link whose params changed reads them at a start, not a hot start
         let (failed, hot) = self
-            .upgrade_links(def, app.is_some() && !params_changed, sub)
+            .upgrade_links(links, def, app.is_some() && !params_changed, sub)
             .await;
         if !failed.is_empty() {
             m.push_str(&format!("; not restarted: {}", failed.join(", ")));

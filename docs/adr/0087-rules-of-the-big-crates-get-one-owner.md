@@ -517,6 +517,13 @@ quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
   of a link, called when the links are in the set: a backup looks at the packages of its links too.
   `BrokerClaim::keep` is called where the work ends (the thread that stages a restore, the task of the
   broker's update), so the claim does not depend on who waits for the answer.
+- One more claim, `Edit`: a short change of a link's definition. What is read under it is what is
+  written over; an operation on the link or its package and an edit refuse each other, two edits do
+  not. It is taken after every wait of the action and given back before a restart. `update`,
+  `rollback`, `grant` and `accept_grants` of a link write under it; `edit_of` also compares the link
+  with what was read. A backup does not look at it: it copies files, not the definition.
+- `links ▸ install` and `add_output` of a driver hold the package from the version that they ask for
+  to the last grant. `upgrade_links` takes the links that the update asked for.
 
 **Replacing a version (step 7).** `use_package` takes no restore point and writes no `PreviousDef`:
 both packages stay installed, and the way back is the same action. As it stands it is not the third
