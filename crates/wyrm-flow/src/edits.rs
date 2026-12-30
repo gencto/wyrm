@@ -15,7 +15,9 @@ use crate::blocks::cond::{self, Conds, Match};
 use crate::blocks::table::{self, Table};
 use crate::blocks::tables::{self, Pick};
 use crate::def::{FlowDef, Map};
+use crate::family::{Build, Family, NodeFamily, ReadFields, Runs};
 use crate::nodes::{b, only, s, truthy, ConfigError, Inject, Io, Msg, Node, Out, PortType, Ports};
+use crate::trigger::{Answered, Fires};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use wyrm_core::decode::{item, Record};
@@ -58,6 +60,36 @@ wyrm_core::name_enum! {
         /// How the conditions join.
         Match => "in.match",
         Enabled => "in.enabled",
+    }
+}
+
+pub(crate) const FAMILY: Family = Family::new::<Kind>();
+
+impl NodeFamily for Kind {
+    fn of(ty: &str) -> Option<Self> {
+        Self::from_name(ty)
+    }
+    fn fixed(self) -> Ports {
+        fixed(self)
+    }
+    fn ports(self, cfg: &Map) -> Result<Ports, ConfigError> {
+        ports(self, cfg)
+    }
+    fn check_script(self, cfg: &Map) -> Result<(), ConfigError> {
+        check_script(self, cfg)
+    }
+    fn build(self, b: &Build<'_>) -> Result<Box<dyn Node>, ConfigError> {
+        build(self, b.id, b.cfg)
+    }
+    fn fires(self) -> Fires {
+        const EDITOR: Fires = Fires::waits(&[EditorIn::Trigger.name()], Answered::NAMES);
+        EDITOR
+    }
+    fn reads(self) -> ReadFields {
+        &[]
+    }
+    fn runs(self) -> Option<Runs> {
+        Some(Runs::Edit)
     }
 }
 
@@ -651,49 +683,41 @@ struct Parts {
     conds: usize,
 }
 
-fn parts(ty: &str, cfg: &Map) -> Option<Result<Parts, ConfigError>> {
-    let kind = Kind::from_name(ty)?;
-    Some((|| {
-        fields(kind, cfg)?;
-        let mut r = Record::of(cfg.clone());
-        let table = s(cfg, "table")?
-            .filter(|t| !t.is_empty())
-            .ok_or_else(|| ConfigError::required("table"))?;
-        let enabled = b(cfg, "enabled", true)?;
-        let (mut row, mut cells, mut how, mut conds) =
-            (BTreeMap::new(), BTreeMap::new(), Match::All, 0);
-        match kind {
-            Kind::AddRow => row = map_of(&mut r, "row")?.unwrap_or_default(),
-            Kind::EditRows | Kind::RemoveRows => {
-                if kind == Kind::EditRows {
-                    cells =
-                        map_of(&mut r, "cells")?.ok_or_else(|| ConfigError::required("cells"))?;
-                }
-                how = how_of(&mut r)?;
-                conds = Conds::of(r.present("conditions"))
-                    .map_err(|e| ConfigError::Table(e.into()))?
-                    .len();
+fn parts(kind: Kind, cfg: &Map) -> Result<Parts, ConfigError> {
+    fields(kind, cfg)?;
+    let mut r = Record::of(cfg.clone());
+    let table = s(cfg, "table")?
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| ConfigError::required("table"))?;
+    let enabled = b(cfg, "enabled", true)?;
+    let (mut row, mut cells, mut how, mut conds) =
+        (BTreeMap::new(), BTreeMap::new(), Match::All, 0);
+    match kind {
+        Kind::AddRow => row = map_of(&mut r, "row")?.unwrap_or_default(),
+        Kind::EditRows | Kind::RemoveRows => {
+            if kind == Kind::EditRows {
+                cells = map_of(&mut r, "cells")?.ok_or_else(|| ConfigError::required("cells"))?;
             }
+            how = how_of(&mut r)?;
+            conds = Conds::of(r.present("conditions"))
+                .map_err(|e| ConfigError::Table(e.into()))?
+                .len();
         }
-        Ok(Parts {
-            kind,
-            table,
-            enabled,
-            row,
-            cells,
-            how,
-            conds,
-        })
-    })())
+    }
+    Ok(Parts {
+        kind,
+        table,
+        enabled,
+        row,
+        cells,
+        how,
+        conds,
+    })
 }
 
-/// The ports of a table editor that no config changes ([`crate::nodes::fixed_ports`]); `None`:
-/// `ty` is none. The ports of `cells` and of the conditions come after them.
-pub(crate) fn fixed(ty: &str) -> Option<Ports> {
-    Kind::from_name(ty).map(fixed_of)
-}
-
-fn fixed_of(kind: Kind) -> Ports {
+/// The ports of a table editor that no config changes ([`crate::nodes::fixed_ports`]). The
+/// ports of `cells` and of the conditions come after them.
+fn fixed(kind: Kind) -> Ports {
     use PortType::*;
     let field = match kind {
         Kind::AddRow => (EditorIn::Row.name(), Map),
@@ -705,36 +729,32 @@ fn fixed_of(kind: Kind) -> Ports {
             field,
             (EditorIn::Enabled.name(), Bool),
         ],
-        &[
-            (crate::trigger::Answered::Ok.name(), Map),
-            (crate::trigger::Answered::Error.name(), Map),
-        ],
+        &[(Answered::Ok.name(), Map), (Answered::Error.name(), Map)],
     )
 }
 
-/// Ports and config check of a table editor; `None`: `ty` is none.
-pub(crate) fn ports_of(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
-    Some(parts(ty, cfg)?.map(|p| {
-        let mut ports = fixed_of(p.kind);
-        let any = |n: String| (n, PortType::Any);
-        ports
-            .inputs
-            .extend(p.cells.keys().map(|c| any(format!("{CELL_PORT}{c}"))));
-        ports
-            .inputs
-            .extend((0..p.conds).map(|n| any(format!("{}{n}", cond::VALUE_PORT))));
-        ports
-    }))
+/// Ports and config check of a table editor.
+fn ports(kind: Kind, cfg: &Map) -> Result<Ports, ConfigError> {
+    let p = parts(kind, cfg)?;
+    let mut ports = fixed(kind);
+    let any = |n: String| (n, PortType::Any);
+    ports
+        .inputs
+        .extend(p.cells.keys().map(|c| any(format!("{CELL_PORT}{c}"))));
+    ports
+        .inputs
+        .extend((0..p.conds).map(|n| any(format!("{}{n}", cond::VALUE_PORT))));
+    Ok(ports)
 }
 
 /// Compiler step 6 for a table editor: its `expr` compiles.
-pub(crate) fn check_script(ty: &str, cfg: &Map) -> Result<(), ConfigError> {
-    match Kind::from_name(ty) {
-        Some(Kind::EditRows | Kind::RemoveRows) => {
+fn check_script(kind: Kind, cfg: &Map) -> Result<(), ConfigError> {
+    match kind {
+        Kind::EditRows | Kind::RemoveRows => {
             Pick::of(cfg, &crate::script::engine())?;
             Ok(())
         }
-        _ => Ok(()),
+        Kind::AddRow => Ok(()),
     }
 }
 
@@ -757,30 +777,29 @@ struct Editor {
     rev: u64,
 }
 
-/// A table editor of type `ty`; `None`: `ty` is none.
-pub(crate) fn build(ty: &str, id: &str, cfg: &Map) -> Option<Result<Box<dyn Node>, ConfigError>> {
-    Some(parts(ty, cfg)?.and_then(|p| {
-        let pick = if p.kind == Kind::AddRow {
-            Pick::default()
-        } else {
-            Pick::of(cfg, &crate::script::engine())?
-        };
-        Ok(Box::new(Editor {
-            id: id.to_owned(),
-            kind: p.kind,
-            table: p.table,
-            enabled: p.enabled,
-            trigger: crate::trigger::Port::default(),
-            row: p.row,
-            cells: p.cells,
-            pick: Arc::new(pick),
-            how: p.how,
-            values: BTreeMap::new(),
-            tables: None,
-            events: 0,
-            params: crate::catalog::effective_params(ty, cfg),
-            rev: 0,
-        }) as Box<dyn Node>)
+/// A table editor (config checked by [`ports`]).
+fn build(kind: Kind, id: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
+    let p = parts(kind, cfg)?;
+    let pick = if p.kind == Kind::AddRow {
+        Pick::default()
+    } else {
+        Pick::of(cfg, &crate::script::engine())?
+    };
+    Ok(Box::new(Editor {
+        id: id.to_owned(),
+        kind: p.kind,
+        table: p.table,
+        enabled: p.enabled,
+        trigger: crate::trigger::Port::default(),
+        row: p.row,
+        cells: p.cells,
+        pick: Arc::new(pick),
+        how: p.how,
+        values: BTreeMap::new(),
+        tables: None,
+        events: 0,
+        params: crate::catalog::effective_params(kind.name(), cfg),
+        rev: 0,
     }))
 }
 

@@ -18,10 +18,12 @@
 
 use crate::commands::{MAX_INTERVAL_MS, MIN_INTERVAL_MS};
 use crate::def::Map;
+use crate::family::{Build, Family, NodeFamily, ReadFields, Runs};
 use crate::nodes::PortType::{Any, Bool, Number};
 use crate::nodes::{
     given_names, put, ConfigError, Io, Msg, Node, Out, Payload, PortName, PortType, Ports,
 };
+use crate::trigger::{Fires, Move};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -406,6 +408,93 @@ fn kind(ty: &str) -> Option<Kind> {
         .or_else(|| tables::Op::from_name(ty).map(Kind::Table))
 }
 
+pub(crate) const FAMILY: Family = Family::new::<Kind>();
+
+impl NodeFamily for Kind {
+    fn of(ty: &str) -> Option<Self> {
+        kind(ty)
+    }
+    fn fixed(self) -> Ports {
+        shape(self).fixed()
+    }
+    fn ports(self, cfg: &Map) -> Result<Ports, ConfigError> {
+        check(self, cfg)
+    }
+    fn check_script(self, cfg: &Map) -> Result<(), ConfigError> {
+        check_scripts(self, cfg)
+    }
+    fn build(self, b: &Build<'_>) -> Result<Box<dyn Node>, ConfigError> {
+        build(self, b.flow, b.id, b.cfg)
+    }
+    fn fires(self) -> Fires {
+        const NEIGHBOURS: Fires = Fires::on(&[Move::Next.name(), Move::Previous.name()], &[]);
+        match self {
+            Kind::Plain(p) => p.fires(),
+            Kind::Date(date::Op::Range) => NEIGHBOURS,
+            Kind::Table(tables::Op::Page) => Fires::on(Move::NAMES, &[]),
+            Kind::Math(_) | Kind::Stat(_) | Kind::Str(_) | Kind::Date(_) | Kind::Table(_) => {
+                Fires::NONE
+            }
+        }
+    }
+    fn reads(self) -> ReadFields {
+        &[]
+    }
+    /// A block runs on its trigger ports, never on a trigger that names the node alone.
+    fn runs(self) -> Option<Runs> {
+        None
+    }
+}
+
+impl Plain {
+    fn fires(self) -> Fires {
+        const RESET: Fires = Fires::on(&[CountIn::Reset.name()], &[]);
+        // the one block here whose work waits for its trigger: `in` is passive
+        const HOLD: Fires = Fires::waits(&[HoldIn::Trigger.name()], &[]);
+        match self {
+            Plain::SampleAndHold => HOLD,
+            Plain::Counter | Plain::Toggle | Plain::Recorder => RESET,
+            Plain::Stopwatch => Fires::on(RESET.inputs, &["on_loop"]),
+            Plain::EventGate => Fires::on(RESET.inputs, &["on_finish"]),
+            Plain::Changed | Plain::Hub => Fires::on(&[], &["on_change"]),
+            Plain::RisingEdge | Plain::FallingEdge => Fires::on(&[], &["on_edge"]),
+            Plain::CatchError => Fires::on(&[], &["on_error"]),
+            Plain::Number
+            | Plain::Text
+            | Plain::Bool
+            | Plain::Add
+            | Plain::Subtract
+            | Plain::Multiply
+            | Plain::Divide
+            | Plain::Max
+            | Plain::Min
+            | Plain::Abs
+            | Plain::Round
+            | Plain::Modulo
+            | Plain::Not
+            | Plain::If
+            | Plain::Trace
+            | Plain::Concat
+            | Plain::Length
+            | Plain::Case
+            | Plain::Substring
+            | Plain::Replace
+            | Plain::Split
+            | Plain::Join
+            | Plain::MakeObject
+            | Plain::MakeArray
+            | Plain::Get
+            | Plain::Stats
+            | Plain::Select
+            | Plain::Debounce
+            | Plain::Throttle
+            | Plain::Constant
+            | Plain::Router
+            | Plain::TableVar => Fires::NONE,
+        }
+    }
+}
+
 impl Shape {
     /// The ports the shape gives whatever the config: its inputs, then the port `in.<p>` of
     /// each parameter that has one, and its outputs. The variable inputs (`in.<name>`) and the
@@ -731,23 +820,11 @@ pub fn is_variable(ty: &str) -> bool {
 // rust-rules: allow(C6) the default value of the list parameter `inputs` (two port names), not a set
 pub const DEFAULT_ITEMS: &[&str] = &["0", "1"];
 
-/// The ports of a block type that no config changes ([`crate::nodes::fixed_ports`]); `None` for
-/// a type this module does not have.
-pub fn fixed_ports(ty: &str) -> Option<Ports> {
-    Some(shape(kind(ty)?).fixed())
-}
-
-/// Ports and config check of a block type; `None` for a type this module does not have.
-pub fn ports(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
-    let k = kind(ty)?;
-    Some(check(k, cfg))
-}
-
 /// The compile check of a table block's per-row scripts (`expr`, `mapping`) and its
-/// `aggregates`; other types have none.
-pub fn check_scripts(ty: &str, cfg: &Map) -> Result<(), ConfigError> {
-    match kind(ty) {
-        Some(Kind::Table(op)) => tables::scripts(op, cfg)
+/// `aggregates`; other blocks have none.
+fn check_scripts(k: Kind, cfg: &Map) -> Result<(), ConfigError> {
+    match k {
+        Kind::Table(op) => tables::scripts(op, cfg)
             .map(|_| ())
             .map_err(ConfigError::Table),
         _ => Ok(()),
@@ -1183,85 +1260,78 @@ fn cached<'a>(
     cache.as_ref().and_then(|(_, re)| re.as_ref())
 }
 
-/// A block of `ty` from `cfg`; `None` for a type this module does not have.
-pub fn build(
-    ty: &str,
-    flow: &str,
-    id: &str,
-    cfg: &Map,
-) -> Option<Result<Box<dyn Node>, ConfigError>> {
-    let k = kind(ty)?;
-    Some(check(k, cfg).and_then(|_| {
-        let sh = shape(k);
-        let items = if sh.items {
-            items(cfg, &sh)?
-        } else {
-            Vec::new()
-        };
-        let params = sh
+/// The block of kind `k` from `cfg`.
+fn build(k: Kind, flow: &str, id: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
+    check(k, cfg)?;
+    let sh = shape(k);
+    let items = if sh.items {
+        items(cfg, &sh)?
+    } else {
+        Vec::new()
+    };
+    let params = sh
+        .params
+        .iter()
+        .map(|p| {
+            (
+                p.name.to_owned(),
+                cfg.get(p.name)
+                    .cloned()
+                    .unwrap_or_else(|| p.default.clone()),
+            )
+        })
+        .collect();
+    // an operand's constant is its value until a sample replaces it (spec 06 0.2.19); a
+    // pure block with no wired input calculates from it at start (0.2.30). `now` has none.
+    let consts = if k == Kind::Date(date::Op::Now) {
+        BTreeMap::new()
+    } else {
+        constants(k, &sh, cfg)?
+    };
+    Ok(Box::new(Block {
+        ops: Ops::of_config(k, cfg)?,
+        values: consts
+            .iter()
+            .map(|(k, v)| (k.clone(), Payload::new(v.clone())))
+            .collect(),
+        consts,
+        kind: k,
+        name: format!("{flow}/{id}"),
+        param_ports: sh
             .params
             .iter()
-            .map(|p| {
-                (
-                    p.name.to_owned(),
-                    cfg.get(p.name)
-                        .cloned()
-                        .unwrap_or_else(|| p.default.clone()),
-                )
-            })
-            .collect();
-        // an operand's constant is its value until a sample replaces it (spec 06 0.2.19); a
-        // pure block with no wired input calculates from it at start (0.2.30). `now` has none.
-        let consts = if k == Kind::Date(date::Op::Now) {
-            BTreeMap::new()
-        } else {
-            constants(k, &sh, cfg)?
-        };
-        Ok(Box::new(Block {
-            ops: Ops::of_config(k, cfg)?,
-            values: consts
-                .iter()
-                .map(|(k, v)| (k.clone(), Payload::new(v.clone())))
-                .collect(),
-            consts,
-            kind: k,
-            name: format!("{flow}/{id}"),
-            param_ports: sh
-                .params
-                .iter()
-                .filter(|p| p.port)
-                .map(|p| p.name)
-                .collect(),
-            params,
-            params_rev: 0,
-            items,
-            seen: BTreeMap::new(),
-            sent: BTreeMap::new(),
-            events: 0,
-            count: None,
-            elapsed_us: 0,
-            born: false,
-            fired: false,
-            cause: Cause::Start,
-            triggers: crate::trigger::inputs(ty),
-            owned: (k == Kind::Plain(Plain::TableVar)).then(Box::default),
-            unwired: false,
-            prev: None,
-            held: None,
-            due: None,
-            passed: None,
-            re: None,
-            range: None,
-            gate: Vec::new(),
-            order: Vec::new(),
-            finished: false,
-            route: None,
-            scripts: match k {
-                Kind::Table(op) => tables::scripts(op, cfg)?,
-                _ => None,
-            },
-            rows: std::collections::VecDeque::new(),
-        }) as Box<dyn Node>)
+            .filter(|p| p.port)
+            .map(|p| p.name)
+            .collect(),
+        params,
+        params_rev: 0,
+        items,
+        seen: BTreeMap::new(),
+        sent: BTreeMap::new(),
+        events: 0,
+        count: None,
+        elapsed_us: 0,
+        born: false,
+        fired: false,
+        cause: Cause::Start,
+        triggers: k.fires().inputs,
+        owned: (k == Kind::Plain(Plain::TableVar)).then(Box::default),
+        unwired: false,
+        prev: None,
+        held: None,
+        due: None,
+        passed: None,
+        re: None,
+        range: None,
+        gate: Vec::new(),
+        order: Vec::new(),
+        finished: false,
+        route: None,
+        scripts: match k {
+            Kind::Table(op) => tables::scripts(op, cfg)?,
+            _ => None,
+        },
+        rows: std::collections::VecDeque::new(),
     }))
 }
 

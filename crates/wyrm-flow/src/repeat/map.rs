@@ -13,13 +13,49 @@
 //! parameter's `type`), never in a node's `type`, so the two never meet.
 
 use crate::def::Map;
+use crate::family::{Build, Family, NodeFamily, ReadFields, Runs};
 use crate::nodes::{only, ConfigError, Io, Msg, Node, Out, PortType, Ports};
+use crate::trigger::Fires;
 use std::collections::BTreeMap;
 use wyrm_core::{Quality, Value};
 use wyrm_link_sdk::now_us;
 
 /// The node type.
 pub const TYPE: &str = "map";
+
+/// The family of the one type [`TYPE`].
+#[derive(Clone, Copy)]
+struct Type;
+
+pub(crate) const FAMILY: Family = Family::new::<Type>();
+
+impl NodeFamily for Type {
+    fn of(ty: &str) -> Option<Self> {
+        (ty == TYPE).then_some(Self)
+    }
+    fn fixed(self) -> Ports {
+        fixed_ports()
+    }
+    fn ports(self, cfg: &Map) -> Result<Ports, ConfigError> {
+        ports(cfg)
+    }
+    fn check_script(self, _cfg: &Map) -> Result<(), ConfigError> {
+        Ok(())
+    }
+    fn build(self, b: &Build<'_>) -> Result<Box<dyn Node>, ConfigError> {
+        build(b.cfg)
+    }
+    fn fires(self) -> Fires {
+        Fires::NONE
+    }
+    fn reads(self) -> ReadFields {
+        &[]
+    }
+    fn runs(self) -> Option<Runs> {
+        None
+    }
+}
+
 /// The prefix of the output of a named column.
 pub const COLUMN: &str = "column.";
 /// Names in `columns` at most.
@@ -49,13 +85,8 @@ wyrm_core::name_enum! {
     }
 }
 
-/// The ports of `ty` when it is `map`.
-pub(crate) fn ports_of(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
-    (ty == TYPE).then(|| ports(cfg))
-}
-
 /// Ports and config check: no input; `row`, `index`, `label` and `column.<name>`.
-pub(crate) fn ports(cfg: &Map) -> Result<Ports, ConfigError> {
+fn ports(cfg: &Map) -> Result<Ports, ConfigError> {
     only(cfg, MapParam::NAMES)?;
     let mut p = fixed_ports();
     p.outputs.extend(
@@ -66,12 +97,8 @@ pub(crate) fn ports(cfg: &Map) -> Result<Ports, ConfigError> {
     Ok(p)
 }
 
-/// The ports of `ty` when it is `map` ([`crate::nodes::fixed_ports`]); the outputs
-/// `column.<name>` come after them.
-pub(crate) fn fixed(ty: &str) -> Option<Ports> {
-    (ty == TYPE).then(fixed_ports)
-}
-
+/// The ports no config changes ([`crate::nodes::fixed_ports`]); the outputs `column.<name>` come
+/// after them.
 fn fixed_ports() -> Ports {
     Ports::new(
         &[],
@@ -84,7 +111,7 @@ fn fixed_ports() -> Ports {
 }
 
 /// A node of `map` (config checked by [`ports`]).
-pub(crate) fn build(cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
+fn build(cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
     ports(cfg)?;
     Ok(Box::new(MapNode {
         columns: super::decode::map_columns(cfg)?,

@@ -35,9 +35,11 @@ mod decode;
 pub use decode::step_state;
 
 use crate::def::{FlowDef, Map};
+use crate::family::{Build, Family, NodeFamily, ReadFields, Runs};
 use crate::nodes::{
     only, req_s, s, truthy, ConfigError, Inject, Io, Msg, Node, Out, PortType, Ports,
 };
+use crate::trigger::{Fires, RunEnd};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -134,6 +136,43 @@ wyrm_core::name_enum! {
         Step => "step",
         StepReport => "step_report",
         Run => "run",
+    }
+}
+
+pub(crate) const FAMILY: Family = Family::new::<Block>();
+
+impl NodeFamily for Block {
+    fn of(ty: &str) -> Option<Self> {
+        Self::from_name(ty)
+    }
+    fn fixed(self) -> Ports {
+        fixed(self)
+    }
+    fn ports(self, cfg: &Map) -> Result<Ports, ConfigError> {
+        ports(self, cfg)
+    }
+    fn check_script(self, _cfg: &Map) -> Result<(), ConfigError> {
+        Ok(())
+    }
+    fn build(self, b: &Build<'_>) -> Result<Box<dyn Node>, ConfigError> {
+        build(self, b.id, b.cfg)
+    }
+    fn fires(self) -> Fires {
+        const STEP: Fires = Fires::on(&[], &[StepOutput::Changed.name()]);
+        match self {
+            // the state inputs of a step are no trigger ports: they have a rule of their own
+            // (the function `fires` below)
+            Block::Step => STEP,
+            Block::StepReport => Fires::NONE,
+            Block::Run => Fires::waits(&["start"], RunEnd::NAMES),
+        }
+    }
+    fn reads(self) -> ReadFields {
+        &[]
+    }
+    /// `run` starts by its port alone (`~act/trigger {node, port: "start"}`).
+    fn runs(self) -> Option<Runs> {
+        None
     }
 }
 
@@ -447,18 +486,8 @@ pub fn cycle_links(def: &FlowDef) -> Vec<(String, String)> {
     links
 }
 
-/// [`ports`] of a progress block type; `None` for any other type.
-pub(crate) fn ports_of(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
-    Block::from_name(ty).map(|_| ports(ty, cfg))
-}
-
-/// The ports of a progress block type ([`crate::nodes::fixed_ports`]): no config changes them.
-/// `None` for any other type.
-pub(crate) fn fixed(ty: &str) -> Option<Ports> {
-    Block::from_name(ty).map(fixed_of)
-}
-
-fn fixed_of(block: Block) -> Ports {
+/// The ports of a progress block ([`crate::nodes::fixed_ports`]): no config changes them.
+fn fixed(block: Block) -> Ports {
     let inputs = || -> Vec<(&str, PortType)> {
         StepInput::NAMES
             .iter()
@@ -487,8 +516,7 @@ fn fixed_of(block: Block) -> Ports {
 
 /// Ports and config check of `step`, `step_report` and `run` (compiler step 3). The names are
 /// checked at step 7c ([`check`]).
-pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
-    let block = Block::from_name(ty).ok_or_else(|| ConfigError::UnknownType(ty.to_owned()))?;
+fn ports(block: Block, cfg: &Map) -> Result<Ports, ConfigError> {
     match block {
         Block::Step => {
             only(cfg, StepParam::NAMES)?;
@@ -507,13 +535,12 @@ pub(crate) fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
             s(cfg, "pipeline")?;
         }
     }
-    Ok(fixed_of(block))
+    Ok(fixed(block))
 }
 
 /// A node of `step`, `step_report` or `run` (config checked by [`ports`]).
-pub(crate) fn build(ty: &str, id: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
-    ports(ty, cfg)?;
-    let block = Block::from_name(ty).ok_or_else(|| ConfigError::UnknownType(ty.to_owned()))?;
+fn build(block: Block, id: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
+    ports(block, cfg)?;
     Ok(match block {
         Block::Step => Box::new(Reporting {
             node: id.to_owned(),

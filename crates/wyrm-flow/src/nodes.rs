@@ -12,9 +12,11 @@
 
 use crate::artifacts::Artifacts;
 use crate::def::Map;
+use crate::family::{ask, runs, Build, Family, NodeFamily, ReadFields, Runs};
 use crate::modes::{QualityMode, Reset, Trigger, WindowFn, WindowKind};
 pub use crate::payload::Payload;
 use crate::script;
+use crate::trigger::Fires;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -386,9 +388,9 @@ impl PublishCfg {
 // ---------- the node types of this module and their parameters ----------
 
 wyrm_core::name_enum! {
-    /// The node types this module checks and builds itself (the others are blocks, progress
-    /// steps, `repeat`, `map` and the table editors, each in its module).
-    pub enum Core as "node type" without codec {
+    /// The node types this module checks and builds itself: the sources, the operators,
+    /// `publish` and `wasm` (each other family is in its module, [`crate::family`]).
+    enum Core as "node type" without codec {
         Subscribe => "subscribe",
         Liveliness => "liveliness",
         Timer => "timer",
@@ -401,28 +403,52 @@ wyrm_core::name_enum! {
         Delay => "delay",
         Filter => "filter",
         Publish => "publish",
-        Invoke => "invoke",
-        Set => "set",
-        LoadValue => "load_value",
-        ListChildren => "list_children",
-        LoadHistory => "load_history",
-        GetNode => "get_node",
         Wasm => "wasm",
     }
 }
 
-impl Core {
-    /// The action block: it sends a command.
-    pub const fn is_command(self) -> bool {
-        matches!(self, Self::Invoke | Self::Set)
-    }
+pub(crate) const FAMILY: Family = Family::new::<Core>();
 
-    /// A reader: it reads on a trigger.
-    pub const fn is_reader(self) -> bool {
-        matches!(
-            self,
-            Self::LoadValue | Self::ListChildren | Self::LoadHistory | Self::GetNode
-        )
+impl NodeFamily for Core {
+    fn of(ty: &str) -> Option<Self> {
+        Self::from_name(ty)
+    }
+    fn fixed(self) -> Ports {
+        core_fixed(self)
+    }
+    fn ports(self, cfg: &Map) -> Result<Ports, ConfigError> {
+        core_ports(self, cfg)
+    }
+    fn check_script(self, cfg: &Map) -> Result<(), ConfigError> {
+        core_script(self, cfg)
+    }
+    fn build(self, b: &Build<'_>) -> Result<Box<dyn Node>, ConfigError> {
+        core_build(self, b)
+    }
+    /// `latch.reset` is a level, not a trigger port (ADR 0077 §2).
+    fn fires(self) -> Fires {
+        Fires::NONE
+    }
+    fn reads(self) -> ReadFields {
+        match self {
+            Core::Subscribe | Core::Liveliness => &[("key", "key_scope")],
+            Core::Timer
+            | Core::Const
+            | Core::Expression
+            | Core::Scale
+            | Core::Deadband
+            | Core::Window
+            | Core::Latch
+            | Core::Delay
+            | Core::Filter
+            | Core::Publish
+            | Core::Wasm => &[],
+        }
+    }
+    /// A source reads by itself, so a trigger runs none; `publish` writes the flow's own node
+    /// and is no command.
+    fn runs(self) -> Option<Runs> {
+        None
     }
 }
 
@@ -632,19 +658,7 @@ pub fn max_samples(cfg: &Map) -> Result<u64, ConfigError> {
 /// The key a command sink acts on (`<path>/~act/<action>`, `<path>/~set`),
 /// relative or absolute as written; `None` for other node types.
 pub fn command_target(ty: &str, cfg: &Map) -> Option<String> {
-    let mut r = Record::of(cfg.clone());
-    let path = text_of(r.present("path")?)?;
-    let path = path.trim_end_matches('/');
-    match ty {
-        "invoke" => Some(format!("{path}/~act/{}", text_of(r.present("action")?)?)),
-        "set" => Some(format!("{path}/~set")),
-        _ => None,
-    }
-}
-
-/// `v` as a text; `None` for any other value.
-fn text_of(v: Value) -> Option<String> {
-    item::<String>("", v).ok()
+    crate::commands::Kind::from_name(ty)?.target(cfg)
 }
 
 /// `const.value` as it is there, `null` too.
@@ -656,13 +670,7 @@ fn const_value(cfg: &Map) -> Option<Value> {
 /// scope: `(field, scope)`. The field is a config key and the port `in.<field>`; a value from
 /// the port is read only inside the scope (ADR 0040 §1, [`crate::scope`]).
 pub fn read_fields(ty: &str) -> &'static [(&'static str, &'static str)] {
-    match ty {
-        "subscribe" | "liveliness" | "load_value" | "load_history" | "get_node" => {
-            &[("key", "key_scope")]
-        }
-        "list_children" => &[("path", "path_scope")],
-        _ => &[],
-    }
+    ask(|f| (f.reads)(ty)).unwrap_or_default()
 }
 
 /// Config check of a read field: the key is a text, the scope is a text, and one of them is
@@ -716,18 +724,10 @@ impl Live {
 /// Ports and config validation of a node type (compiler step 3), with the echo outputs of its
 /// fields (ADR 0038 §1).
 pub fn ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
-    let mut p = declared_ports(ty, cfg)?;
+    let mut p = ask(|f| (f.ports)(ty, cfg))
+        .unwrap_or_else(|| Err(ConfigError::UnknownType(ty.to_owned())))?;
     p.echoes = crate::catalog::echoes(ty, &p);
     Ok(p)
-}
-
-/// The ports of a type that its own module declares (blocks, progress steps, `repeat`).
-fn module_ports(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
-    crate::blocks::ports(ty, cfg)
-        .or_else(|| crate::progress::ports_of(ty, cfg))
-        .or_else(|| crate::repeat::ports_of(ty, cfg))
-        .or_else(|| crate::repeat::map::ports_of(ty, cfg))
-        .or_else(|| crate::edits::ports_of(ty, cfg))
 }
 
 /// The ports a node of type `ty` has whatever its config says, with their types: the one
@@ -735,12 +735,7 @@ fn module_ports(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
 /// parameter names (`inputs`, `args`, `cells`, …); the catalog lists it
 /// ([`crate::catalog::NodeType::fixed`]). `None`: no such type.
 pub fn fixed_ports(ty: &str) -> Option<Ports> {
-    crate::blocks::fixed_ports(ty)
-        .or_else(|| crate::progress::fixed(ty))
-        .or_else(|| crate::repeat::fixed(ty))
-        .or_else(|| crate::repeat::map::fixed(ty))
-        .or_else(|| crate::edits::fixed(ty))
-        .or_else(|| Core::from_name(ty).map(core_fixed))
+    ask(|f| (f.fixed)(ty))
 }
 
 /// [`fixed_ports`] of a type of this module.
@@ -774,22 +769,13 @@ fn core_fixed(core: Core) -> Ports {
         Core::Delay => Ports::new(&[("in", Any), ("in.ms", Number)], &[("out", Any)]),
         Core::Filter => Ports::new(&[("in", Any)], &[("out", Any)]),
         Core::Publish => Ports::new(&[("in", Any)], &[]),
-        Core::Invoke | Core::Set => crate::commands::fixed(core),
-        Core::LoadValue | Core::ListChildren | Core::LoadHistory | Core::GetNode => {
-            crate::readers::fixed(core.name())
-        }
         // every port of a component is named by `inputs` and `outputs`
         Core::Wasm => Ports::default(),
     }
 }
 
-fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
-    if let Some(r) = module_ports(ty, cfg) {
-        return r;
-    }
-    let Some(core) = Core::from_name(ty) else {
-        return Err(ConfigError::UnknownType(ty.to_owned()));
-    };
+/// Config check and ports of a type of this module.
+fn core_ports(core: Core, cfg: &Map) -> Result<Ports, ConfigError> {
     let mut p = core_fixed(core);
     match core {
         Core::Subscribe | Core::Liveliness => {
@@ -855,10 +841,6 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
         Core::Publish => {
             PublishCfg::of(cfg)?;
         }
-        Core::Invoke | Core::Set => return crate::commands::ports(core, cfg),
-        Core::LoadValue | Core::ListChildren | Core::LoadHistory | Core::GetNode => {
-            return crate::readers::ports(ty, cfg);
-        }
         Core::Wasm => {
             let w = WasmCfg::parse(cfg)?;
             let any = |names: Vec<String>| names.into_iter().map(|n| (n, PortType::Any));
@@ -869,12 +851,18 @@ fn declared_ports(ty: &str, cfg: &Map) -> Result<Ports, ConfigError> {
     Ok(p)
 }
 
-/// Compiler step 6: rhai compiles with only the declared names.
+/// Compiler step 6: rhai compiles with only the declared names. A name that is no type has no
+/// script (step 3 refused it).
 pub fn check_script(ty: &str, cfg: &Map) -> Result<(), ConfigError> {
+    ask(|f| (f.check_script)(ty, cfg)).unwrap_or(Ok(()))
+}
+
+/// [`check_script`] of a type of this module.
+fn core_script(core: Core, cfg: &Map) -> Result<(), ConfigError> {
     // an engine only for the types that have a script: one per node of a 1000-node
     // definition was most of its compile time (ADR 0040 §3)
-    match Core::from_name(ty) {
-        Some(Core::Expression) => {
+    match core {
+        Core::Expression => {
             let e = script::engine();
             let n = names(cfg)?;
             let refs: Vec<&str> = n.iter().map(String::as_str).collect();
@@ -882,35 +870,33 @@ pub fn check_script(ty: &str, cfg: &Map) -> Result<(), ConfigError> {
                 .map(|_| ())
                 .map_err(ConfigError::Expr)
         }
-        Some(Core::Filter) => filter_script(&script::engine(), &req_s(cfg, "expr")?)
+        Core::Filter => filter_script(&script::engine(), &req_s(cfg, "expr")?)
             .map(|_| ())
             .map_err(ConfigError::Expr),
-        _ => {
-            // the per-row scripts of the table blocks (ADR 0044 §2) compile with the block
-            crate::edits::check_script(ty, cfg)?;
-            crate::blocks::check_scripts(ty, cfg)
-        }
+        _ => Ok(()),
     }
 }
 
 /// Whether a node of type `ty` runs on `dataflows/<id>/~act/trigger {node}` (ADR 0040 §2;
 /// the table editors since ADR 0077 §1).
 pub fn triggerable(ty: &str) -> bool {
-    Core::from_name(ty).is_some_and(|c| c.is_command() || c.is_reader())
-        || crate::edits::is_editor(ty)
+    runs(ty).is_some()
 }
 
 /// Whether a node of type `ty` is a reader: `~act/trigger` asks the caller to read what it
 /// reads, not to hold a command's level (ADR 0044 §4).
 pub fn is_reader(ty: &str) -> bool {
-    Core::from_name(ty).is_some_and(Core::is_reader)
+    runs(ty) == Some(Runs::Read)
+}
+
+/// Whether a node of type `ty` is an action block: it sends commands.
+pub(crate) fn is_command(ty: &str) -> bool {
+    runs(ty) == Some(Runs::Command)
 }
 
 /// Minimum flow permission a node needs (compiler step 7).
 pub fn needs_perm(ty: &str) -> Option<Perm> {
-    Core::from_name(ty)
-        .is_some_and(Core::is_command)
-        .then_some(Perm::Write)
+    is_command(ty).then_some(Perm::Write)
 }
 
 // ---------- runtime interface ----------
@@ -1671,28 +1657,6 @@ impl Node for Capture {
     }
 }
 
-/// The capture node of a `publish` in a preview; `None` for every other type.
-fn capture(
-    ty: &str,
-    id: &str,
-    cfg: &Map,
-    sb: &Sandbox,
-) -> Result<Option<Box<dyn Node>>, ConfigError> {
-    if ty != "publish" {
-        return Ok(None);
-    }
-    Ok(Some(Box::new(Capture {
-        node: id.to_owned(),
-        key: format!(
-            "wy/{}/dataflows/{}/nodes/{}",
-            sb.site,
-            sb.flow,
-            PublishCfg::of(cfg)?.node
-        ),
-        probe: sb.probe.clone(),
-    })))
-}
-
 /// Build a node of a deployed flow (config already checked by [`ports`]).
 pub fn build(ty: &str, flow: &str, id: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
     build_with(ty, flow, id, cfg, None, &Mode::Live)
@@ -1708,27 +1672,36 @@ pub fn build_with(
     artifacts: Option<&Artifacts>,
     mode: &Mode,
 ) -> Result<Box<dyn Node>, ConfigError> {
-    if let Mode::Preview(sb) = mode {
-        if let Some(c) = capture(ty, id, cfg, sb)? {
-            return Ok(c);
-        }
-    }
-    if let Some(b) = crate::blocks::build(ty, flow, id, cfg) {
-        return b;
-    }
-    if let Some(e) = crate::edits::build(ty, id, cfg) {
-        return e;
-    }
+    let b = Build {
+        flow,
+        id,
+        cfg,
+        artifacts,
+        mode,
+    };
+    ask(|f| (f.build)(ty, &b)).unwrap_or_else(|| {
+        Err(ConfigError::UnknownNodeType {
+            id: id.to_owned(),
+            ty: ty.to_owned(),
+        })
+    })
+}
+
+/// [`build_with`] of a type of this module.
+fn core_build(core: Core, b: &Build<'_>) -> Result<Box<dyn Node>, ConfigError> {
+    let cfg = b.cfg;
     let num = |k: &str, d: f64| f(cfg, k).map(|x| x.unwrap_or(d));
-    Ok(match ty {
-        "subscribe" | "liveliness" => Box::new(crate::sources::Source::new(ty, cfg)),
-        "timer" => Box::new(Timer {
+    Ok(match core {
+        Core::Subscribe | Core::Liveliness => {
+            Box::new(crate::sources::Source::new(core.name(), cfg))
+        }
+        Core::Timer => Box::new(Timer {
             period: Duration::from_secs_f64(num("period_ms", 1000.0)? / 1000.0),
             n: 0,
             live: Live::new("timer", cfg),
         }),
-        "const" => Box::new(Const(const_value(cfg).unwrap_or(Value::Null))),
-        "expression" => {
+        Core::Const => Box::new(Const(const_value(cfg).unwrap_or(Value::Null))),
+        Core::Expression => {
             let inputs = names(cfg)?;
             let engine = script::engine();
             let refs: Vec<&str> = inputs.iter().map(String::as_str).collect();
@@ -1746,20 +1719,20 @@ pub fn build_with(
                 errors: 0,
             })
         }
-        "scale" => Box::new(Scale {
+        Core::Scale => Box::new(Scale {
             k: num("k", 1.0)?,
             b: num("b", 0.0)?,
             range: Scale::range_from(cfg),
             params: crate::catalog::effective_params("scale", cfg),
             rev: 0,
         }),
-        "deadband" => Box::new(Deadband {
+        Core::Deadband => Box::new(Deadband {
             abs: f(cfg, "abs")?,
             pct: f(cfg, "pct")?,
             last: None,
             live: Live::new("deadband", cfg),
         }),
-        "window" => Box::new(Window {
+        Core::Window => Box::new(Window {
             tumbling: pick_of(cfg, "kind", WindowKind::Tumbling)? == WindowKind::Tumbling,
             size_us: (num("size_s", 60.0)? * 1e6) as u64,
             func: pick_of(cfg, "fn", WindowFn::Avg)?,
@@ -1768,40 +1741,40 @@ pub fn build_with(
             start: None,
             live: Live::new("window", cfg),
         }),
-        "latch" => Box::new(Latch {
+        Core::Latch => Box::new(Latch {
             auto: pick_of(cfg, "reset", Reset::Manual)? == Reset::Auto,
             on: false,
         }),
-        "delay" => Box::new(Delay {
+        Core::Delay => Box::new(Delay {
             us: (num("ms", 0.0)? * 1000.0) as u64,
             queue: VecDeque::new(),
             live: Live::new("delay", cfg),
         }),
-        "filter" => {
+        Core::Filter => {
             let engine = script::engine();
             let (ast, vars) = filter_script(&engine, &req_s(cfg, "expr")?)?;
             Box::new(Filter { engine, ast, vars })
         }
-        "publish" => Box::new(Publish {
-            path: format!("{flow}/nodes/{}", PublishCfg::of(cfg)?.node),
-            tx: None,
-        }),
-        "invoke" | "set" => crate::commands::build(ty, id, cfg, mode)?,
-        "load_value" | "list_children" | "load_history" | "get_node" => {
-            crate::readers::build(ty, cfg)?
-        }
-        "step" | "step_report" | "run" => crate::progress::build(ty, id, cfg)?,
-        crate::repeat::TYPE => crate::repeat::build(id, cfg)?,
-        crate::repeat::map::TYPE => crate::repeat::map::build(cfg)?,
-        "wasm" => {
-            let store = artifacts.ok_or(ConfigError::NoArtifactStore)?;
+        // a preview's only reports what it would publish
+        Core::Publish => match b.mode {
+            Mode::Live => Box::new(Publish {
+                path: format!("{}/nodes/{}", b.flow, PublishCfg::of(cfg)?.node),
+                tx: None,
+            }),
+            Mode::Preview(sb) => Box::new(Capture {
+                node: b.id.to_owned(),
+                key: format!(
+                    "wy/{}/dataflows/{}/nodes/{}",
+                    sb.site,
+                    sb.flow,
+                    PublishCfg::of(cfg)?.node
+                ),
+                probe: sb.probe.clone(),
+            }),
+        },
+        Core::Wasm => {
+            let store = b.artifacts.ok_or(ConfigError::NoArtifactStore)?;
             Box::new(Wasm::new(WasmCfg::parse(cfg)?, store)?)
-        }
-        other => {
-            return Err(ConfigError::UnknownNodeType {
-                id: id.to_owned(),
-                ty: other.to_owned(),
-            })
         }
     })
 }

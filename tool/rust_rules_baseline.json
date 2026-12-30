@@ -13,7 +13,6 @@
     "crates/wyrm-admin/src/logs.rs": 1,
     "crates/wyrm-admin/src/supervisor.rs": 1,
     "crates/wyrm-core/src/meta.rs": 1,
-    "crates/wyrm-flow/src/readers.rs": 1,
     "crates/wyrm-link-sdk-derive/src/lib.rs": 1,
     "tools/wyr/src/main.rs": 1
   },

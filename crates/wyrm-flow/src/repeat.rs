@@ -30,14 +30,50 @@ pub mod map;
 
 use crate::blocks::table::Table;
 use crate::def::Map;
+use crate::family::{Build, Family, NodeFamily, ReadFields, Runs};
 use crate::nodes::{only, req_s, s, ConfigError, Io, Msg, Node, Out, PortType, Ports};
 use crate::runtime::{Instance, Refused, RepeatHost};
+use crate::trigger::Fires;
 use std::collections::{BTreeMap, HashMap};
 use tracing::{debug, warn};
 use wyrm_core::{Quality, Value};
 
 /// The node type.
 pub const TYPE: &str = "repeat";
+
+/// The family of the one type [`TYPE`].
+#[derive(Clone, Copy)]
+struct Type;
+
+pub(crate) const FAMILY: Family = Family::new::<Type>();
+
+impl NodeFamily for Type {
+    fn of(ty: &str) -> Option<Self> {
+        (ty == TYPE).then_some(Self)
+    }
+    fn fixed(self) -> Ports {
+        fixed_ports()
+    }
+    fn ports(self, cfg: &Map) -> Result<Ports, ConfigError> {
+        ports(cfg)
+    }
+    fn check_script(self, _cfg: &Map) -> Result<(), ConfigError> {
+        Ok(())
+    }
+    fn build(self, b: &Build<'_>) -> Result<Box<dyn Node>, ConfigError> {
+        build(b.id, b.cfg)
+    }
+    fn fires(self) -> Fires {
+        Fires::NONE
+    }
+    fn reads(self) -> ReadFields {
+        &[]
+    }
+    fn runs(self) -> Option<Runs> {
+        None
+    }
+}
+
 /// The longest label, in characters: a longer one is cut (a label is no identity).
 pub const MAX_LABEL: usize = 128;
 /// The column of `out` that holds an instance's row number.
@@ -120,14 +156,9 @@ pub(crate) fn shared_inputs(
         .map(|i| (shared_port(i), PortType::Any))
 }
 
-/// The ports of `ty` when it is `repeat`.
-pub(crate) fn ports_of(ty: &str, cfg: &Map) -> Option<Result<Ports, ConfigError>> {
-    (ty == TYPE).then(|| ports(cfg))
-}
-
 /// Ports and config check (compiler step 3). The shared inputs (`shared.<input>`) are added by
 /// the compiler, which knows the block.
-pub(crate) fn ports(cfg: &Map) -> Result<Ports, ConfigError> {
+fn ports(cfg: &Map) -> Result<Ports, ConfigError> {
     only(cfg, RepeatParam::NAMES)?;
     req_s(cfg, RepeatParam::Block.name())?;
     s(cfg, RepeatParam::Key.name())?;
@@ -136,11 +167,7 @@ pub(crate) fn ports(cfg: &Map) -> Result<Ports, ConfigError> {
     Ok(fixed_ports())
 }
 
-/// The ports of `ty` when it is `repeat` ([`crate::nodes::fixed_ports`]).
-pub(crate) fn fixed(ty: &str) -> Option<Ports> {
-    (ty == TYPE).then(fixed_ports)
-}
-
+/// The ports no config changes ([`crate::nodes::fixed_ports`]).
 fn fixed_ports() -> Ports {
     Ports::new(
         &[("in", PortType::Any)],
@@ -152,7 +179,7 @@ fn fixed_ports() -> Ports {
 }
 
 /// A node of `repeat` (config checked by [`ports`]).
-pub(crate) fn build(id: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
+fn build(id: &str, cfg: &Map) -> Result<Box<dyn Node>, ConfigError> {
     ports(cfg)?;
     Ok(Box::new(Repeat {
         node: id.to_owned(),
