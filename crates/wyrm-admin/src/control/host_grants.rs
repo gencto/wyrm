@@ -247,7 +247,8 @@ impl Control {
             let old = replaced.held(d);
             for host in may_reach(d, restored, &drivers) {
                 for ask in self.new_reach(&host, &d.params, old) {
-                    if !more.contains(&ask) {
+                    // by what is shown: two spellings of a path are one `PathBuf`
+                    if !more.iter().any(|m| m.words() == ask.words()) {
                         more.push(ask);
                     }
                 }
