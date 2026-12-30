@@ -463,6 +463,12 @@ such nodes, update with `auto_rollback_s: 0` and read the report.
    `result: rolled_back`, `reason` (`rolled back by <who>`) and its counts.
    Nothing is kept after a rollback: `previous` is empty.
 
+A driver component names the params of a connection that are addresses
+(ADR 0086). When the kept version names others than the present one, or has
+other defaults for them, Roll back shows them and changes nothing until it is
+asked again with `accept: true`: a text that is entered there now becomes an
+address the link may send to.
+
 During the health check, Roll back stops the check, which then rolls back
 (`reason: stopped by <who>`).
 

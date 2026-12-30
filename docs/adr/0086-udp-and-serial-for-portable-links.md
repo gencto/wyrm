@@ -1097,9 +1097,10 @@ cases take about ten minutes; `--only memory` and `--runs 1` make it shorter.
 |---|---|---|
 | No import without a grant, refused at the install and at the load (the order for this step) | `tcp`, `serial` and an unknown import are refused at both. A component that imports `udp` with no `udp:` entry in its manifest installs with a note, as step 1 has it for apps. It reaches nothing until a person enters an address | The grant of a driver is the address in the connection, which nobody has entered at the install. A refusal would refuse every SNMP package. The check is at each bind, send and receive |
 | An address that a person enters is the grant | Also asked: who entered it. An address that came with an import, of a file or of what the component's own `convert` returned, is no grant until somebody enters the params with ▸ Edit, or `net` lists it. The framework keeps the mark `imported` in the stored connection | Else a component could write the address itself |
-| The install, import and restore show the network list | They show the addresses in connections too (`EmbeddedHost::typed_addresses`, by the function that the running link uses). When the component is not loaded in this broker, nobody knows which params are addresses: then each connection that differs is asked for by its name | A restore that changes only the `host` of a connection opens a new address |
-| The install result lists the marked fields | Yes, with the defaults of the address and of its port. An update asks when the new version marks others or has other defaults | |
-| An address equal to its default grants nothing | The same, and the stored tree leaves it out, as every text of a connection that is a default. The next version fills in its own | "Equal to the default" is true for one version only. So a text that nobody changed follows the default of a new version of the component; in a native link only an address does |
+| The install, import and restore show the network list | An install names the marked params and their defaults. A restore, and an import of a link, list the addresses that the params of the link hold (`EmbeddedHost::typed_addresses`, by the function that the running link uses). When the component is not loaded in this broker, nobody knows which params are addresses: then each connection that differs is asked for by its name | A restore that changes only the `host` of a connection opens a new address |
+| The install result lists the marked fields | Yes, with the defaults of the address and of its port. An update asks when the new version marks others or has other defaults. A rollback asks in the same way for the kept version (`rollback {accept}`). The rollback of the health check has nobody to ask: it goes on when the data of every link comes back from its restore point, else the links stay on the new version | A text that was entered under one version may be an address for the other |
+| `describe` is a pure call | Also: until the first other call the clocks stand at 0 and random bytes are 0 | The marks that a person was told of at the install are then those of the link that runs, without a record of them that has to be kept and compared |
+| An address equal to its default grants nothing | The same, and the stored tree leaves it out, as every text of a connection that is a default, the names of a choice too. The next version fills in its own | "Equal to the default" is true for one version only. So a text that nobody changed follows the default of a new version of the component; in a native link only an address does |
 | A connection or a device | Marks only on a connection. `describe` with one on a device is refused | A socket belongs to a connection. A bus with one address for each device needs more |
 | `prefer: wasm` for 64-bit hosts only | `prefer` is one word for all hosts and says which package a link gets when nobody names one. SNMP says `process` | No protocol prefers the component yet |
 | `wasm_lacks`, the kinds that only the process form has | Not built | SNMP lacks none. The first protocol with a server kind needs it |
@@ -1109,13 +1110,17 @@ cases take about ten minutes; `--only memory` and `--runs 1` make it shorter.
 **The other package.** `use_package {package, accept?}` stops the link, puts it on the other form and
 starts it. Its id, tree, sealed passwords and grants stay. It asks for what the package wants and the
 link has not got, unless `accept` is set. On the way back to the process the params of the component go
-(`net`, `memory_mb`, `call_ms`). While it moves the link it holds the claim of the
-package, so no update or removal of that package runs beside it. Only two packages that `links/official.json` names for one link are forms
+(`net`, `memory_mb`, `call_ms`), and it always asks: a process has no `net` list and may send to any
+address, also to one that came with an import. It holds the claims of the link and of both packages
+before it reads what the link is, so no edit, start, update or removal runs beside it. From the stop
+to the start it is one task, which goes on when the time of the action ends. The package and the params
+change in one record of the registry. When the move is refused after the stop, the link starts again
+on what it was on, and the same action can be repeated. Only two packages that `links/official.json` names for one link are forms
 of one driver. A link of `wyrmd.json5` whose driver is `pkg:<name>` is refused, because the file wins at
 the next start.
 
 **Bounds.** 4 sockets for a connection, 4 groups for a socket, a datagram of 65 507 bytes, 4 names being
-resolved at once for a link, 64 handles in one wait. The engine refuses the arguments of one import above 4 MiB and 64 KiB
+resolved at once for a connection, 64 handles in one wait. The engine refuses the arguments of one import above 4 MiB and 64 KiB
 before it copies them (as in step 2); these smaller bounds are checked on the copy, before it is used. A wait
 ends with the call, so no call of the guest outlives its operation. `describe`, `check` and `convert` have no
 sockets. Each opening of a connection has a new table of sockets, so what was granted before an edit is
@@ -1125,8 +1130,8 @@ link counts it.
 **Waiting.** The thread of a connection waits with `poll(2)` on its sockets and on one more descriptor,
 which a cut writes to. No thread stands between the network and the component.
 
-**What breaks.** Nothing that is installed. A driver component of step 2 may have no param named
-`imported`. `prefer` and `wasm_min_broker` are in the list that
+**What breaks.** Nothing that is installed. A connection of a driver component may have no param named
+`imported` or `kind`. `prefer` and `wasm_min_broker` are in the list that
 is compiled into a broker; the published index has the field `min_broker` as before, now with the value of the form.
 
 ### What was measured in step 3
