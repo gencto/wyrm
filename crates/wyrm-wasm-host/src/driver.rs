@@ -1219,7 +1219,8 @@ mod tests {
         std::thread::sleep(Duration::from_millis(8));
         let left = c.go_on().unwrap();
         assert!(left <= full - Duration::from_millis(8), "{left:?}");
-        std::thread::sleep(full);
+        // less than the whole time: over only because the first wait counts too
+        std::thread::sleep(full - Duration::from_millis(4));
         assert!(c.go_on().is_err());
     }
 

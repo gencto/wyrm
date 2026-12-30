@@ -1404,7 +1404,10 @@ pub(super) fn missing_rights(
     (grants, net)
 }
 
-/// What a link gets with `grants`, `net` and `host`, as it was asked ([`rights_asked`]).
+/// What a link gets with `grants`, `net` and `host`, as it was asked ([`rights_asked`]). No serial
+/// port of a component is here, nor in [`Accepted::gives`]: an update, `use_package` and a restore
+/// rely on the list of asks alone for these, because they grant no new path. A step that writes a
+/// path must add it here.
 pub(super) fn as_asks(
     grants: &[LinkGrant],
     net: &[String],
