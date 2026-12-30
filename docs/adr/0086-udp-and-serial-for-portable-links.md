@@ -1,7 +1,8 @@
 # ADR 0086: UDP and serial ports for portable links, and drivers as components
 
-- Status: accepted 2026-12-28; steps 1 to 3 are built ("Step 1 as built", "Step 2 as built",
-  "Step 3 as built") and the cache of compiled code ("Compiled-code cache as built"), steps 4 to 8 are not
+- Status: accepted 2026-12-28; steps 1 to 4 are built ("Step 1 as built", "Step 2 as built",
+  "Step 3 as built", "Step 4 as built") and the cache of compiled code ("Compiled-code cache as built"),
+  steps 5 to 8 are not
 - Asked by: the owner, after ADR 0083 made every link a package
 - Touches: ADR 0004 (driver framework), 0010 and 0012 (WASM host, `net`; 0012 and 0023 left UDP and
   serial out as "another explicit import"), 0023 and 0030 (portable
@@ -9,7 +10,7 @@
 
 **How to read the evidence.** Line numbers are of main `1d947bf8`, from before ADR 0084 moved the
 package code to `crates/wyrm-packages`. "Measured" means counted or read in the code or in a document
-of the repository. "Estimate" and "assumption" are marked. Outside steps 1 to 3 nothing was compiled:
+of the repository. "Estimate" and "assumption" are marked. Outside steps 1 to 4 nothing was compiled:
 every statement that other code will build for wasm32 is an assumption until its step proves it.
 Code lines are lines without comments, blank lines, unit tests and simulators.
 
@@ -1124,7 +1125,7 @@ cases take about ten minutes; `--only memory` and `--runs 1` make it shorter.
 | An address equal to its default grants nothing | The same, and the stored tree leaves it out, as every text of a connection that is a default, the names of a choice too. The next version fills in its own | "Equal to the default" is true for one version only. So a text that nobody changed follows the default of a new version of the component; in a native link only an address does |
 | A connection or a device | Marks only on a connection. `describe` with one on a device is refused | A socket belongs to a connection. A bus with one address for each device needs more |
 | `prefer: wasm` for 64-bit hosts only | `prefer` is one word for all hosts and says which package a link gets when nobody names one. SNMP says `process` | No protocol prefers the component yet |
-| `wasm_lacks`, the kinds that only the process form has | Not built | SNMP lacks none. The first protocol with a server kind needs it |
+| `wasm_lacks`, the kinds that only the process form has | Not built (step 4 did) | SNMP lacks none |
 | `wyr link pack` and default features | `[package.metadata.wyrm-link.wasm]` with `name` and `default-features = false` in the crate's `Cargo.toml` | The open point of step 2 |
 | The two forms behave alike | One difference: ICMP "port unreachable" is not told to a component. A dead agent is a silent one there | The host cannot say to whom the error belongs without telling of addresses outside the grant |
 
@@ -1295,6 +1296,60 @@ requests a second, and 102 from the other forms.
 | No poll missed | **Holds**: the same requests in the three forms |
 
 The ARMv7 figures confirm the decision that ARMv7 boards keep the process package.
+
+## Step 4 as built
+
+`links/mbus` in both forms from one source, on a serial line: the process package `mbus` and the component
+package `mbus-wasm`. The process form is still the one that a link gets. The worlds, the interfaces and the trait `Driver` did not
+change: `wyrm:driver@0.1.0` had `wyrm:io/serial` from the start, and until now the host refused it.
+
+- `crates/wyrm-link-portable/src/io/direct.rs`: `DirectPort`, a serial port that is read and written on the thread
+  of the connection, with the cut of the call as one more descriptor to wait for. An app's port keeps its reading task.
+- `links/wasm/src/driver/net.rs`: the grant. A connection has one port, whose path a person entered.
+- `crates/wyrm-link-io`: `SerialPort` in both forms (feature `serial`). It is tokio's `AsyncRead` and `AsyncWrite`,
+  so the bus of the driver did not change.
+- `#[param(reach = "serial")]` on a param of a connection, and `export_driver!(MbusDriver, serial)`.
+- `wyrm_link_api::serial::device_of`: the one rule for a device path, before and after symbolic links. The host asks it for
+  a component, the portable runtime for an app and `wyrm-link-io` for a native driver.
+- `[package.metadata.wyrm-link.wasm]` takes `capabilities`, because the process of a driver has none.
+- `links/official.json`: `mbus` has the form `wasm` (`mbus-wasm`), `prefer: process` and `wasm_lacks:
+  ["tcp_connection"]`.
+
+**Where it differs from the design above, and why:**
+
+| Design | Built | Why |
+|---|---|---|
+| The RS-485 code of M-Bus moves to the host | The turn of RTS and its two delays are the host's for a component. The echo stays with the driver, in both forms. The native form keeps its own code for RTS | The driver tells an adapter without an echo from a second sender on the line, and says so. The host drops a whole echo and keeps a part, without a word. A native driver has no host |
+| The end of a frame by silence is the host's (`gap-us`) | M-Bus does not use it: it reads what came and looks at the length that the frame has | The ADR asks a driver that can compute the length to do so. It costs a wake of the guest for each piece that the adapter delivers |
+| Tests over TCP with a loopback entry | TCP in the native form only | A component gets `wyrm:io/tcp` with step 5 |
+| `wasm_lacks` is shown by Studio before an install | The index puts it into the description of the component, which Studio and the catalogue of the broker show already. There is no field of its own in the index | No change of Studio for one sentence |
+| A connection of a kind that the component lacks is kept with a configuration error | Yes. The crate says it: the kind is in the component too, with its params, and refuses itself. `describe` needs no list of lacking kinds | The params of the stored tree are then checked and shown as in the native form |
+| A grant is an entry of `serial` or an address that a person enters | The path in the connection is the grant. Equal to the default, or come with an import, it opens nothing until somebody enters it with ▸ Edit. An entry `<name>=<path>` of the link's `serial` with exactly that path stands for the edit | The rules of an address in step 3. A component could else write the path itself, in a default or in `convert` |
+| A fixed tick of 10 ms ends a guest's time | The thread sleeps until the first deadline of a store and raises the epoch then (`wyrm-wasm-host/src/deadline.rs`), for every world | The tick alone cost 1.2 ms per second in a broker with one component, half of what an M-Bus line costs in all |
+
+**What a person is asked.** The number of ports of the package at an install and when an update raises it, as for an app.
+New: the install says which params of a connection hold a port, and an update and a rollback ask when the version marks others. A link backup and a
+broker restore list the ports in the connections of a driver component, or the names of the connections when nobody
+here can tell what they hold. The last is asked for packages that want serial ports. `use_package` asks as an
+update to the other package does: for the component its number of ports and the marked params, for the process
+the serial ports of the host.
+
+**Bounds.** One port for a connection, 64 KiB in one read or write, 64 KiB of input that waits. All I/O ends at the time that the guest
+gave, at the end of the call, or with a cut. A component is not told why the system did not open a port in more
+than a status; the log of the broker has the path and the reason.
+
+**What breaks.**
+
+- The native `mbus` (built in and as a process) opens a path only when it is the name of a serial device. A udev name of
+  one's own (`/dev/meter`) and a pseudo-terminal are refused: enter the `/dev/serial/by-id/` name.
+- Nothing else that is installed. `mbus-wasm` needs a broker of this version (`wasm_min_broker`).
+
+**Not tested:** a real adapter and the turn of RTS on a line (a pseudo-terminal has neither a baud rate nor modem
+lines), a scan of one hour, and Windows.
+
+### What was measured in step 4
+
+@@MEASURED@@
 
 ## Compiled-code cache as built
 

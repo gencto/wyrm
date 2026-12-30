@@ -522,19 +522,11 @@
     lastTarget[state.path] = state.target;
     var a = document.activeElement;
     var key = a && a.getAttribute ? a.getAttribute('data-key') : null;
-    // A render builds every control again, so the page must not move under
-    // the pointer: the control that was used stays where it was on the screen
-    // (a focus without `preventScroll` scrolls to the new node, and a section
-    // above that changes its height moves everything below it).
-    var top = key && a.getBoundingClientRect ? a.getBoundingClientRect().top : null;
-    var x = window.scrollX, y = window.scrollY;
     render();
-    var again = key ? document.querySelector('[data-key="' + key + '"]') : null;
-    if (again) again.focus({ preventScroll: true });
-    if (!window.scrollTo) return;
-    var moved = again && top !== null && again.getBoundingClientRect ? again.getBoundingClientRect().top - top : 0;
-    var wantY = (again ? window.scrollY : y) + moved;
-    if (window.scrollX !== x || window.scrollY !== wantY) window.scrollTo({ left: x, top: wantY, behavior: 'instant' });
+    if (key) {
+      var again = document.querySelector('[data-key="' + key + '"]');
+      if (again) again.focus();
+    }
   }
   function firstTarget(path) {
     return TARGETS[path].filter(function (t) { return !t.off; })[0].id;

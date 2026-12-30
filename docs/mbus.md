@@ -18,6 +18,7 @@ cycles and scans (`src/bus.rs`) and the register book (`src/book.rs`).
 |---|---|
 | Built in | *Install Link ▸ from Driver*, driver `mbus`; or `wyrmd link mbus` as a process link. |
 | Package | `mbus` (`wyr link pack --manifest-path links/mbus/Cargo.toml`), binary `wyrm-link-mbus` (feature `process`). |
+| Component | `mbus-wasm` (`wyr link pack --kind wasm --manifest-path links/mbus/Cargo.toml`): the same driver in the broker's sandbox, for serial lines, on 64-bit boards (ADR 0086). `sys/links/<id>` ▸ Use package moves a link between the two. See section 9. |
 | Simulator | `cargo run -p wyrm-link-mbus --features bin --bin wyrm-mbus-sim -- --listen 127.0.0.1:10001` |
 
 ## 2. Tree
@@ -40,13 +41,19 @@ cycles and scans (`src/bus.rs`) and the register book (`src/book.rs`).
 
 | Param | Default | Meaning |
 |---|---|---|
-| `port` | — | Serial device (`/dev/ttyUSB0`, `COM3`). |
+| `port` | — | Serial device (`/dev/ttyUSB0`, `/dev/serial/by-id/…`, `COM3`). Another name is refused (below). |
 | `baud` | 2400 | 300–38400. Most meters speak 2400 Bd. |
 | `parity` | `even` | `none`, `odd`, `even` (M-Bus is 8E1). |
 | `data_bits` | 8 | 7 or 8. |
 | `stop_bits` | 1 | 1 or 2. |
 | `timeout_ms` | 1500 | Bound on each answer (50–30 000). |
 | `retries` | 2 | Requests again after a broken answer (0–5). Silence is not repeated. |
+
+The link opens a path with the name of a serial device only: `/dev/ttyUSB*`, `ttyACM*`, `ttyS*`,
+`ttyAMA*` and the other names of `serial_path_ok` (`crates/wyrm-link-api/src/serial.rs`), `/dev/cu.*`,
+`/dev/tty.*`, `/dev/serial/by-id/*`, `/dev/serial/by-path/*`, `COMn`. A symbolic link among them must lead
+to such a device. A udev name of your own (`/dev/meter`) and a pseudo-terminal are refused: use the
+`by-id` name.
 
 ### RS-485 connection (`add_rs485_connection`)
 
@@ -236,6 +243,12 @@ collide on a wildcard selection. A meter can be made `silent` or send
 by 1 kWh every 10 s.
 
 ## 9. Known limits
+
+* **As a component** (`mbus-wasm`) the link has the serial kinds only. A TCP connection stays in the
+  tree and says that it runs in the process package `mbus`. A connection opens the one port that a
+  person entered in it. The port of an imported connection opens nothing until you enter it with
+  ▸ Edit. With `rts` the broker turns the line, not the link's code; the echo is dropped by the
+  link in both forms.
 
 - Wireless M-Bus (EN 13757-4) and encrypted telegrams (security modes 5
   and 7) are not supported.
