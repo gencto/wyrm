@@ -1034,46 +1034,50 @@ mod tests {
 
     type Answer<T> = Result<T, AppError>;
 
+    fn none() -> AppError {
+        AppError::new(Status::NotSupported, "a silent port")
+    }
+
     impl DriverIo for Silent {
         fn udp_bind(&mut self, _: &UdpOptions) -> Answer<SockId> {
-            unreachable!()
+            Err(none())
         }
         fn udp_local_addr(&mut self, _: SockId) -> Answer<(IpAddr, u16)> {
-            unreachable!()
+            Err(none())
         }
         fn udp_route(&mut self, _: IpAddr) -> Answer<IpAddr> {
-            unreachable!()
+            Err(none())
         }
         fn udp_resolve(&mut self, _: &str, _: Duration) -> Answer<Vec<IpAddr>> {
-            unreachable!()
+            Err(none())
         }
         fn udp_send(&mut self, _: SockId, _: SocketAddr, _: &[u8], _: Duration) -> Answer<()> {
-            unreachable!()
+            Err(none())
         }
         fn udp_recv(&mut self, _: SockId, _: u32) -> Answer<Option<Datagram>> {
-            unreachable!()
+            Err(none())
         }
         fn udp_join(&mut self, _: SockId, _: IpAddr, _: Option<IpAddr>) -> Answer<()> {
-            unreachable!()
+            Err(none())
         }
         fn udp_leave(&mut self, _: SockId, _: IpAddr, _: Option<IpAddr>) -> Answer<()> {
-            unreachable!()
+            Err(none())
         }
         fn udp_multicast(&mut self, _: SockId, _: u8, _: bool) -> Answer<()> {
-            unreachable!()
+            Err(none())
         }
         fn udp_close(&mut self, _: SockId) {}
         fn serial_names(&self) -> Vec<String> {
             Vec::new()
         }
         fn serial_open(&mut self, _: &str, _: &SerialSettings, _: Pause<'_>) -> Answer<PortId> {
-            unreachable!()
+            Err(none())
         }
         fn serial_configure(&mut self, _: PortId, _: &SerialSettings) -> Answer<()> {
-            unreachable!()
+            Err(none())
         }
         fn serial_write(&mut self, _: PortId, _: &[u8], _: Instant, _: Pause<'_>) -> Answer<()> {
-            unreachable!()
+            Err(none())
         }
         fn serial_take(&mut self, _: PortId, _: u32, _: u32) -> Answer<SerialGot> {
             Ok(SerialGot::Wait {
@@ -1082,16 +1086,16 @@ mod tests {
             })
         }
         fn serial_clear(&mut self, _: PortId, _: bool, _: bool) -> Answer<()> {
-            unreachable!()
+            Err(none())
         }
         fn serial_set_lines(&mut self, _: PortId, _: Option<bool>, _: Option<bool>) -> Answer<()> {
-            unreachable!()
+            Err(none())
         }
         fn serial_lines(&mut self, _: PortId) -> Answer<ModemLines> {
-            unreachable!()
+            Err(none())
         }
         fn serial_break(&mut self, _: PortId, _: u32, _: Duration, _: Pause<'_>) -> Answer<()> {
-            unreachable!()
+            Err(none())
         }
         fn serial_close(&mut self, _: PortId) {}
         fn fd(&self, _: u32) -> Option<BorrowedFd<'_>> {
