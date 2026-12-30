@@ -18,4 +18,4 @@ Sockets of a driver (ADR 0086 step 3): `src/driver.rs` only moves the calls to a
 
 ## Data from a component
 
-It is decoded only through a `DecodeBudget`. The arguments of an app's host calls share the budget in `Ctx`, which `arm` renews before each call (`Ctx::decode`); one over it traps. An app's error goes through `app_error`. The caller decodes what a call returns, with a budget of its own.
+It is decoded only through a `DecodeBudget`. The arguments of an app's host calls share the budget in `Ctx`, which `arm` renews before each call (`Ctx::decode`); one over it fails the event with `resource_exhausted`, as too many commands do. An app's error goes through `app_error`. The caller decodes what a call returns, with a budget of its own.

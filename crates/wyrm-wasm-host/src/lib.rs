@@ -62,6 +62,7 @@ use wasmtime::component::{Component, Linker};
 use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, WasmFeatures};
 /// Lowercase hex SHA-256 of `bytes`: the artifact id (an id is 64 lowercase hex
 /// characters, `wyrm_core::hex::is_lower_hex(id, 32)`).
+use wyrm_core::codec::CodecError;
 use wyrm_core::hex::sha256_hex;
 use wyrm_core::DecodeBudget;
 use wyrm_link_api::buffer::{BufferHost, Counts, Services};
@@ -1095,15 +1096,27 @@ fn app_error(bytes: &[u8]) -> AppError {
 }
 
 impl Ctx {
-    /// A CBOR argument from the guest, charged against the budget of the call. One that is
-    /// malformed or costs more than is left: the call traps.
-    fn decode<T>(&mut self, what: &str, b: &[u8]) -> wasmtime::Result<T>
+    /// A CBOR argument from the guest, charged against the budget of the call. A malformed one
+    /// traps. One that costs more than is left fails the event, as too many bytes of commands do
+    /// ([`BufferHost::fail`]): the inner error, for a function that returns one.
+    fn decode<T>(&mut self, what: &str, b: &[u8]) -> wasmtime::Result<Result<T, AppError>>
     where
         T: for<'b> minicbor::Decode<'b, DecodeBudget>,
     {
-        self.budget
-            .decode(b)
-            .map_err(|e| wasmtime::Error::msg(format!("{what}: not the CBOR expected: {e}")))
+        match self.budget.decode(b) {
+            Ok(v) => Ok(Ok(v)),
+            Err(e @ CodecError::Budget(_)) => {
+                let e = AppError::new(
+                    wyrm_core::Status::ResourceExhausted,
+                    format!("{what}: too much in one event: {e}"),
+                );
+                self.app()?.fail(e.clone());
+                Ok(Err(e))
+            }
+            Err(e) => Err(wasmtime::Error::msg(format!(
+                "{what}: not the CBOR expected: {e}"
+            ))),
+        }
     }
 
     fn app(&mut self) -> wasmtime::Result<&mut BufferHost> {
@@ -1118,7 +1131,9 @@ macro_rules! app_host_impl {
     ($tr:path, { $($extra:tt)* }) => {
         impl $tr for Ctx {
     fn declare_node(&mut self, path: String, meta: Vec<u8>) -> wasmtime::Result<()> {
-        let meta = self.decode("declare-node meta", &meta)?;
+        let Ok(meta) = self.decode("declare-node meta", &meta)? else {
+            return Ok(());
+        };
         wyrm_link_api::Host::declare_node(self.app()?, &path, meta);
         Ok(())
     }
@@ -1129,7 +1144,9 @@ macro_rules! app_host_impl {
         name: String,
         action: Vec<u8>,
     ) -> wasmtime::Result<()> {
-        let action = self.decode("declare-action meta", &action)?;
+        let Ok(action) = self.decode("declare-action meta", &action)? else {
+            return Ok(());
+        };
         wyrm_link_api::Host::declare_action(self.app()?, &path, &name, action);
         Ok(())
     }
@@ -1140,7 +1157,9 @@ macro_rules! app_host_impl {
     }
 
     fn update(&mut self, path: String, sample: Vec<u8>) -> wasmtime::Result<()> {
-        let sample = self.decode("update sample", &sample)?;
+        let Ok(sample) = self.decode("update sample", &sample)? else {
+            return Ok(());
+        };
         wyrm_link_api::Host::update(self.app()?, &path, sample);
         Ok(())
     }
@@ -1185,7 +1204,10 @@ macro_rules! app_host_impl {
     }
 
     fn set(&mut self, key: String, value: Vec<u8>) -> wasmtime::Result<Result<u64, Vec<u8>>> {
-        let value = self.decode("set value", &value)?;
+        let value = match self.decode("set value", &value)? {
+            Ok(v) => v,
+            Err(e) => return Ok(Err(e.to_cbor())),
+        };
         Ok(wyrm_link_api::Host::set(self.app()?, &key, value)
             .map(|r| r.0)
             .map_err(|e| e.to_cbor()))
@@ -1197,7 +1219,10 @@ macro_rules! app_host_impl {
         action: String,
         args: Vec<u8>,
     ) -> wasmtime::Result<Result<u64, Vec<u8>>> {
-        let args = self.decode("invoke args", &args)?;
+        let args = match self.decode("invoke args", &args)? {
+            Ok(v) => v,
+            Err(e) => return Ok(Err(e.to_cbor())),
+        };
         Ok(
             wyrm_link_api::Host::invoke(self.app()?, &key, &action, args)
                 .map(|r| r.0)
@@ -1885,17 +1910,22 @@ mod tests {
             b
         };
         let mut c = Ctx::new(1 << 20);
-        let mut read = |n| c.decode::<wyrm_core::Value>("set value", &maps(n));
-        assert!(read(20_000).is_ok() && read(20_000).is_ok());
-        let e = read(20_000).unwrap_err().to_string();
-        assert!(e.contains("bytes when decoded"), "{e}");
-        assert!(read(1).is_ok());
+        c.app = Some(placeholder());
+        let read = |c: &mut Ctx, n| c.decode::<wyrm_core::Value>("set value", &maps(n)).unwrap();
+        assert!(read(&mut c, 20_000).is_ok() && read(&mut c, 20_000).is_ok());
+        let e = read(&mut c, 20_000).unwrap_err();
+        assert_eq!(e.status, wyrm_core::Status::ResourceExhausted);
+        assert!(e.msg.contains("bytes when decoded"), "{e}");
+        assert!(read(&mut c, 1).is_ok());
+        // the event has failed, whatever comes after
+        assert_eq!(c.app().unwrap().finish().unwrap_err(), e);
+        // what is no CBOR traps
+        assert!(c.decode::<wyrm_core::Value>("x", &[0xff]).is_err());
 
         let host = Host::new().unwrap();
         let mut store = new_store(&host.engine, c, 1 << 20);
         arm(&mut store, &Limits::APP).unwrap();
-        let again = store.data_mut();
-        assert!(again.decode::<wyrm_core::Value>("x", &maps(20_000)).is_ok());
+        assert!(read(store.data_mut(), 20_000).is_ok());
 
         // an error of an app that nests what nobody reads
         let mut deep = vec![0xa3, 0x61, b'x'];

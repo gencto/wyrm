@@ -1,8 +1,8 @@
 //! A decode charged against a budget: how much memory, how many items and how deep a nesting
 //! one input may cost, whatever its encoded size.
 //!
-//! A few bytes of CBOR may take hundreds in memory: a map of one entry is a whole B-tree node.
-//! Data from a party that is trusted less than the broker (the component of a WASM link or of a
+//! The size of an encoding says little of the memory its value takes, so a decode is charged for
+//! the memory. Data from a party that is trusted less than the broker (the component of a WASM link or of a
 //! flow node) is decoded through a [`DecodeBudget`]. Everything else is decoded with
 //! [`from_slice`](crate::codec::from_slice), which counts nothing and costs nothing more.
 //!
@@ -373,6 +373,19 @@ mod tests {
         b.decode::<Value>(&one).unwrap();
         assert!(b.decode::<Value>(&one).is_err());
         assert!(b.decode::<Value>(&[0xf6]).is_ok());
+    }
+
+    /// The most rows that a DQL query publishes, twice in one event.
+    #[test]
+    fn two_wide_tables_fit_an_answer() {
+        let row = |r: u32| {
+            let cell = |c: u32| (format!("column{c:02}"), Value::Str(format!("{r}/{c}")));
+            Value::Map((0..12).map(cell).collect())
+        };
+        let table = to_vec(&Value::Array((0..5_000).map(row).collect())).unwrap();
+        let mut b = DecodeBudget::answer();
+        b.decode::<Value>(&table).unwrap();
+        b.decode::<Value>(&table).unwrap();
     }
 
     #[test]

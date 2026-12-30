@@ -2074,7 +2074,7 @@ mod tests {
         assert_eq!(said(&[0x80, 0x00]), "emits: trailing bytes");
     }
 
-    /// The emits of one call share a budget: small on the wire, large in memory.
+    /// The emits of one call share a budget, and what is skipped in them counts too.
     #[test]
     fn emits_are_decoded_within_a_budget() {
         // `emits` samples of `n` maps of one entry each
@@ -2092,5 +2092,11 @@ mod tests {
             let e = decode_emits(&emits(k, n)).unwrap_err().to_string();
             assert!(e.contains("bytes when decoded"), "{e}");
         }
+        // a sample with a key that nobody reads
+        let mut deep = vec![0x81, 0x82, 0x61, b'p', 0xa1, 9];
+        deep.extend([0x81; 100]);
+        deep.push(0xf6);
+        let e = decode_emits(&deep).unwrap_err().to_string();
+        assert!(e.contains("nesting deeper"), "{e}");
     }
 }

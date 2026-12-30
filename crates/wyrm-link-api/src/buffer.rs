@@ -443,7 +443,9 @@ impl BufferHost {
         id
     }
 
-    fn fail(&mut self, e: AppError) {
+    /// The event went over a bound: [`finish`](Self::finish) gives the first such error, and no
+    /// command of the event is applied.
+    pub fn fail(&mut self, e: AppError) {
         self.failed.get_or_insert(e);
     }
 

@@ -966,7 +966,7 @@ mod tests {
         assert!(decode::<Readings>("poll", &all, MAX_REPLY).is_ok());
     }
 
-    /// `n` maps of one entry: 3 bytes each here, hundreds when they are read.
+    /// `n` maps of one entry.
     fn maps(n: usize) -> Value {
         Value::Array(vec![Value::Map([(String::new(), Value::Null)].into()); n])
     }

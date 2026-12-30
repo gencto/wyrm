@@ -896,8 +896,8 @@ takes once it is read (`wyrm_core::DecodeBudget`): at most 32 MiB, the bound tha
 an app have, with 524 288 items and 40 levels. What `check` says of one point, its meta and its table of
 actions, has 512 KiB each. The same budget holds for the other worlds: an answer of an app, the arguments of
 its host calls in one call together, the readings of one poll of a `wyrm:link` component together, and the
-emits of one call of a flow node. A list of maps is what costs most: 32 MiB are about 47 000 maps of up to
-five plain entries.
+emits of one call of a flow node. Host calls over it fail the event with `resource_exhausted`, as too many
+commands do. Two tables of 5 000 rows and 12 columns fit one event.
 
 **Where the calls run.** No call of a component runs on an async worker of the broker. A connection has its
 thread. The config instance is called where the framework loads or changes the tree, in `block_in_place`,

@@ -971,8 +971,8 @@ async fn an_idle_link_starts_the_new_code_after_stop() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// What an app sends is a few bytes for each map and hundreds in memory: an answer over the budget
-/// is an error of the call, and values over the budget of their call end it.
+/// An answer over the budget is an error of the call. Values over the budget of their event fail
+/// the event as too many commands do: none is published and the app starts again.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_an_app_sends_is_decoded_within_a_budget() {
     let test = "what_an_app_sends_is_decoded_within_a_budget";
@@ -996,7 +996,16 @@ async fn what_an_app_sends_is_decoded_within_a_budget() {
     assert_eq!(s, Status::Ok);
     // the two values of one call share its budget, and one alone would fit
     let (s, _) = invoke(&h, "maps", maps(30_000, true)).await;
-    assert_eq!(s, Status::InternalError);
+    assert_eq!(s, Status::ResourceExhausted);
+    let mut back = Status::Busy;
+    for _ in 0..100 {
+        (back, _) = invoke(&h, "maps", maps(1, true)).await;
+        if back == Status::Ok {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(back, Status::Ok);
     h.stop().await;
 }
 

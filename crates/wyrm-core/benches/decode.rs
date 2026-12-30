@@ -14,7 +14,7 @@ use std::time::Instant;
 use wyrm_bench::{Allocs, Lat, Perf};
 use wyrm_core::codec::{from_slice, to_vec};
 use wyrm_core::meta::{ActionMeta, ParamMeta};
-use wyrm_core::{NodeMeta, Quality, Sample, TypeCode, Value};
+use wyrm_core::{DecodeBudget, NodeMeta, Quality, Sample, TypeCode, Value};
 
 #[global_allocator]
 static A: wyrm_bench::Counting = wyrm_bench::Counting;
@@ -89,4 +89,15 @@ fn main() {
     case("decode/meta", 2_000, || {
         black_box(from_slice::<NodeMeta>(black_box(&meta)).unwrap());
     });
+    // the same, charged against a budget
+    for (name, per, bytes) in [
+        ("budget/val_float", 10_000, &float),
+        ("budget/val_list_1000", 50, &list),
+        ("budget/val_rows_1000", 5, &rows),
+    ] {
+        case(name, per, || {
+            let mut budget = DecodeBudget::answer();
+            black_box(budget.decode::<Sample>(black_box(bytes)).unwrap());
+        });
+    }
 }

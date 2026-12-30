@@ -1266,6 +1266,39 @@ mod tests {
         }
     }
 
+    /// What a point says fits its encoded size here and is over its budget in memory.
+    #[test]
+    fn a_point_is_read_within_its_budget() {
+        let one = Value::Map([(String::new(), Value::Null)].into());
+        let meta = |n| NodeMeta::number().attr("a", Value::Array(vec![one.clone(); n]));
+        let table = |params: usize| {
+            let mut a = ActionMeta::new();
+            for i in 0..params {
+                a = a.param(format!("{i}"), Default::default());
+            }
+            [("a", a)]
+        };
+        let ask = |maps, params| {
+            let point =
+                wire::PointFacts::new(Duration::from_secs(1), &meta(maps), table(params).into());
+            assert!(point.meta.len().max(point.actions.len()) <= wire::MAX_POINT_META);
+            let c = Checked {
+                point: Some(point),
+                ..Checked::default()
+            };
+            facts(
+                &Names {
+                    package: "budget-of-a-point".into(),
+                },
+                Tier::Point,
+                c,
+            )
+        };
+        assert!(ask(500, 100).is_ok());
+        assert!(ask(1000, 1).is_err());
+        assert!(ask(1, 2000).is_err());
+    }
+
     /// Security: the time of all calls together is bounded by the number of configs, also when each
     /// call stays within every bound of its own.
     #[test]
