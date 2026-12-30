@@ -423,6 +423,19 @@ fires); three rounds of 5 s without an answer end the process with exit code
 on any Zenoh panic is not the answer: it would end a healthy broker on the
 harmless panic above.
 
+**A query sent while a connection closes can wait out its timeout (2026-12-30,
+Zenoh 1.10.2).** When a connection closes, Zenoh first ends the queries that
+wait on it and removes its routes a moment later. A query that is routed to
+the closing connection between those two steps is never ended, so its caller
+gets no `disconnected` and waits for its own timeout. It happens when the
+broker rebuilds its router (an install, a grant: ADR 0006) and a `~set` or
+`~act` arrives in that moment. The timeout of the request bounds it; nothing
+is lost that the caller is not told about. Found through a test of `wyrmd`
+(`a_link_goes_from_process_to_component_and_back`), reproduced with a pause
+of 200 ms inside the close; the test now waits for the new router. Not
+reported upstream yet. A client that must not wait sets a short timeout and
+asks again.
+
 ## 7. Config values cannot be changed in Metrics
 
 **Seen:** `Log Level : info` and `Allow All Links : false` cannot be edited.
