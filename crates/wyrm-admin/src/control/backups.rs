@@ -586,9 +586,6 @@ pub struct Job {
 pub struct Backups {
     jobs: Mutex<BTreeMap<String, Job>>,
     running: AtomicBool,
-    /// The links whose private data the running job copies: no update,
-    /// rollback or restore changes such a link meanwhile (ADR 0048 §1.9).
-    copying: Mutex<BTreeSet<String>>,
     /// A backup is being sent to a file store (one at a time).
     sending: AtomicBool,
     /// Bumped on every change of a job: [`watch_backups`] publishes.
@@ -646,7 +643,6 @@ impl Backups {
         Self {
             jobs: Mutex::new(jobs),
             running: AtomicBool::new(false),
-            copying: Mutex::default(),
             sending: AtomicBool::new(false),
             changed: tokio::sync::watch::channel(0).0,
             uploads: Mutex::default(),
@@ -711,6 +707,8 @@ struct RunningJob {
     id: Option<String>,
     /// False once [`RunningJob::finish`] gave the slot back.
     held: bool,
+    /// The links that it copies, given back before the slot is: the next job has its own.
+    copying: Option<claims::Copying>,
 }
 
 impl RunningJob {
@@ -724,7 +722,7 @@ impl RunningJob {
             if let Some(j) = self.id.as_ref().and_then(|id| jobs.get_mut(id)) {
                 f(j);
             }
-            b.copying.lock().unwrap_or_else(|p| p.into_inner()).clear();
+            drop(self.copying.take());
             b.running.store(false, Ordering::SeqCst);
             self.held = false;
         }
@@ -738,7 +736,7 @@ impl Drop for RunningJob {
             return;
         }
         let b = &self.ctl.backups;
-        b.copying.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        drop(self.copying.take());
         if let Some(id) = &self.id {
             b.update(id, |j| {
                 if j.status == JobStatus::Running {
@@ -1872,21 +1870,6 @@ impl Control {
         Ok(job)
     }
 
-    /// The `busy` of an operation that would change one of `links` while
-    /// the running backup copies its private data.
-    pub(super) fn backup_copies(&self, links: &[String]) -> Option<LinkError> {
-        let copying = self
-            .backups
-            .copying
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let l = links.iter().find(|l| copying.contains(*l))?;
-        Some(LinkError::new(
-            Status::Busy,
-            format!("a backup is copying the data of link {l}; try again when it is made"),
-        ))
-    }
-
     /// Start the job of `req`; `Err(busy)` while another runs. The id of
     /// the new job is returned at once.
     pub fn backup_start(
@@ -2011,19 +1994,13 @@ impl Control {
             ctl: self.clone(),
             id: None,
             held: true,
+            copying: None,
         };
         // The links whose private data this job copies: shown first, then
         // looked, so either this job sees an operation on one of them or
         // the operation sees this job.
         let copies = self.copied_links(&req, &chosen);
-        *self
-            .backups
-            .copying
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = copies.clone();
-        if let Some(e) = copies.iter().find_map(|l| self.link_busy(l)) {
-            return Err(StartError::LinkBusy(e));
-        }
+        running.copying = Some(self.claim_copying(copies).map_err(StartError::LinkBusy)?);
         let now = now_s();
         let (id, file) = {
             let mut jobs = self.backups.lock();
@@ -3210,21 +3187,22 @@ mod tests {
             },
         );
         ctl.backups.running.store(true, Ordering::SeqCst);
-        ctl.backups.copying.lock().unwrap().insert("l1".to_owned());
+        let copying = ctl.claim_copying(BTreeSet::from(["l1".to_owned()]));
         // while it runs: the link it copies is not replaced or updated
-        let e = ctl.backup_copies(&["l0".into(), "l1".into()]).unwrap();
+        let e = ctl.claims.copied(&["l0".into(), "l1".into()]).unwrap();
         assert_eq!(e.status, Status::Busy);
         assert_eq!(ctl.claim_link("l1").err().unwrap().status, Status::Busy);
         assert!(
             ctl.link_busy("l1").is_none(),
             "a refused claim leaves nothing"
         );
-        assert!(ctl.backup_copies(&["l0".into()]).is_none());
+        assert!(ctl.claims.copied(&["l0".into()]).is_none());
 
         let running = RunningJob {
             ctl: ctl.clone(),
             id: Some(id.clone()),
             held: true,
+            copying: Some(copying.unwrap()),
         };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
             let _held = running;
@@ -3235,7 +3213,7 @@ mod tests {
         let j = ctl.backups.get(&id).unwrap();
         assert_eq!(j.status, JobStatus::Failed);
         assert!(j.error.contains("unexpectedly"), "{}", j.error);
-        assert!(ctl.backup_copies(&["l1".into()]).is_none());
+        assert!(ctl.claims.copied(&["l1".into()]).is_none());
         drop(ctl.claim_link("l1").unwrap());
 
         // the other way round: a link that a restore holds is not copied
@@ -3331,7 +3309,7 @@ mod tests {
                         if done == round {
                             return Some((
                                 ctl.backups.running.load(Ordering::SeqCst),
-                                ctl.backup_copies(&["l1".into()]).is_some(),
+                                ctl.claims.copied(&["l1".into()]).is_some(),
                             ));
                         }
                         std::hint::spin_loop();

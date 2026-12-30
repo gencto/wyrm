@@ -2281,8 +2281,8 @@ impl Admin {
             })?;
         }
         // nothing else changes a package or a link while this is staged
-        // (ADR 0048 §1.9); the flag stays until the broker stops
-        ctl.replacing(true).map_err(BrokerRestoreError::Busy)?;
+        // (ADR 0048 §1.9); the claim stays until the broker stops
+        let claim = ctl.claims.broker().map_err(BrokerRestoreError::Busy)?;
         let (ctl2, path2, sub2, chosen2) =
             (ctl.clone(), path.to_owned(), sub.to_owned(), chosen.clone());
         let staged = tokio::task::spawn_blocking(move || -> Result<Plan, BrokerRestoreError> {
@@ -2348,18 +2348,15 @@ impl Admin {
                 &sub2,
             )?;
             info!(backup = %job.id, "what the restore replaces is backed up");
-            ctl.stage_replace(&mut r, &c, &chosen2, accept, &sub2)
+            let plan = ctl.stage_replace(&mut r, &c, &chosen2, accept, &sub2)?;
+            // here, not after the wait: who asked may be gone
+            claim.keep();
+            Ok(plan)
         })
         .await
         .map_err(BrokerRestoreError::Task)
         .and_then(|r| r);
-        let plan = match staged {
-            Ok(plan) => plan,
-            Err(e) => {
-                let _ = ctl.replacing(false);
-                return Err(e);
-            }
-        };
+        let plan = staged?;
         ctl.record(
             sub,
             AuditOp::RestoreApply,
@@ -4846,8 +4843,7 @@ mod tests {
         );
         // nothing staged, and the restore is no longer held
         assert!(!d.join(PENDING).exists() && !d.join(PENDING_TMP).exists());
-        ctl.replacing(true).unwrap();
-        ctl.replacing(false).unwrap();
+        drop(ctl.claims.broker().unwrap());
         // the failed job is kept as failed, with the cause in its text
         let job = ctl
             .backups()

@@ -802,15 +802,7 @@ impl Control {
         {
             return Some("a restore is staged for the next start".into());
         }
-        if let Some(name) = lock(&self.updating).keys().next() {
-            return Some(format!(
-                "package {name} is being installed, updated or rolled back"
-            ));
-        }
-        if let Some(id) = lock(&self.link_ops).iter().next() {
-            return Some(format!("link {id} is being restored"));
-        }
-        None
+        self.claims.holder()
     }
 
     fn latest_release(&self) -> Option<Release> {
@@ -1324,14 +1316,7 @@ pub(super) async fn update(
         ctl.standby_first(&plan.release, without)?;
     }
     // counted like a long action: a rebuild of the router waits for it
-    ctl.inflight.fetch_add(1, Ordering::SeqCst);
-    let busy = BusyOwned(ctl.clone());
-    if ctl.closing.load(Ordering::SeqCst) {
-        return Err(LinkError::new(
-            Status::Busy,
-            "the broker is restarting; try again",
-        ));
-    }
+    let busy = ctl.busy()?;
     if ctl.update.running.swap(true, Ordering::SeqCst) {
         return Err(LinkError::new(
             Status::Busy,
@@ -1342,21 +1327,21 @@ pub(super) async fn update(
     // claim of ADR 0048 §1.9): refused while a package or a link is held by
     // an operation, and no install, update, rollback or restore starts
     // until this update ends or the broker has restarted.
-    let exclusive = !plan.for_standby;
-    if exclusive {
-        if let Err(e) = ctl.replacing(true) {
-            ctl.update.running.store(false, Ordering::SeqCst);
-            return Err(e);
-        }
-    }
+    let claim = match plan.for_standby {
+        true => None,
+        false => match ctl.claims.broker() {
+            Ok(claim) => Some(claim),
+            Err(e) => {
+                ctl.update.running.store(false, Ordering::SeqCst);
+                return Err(e);
+            }
+        },
+    };
     // the upload is taken now: a wrong id is refused in the answer
     let archive = match &plan.source {
         Source::Upload(id) => match ctl.upload_take(id) {
             Ok(p) => Some(p),
             Err(e) => {
-                if exclusive {
-                    let _ = ctl.replacing(false);
-                }
                 ctl.update.running.store(false, Ordering::SeqCst);
                 return Err(e.into());
             }
@@ -1386,12 +1371,16 @@ pub(super) async fn update(
         wyrm_core::files::discard_dir(&ctl2.cfg.data_dir.join(ScratchDir::Fetch.name()));
         ctl2.update.running.store(false, Ordering::SeqCst);
         match r {
-            Ok(()) => ctl2.update.set_step(""),
+            Ok(()) => {
+                // held until the broker has restarted
+                if let Some(claim) = claim {
+                    claim.keep();
+                }
+                ctl2.update.set_step("");
+            }
             Err(e) => {
                 // nothing was switched: the broker is free again
-                if exclusive {
-                    let _ = ctl2.replacing(false);
-                }
+                drop(claim);
                 warn!(to = %to, "broker update: {e}");
                 let key = if standby { "standby" } else { to.as_str() };
                 let e = e.to_string();
@@ -1833,7 +1822,7 @@ pub(super) async fn rollback(
     // that took a while: a backup may have begun, or what is gone back to may be gone
     let (u, _) = may_go_back(ctl, &a.confirm_site)?;
     // held until the broker has stopped (see `update`)
-    ctl.replacing(true)?;
+    let claim = ctl.claims.broker()?;
     // Once `update.json` names who asked, the guard starts the previous version
     // next, however this process ends. So the journal switches first, and the
     // file is written only after its writer answered: a batch in flight is on
@@ -1853,10 +1842,8 @@ pub(super) async fn rollback(
         Some((_, saved)) if asked => saved,
         _ => Err(LinkError::not_found("no confirmed update to roll back")),
     };
-    if let Err(e) = asked {
-        let _ = ctl.replacing(false);
-        return Err(e);
-    }
+    asked?;
+    claim.keep();
     ctl.record(
         sub,
         AuditOp::UpdateRollback,
@@ -2499,7 +2486,7 @@ mod tests {
         // a package operation: the update sees it and cannot take the broker
         let claim = ctl.claim_package("pkg").unwrap();
         assert!(ctl.other_job().is_some_and(|j| j.contains("package pkg")));
-        assert_eq!(ctl.replacing(true).unwrap_err().status, Status::Busy);
+        assert_eq!(ctl.claims.broker().err().unwrap().status, Status::Busy);
         drop(claim);
         // a restore of a link
         let claim = ctl.claim_link("l1").unwrap();
@@ -2510,11 +2497,11 @@ mod tests {
         assert!(ctl.other_job().is_some_and(|j| j.contains("restore")));
         std::fs::remove_dir_all(d.join(crate::control::restore_broker::PENDING)).unwrap();
         // the update holds the broker: nothing else starts
-        ctl.replacing(true).unwrap();
+        let broker = ctl.claims.broker().unwrap();
         assert_eq!(ctl.claim_package("pkg").err().unwrap().status, Status::Busy);
         assert_eq!(ctl.claim_link("l1").err().unwrap().status, Status::Busy);
         // an update that ended before the switch gives it back
-        ctl.replacing(false).unwrap();
+        drop(broker);
         drop(ctl.claim_package("pkg").unwrap());
         // one update at a time
         ctl.update.running.store(true, Ordering::SeqCst);

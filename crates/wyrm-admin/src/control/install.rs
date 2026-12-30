@@ -315,40 +315,6 @@ pub(super) fn iso_utc(secs: u64) -> String {
     )
 }
 
-/// An id that becomes a link: until it is dropped nobody else makes a link of it, so the
-/// files in `links/<id>` and the registry are of one install.
-pub(super) struct NewLink<'a> {
-    ctl: &'a Control,
-    id: String,
-}
-
-impl Drop for NewLink<'_> {
-    fn drop(&mut self) {
-        self.ctl.new_links().remove(&self.id);
-    }
-}
-
-impl Control {
-    fn new_links(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
-        self.new_links.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    /// Take `id` before it is looked up and before a file of it is written; `busy` while
-    /// another install has it. A restore takes it too, inside its [`updates::LinkClaim`].
-    pub(super) fn new_link(&self, id: &str) -> Result<NewLink<'_>, LinkError> {
-        if !self.new_links().insert(id.to_owned()) {
-            return Err(LinkError::new(
-                Status::Busy,
-                format!("link {id} is being installed; try again when it ends"),
-            ));
-        }
-        Ok(NewLink {
-            ctl: self,
-            id: id.to_owned(),
-        })
-    }
-}
-
 impl Admin {
     /// `upstream ▸ add_output` (ADR 0056): `links ▸ install` of a built-in driver,
     /// or `install_repo` of a repository package, whose category's direction is
@@ -588,14 +554,14 @@ impl Admin {
     /// The link that `new` holds the id of, on `on` with `host`: its files, its record, its start.
     async fn make_link(
         &self,
-        new: &NewLink<'_>,
+        new: &claims::NewLink,
         on: RunsOn,
         params: Value,
         host: HostGrants,
         sub: &str,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let ctl = &self.ctl;
-        let id = new.id.clone();
+        let id = new.id().to_owned();
         let RunsOn { driver, mode, .. } = on;
         let (of, new) = (host.clone(), params.clone());
         ctl.looks(move |ctl| ctl.check_roots(&of, &new)).await??;

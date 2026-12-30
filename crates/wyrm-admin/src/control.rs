@@ -68,6 +68,7 @@ mod admin_link;
 mod agent;
 mod audit;
 mod busy;
+mod claims;
 mod consent;
 mod declare;
 mod enrollment;
@@ -330,12 +331,8 @@ pub struct Control {
     /// The repository index: `None` until fetched, then the entries or why
     /// it failed. Fetched in the background on every broker build.
     repo: Mutex<Option<Result<Vec<packages::RepoEntry>, String>>>,
-    /// Long admin actions in flight (package installs): a rebuild waits for
-    /// them ([`Control::idle`]) instead of stopping them halfway.
-    inflight: std::sync::atomic::AtomicUsize,
-    /// Set while the broker stops for a rebuild: new long actions answer
-    /// `busy` instead of starting on a broker that is going away.
-    closing: std::sync::atomic::AtomicBool,
+    /// Who has the broker, a package or a link now.
+    claims: Arc<claims::Claims>,
     /// The embedded scheduler's keys are saved: it runs ([`Control::scheduler_runs`]).
     scheduler_keys: std::sync::atomic::AtomicBool,
     /// The embedded DQL link's keys are saved: it runs ([`Control::dql_runs`]).
@@ -375,14 +372,6 @@ pub struct Control {
     /// Asks the daemon to stop cleanly (a restore that replaces stores is
     /// applied at the next start, ADR 0048 §3.6).
     stop: tokio::sync::Notify,
-    /// Packages one operation works on now, each held by a
-    /// [`updates::PackageClaim`] from the first step of the operation to its
-    /// last (an update with its health check, a rollback, an install, a
-    /// removal, a restore that touches a link of the package): one at a time
-    /// per package (ADR 0048 §1.9). Not persisted: a report left `checking`
-    /// by a broker that ended is closed at the next start
-    /// ([`updates::keep`]).
-    updating: Mutex<BTreeMap<String, updates::Phase>>,
     /// The links whose package `wyrmd.json5` names itself (`driver: "pkg:…"`).
     package_in_config: Mutex<BTreeSet<String>>,
     /// How often packages were looked for in vain ([`providers::bring_missing`]).
@@ -400,43 +389,11 @@ pub struct Control {
     embedded: Mutex<Running>,
     /// Sessions of the busy points of the router before.
     busy_ended: busy::Ended,
-    /// Links a restore replaces now ([`updates::LinkClaim`]): nothing else
-    /// stops, starts, backs up or replaces such a link meanwhile.
-    link_ops: Mutex<BTreeSet<String>>,
-    /// The ids that become links now ([`install::NewLink`]).
-    new_links: Mutex<BTreeSet<String>>,
-    /// A restore with `mode: replace` is being staged (the broker stops
-    /// after it): no package or link is taken meanwhile.
-    replacing: std::sync::atomic::AtomicBool,
     /// The broker's own update (ADR 0048 §2).
     update: broker_update::BrokerUpdate,
     /// Checks that stepped aside for a rebuild of the router; the next
     /// router starts them again ([`updates::resume`]).
     paused_checks: Mutex<Vec<updates::UpdatePlan>>,
-}
-
-/// A long step that is not inside a request (the end of the health check of
-/// a package update and its rollback, ADR 0048): counted like [`Busy`], so
-/// a rebuild waits for it.
-struct BusyOwned(Arc<Control>);
-
-impl Drop for BusyOwned {
-    fn drop(&mut self) {
-        self.0
-            .inflight
-            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
-/// One long admin action in flight; see [`Control::idle`].
-struct Busy<'a>(&'a Control);
-
-impl Drop for Busy<'_> {
-    fn drop(&mut self) {
-        self.0
-            .inflight
-            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-    }
 }
 
 fn encode_params(v: &Value) -> Result<Vec<u8>, LinkError> {
@@ -578,8 +535,7 @@ impl Control {
             role_grants: Mutex::new(None),
             flow_config_key: Mutex::new(None),
             repo: Mutex::new(None),
-            inflight: Default::default(),
-            closing: Default::default(),
+            claims: Default::default(),
             scheduler_keys: Default::default(),
             dql_keys: Default::default(),
             alarm_keys: Default::default(),
@@ -595,7 +551,6 @@ impl Control {
             arbiter_lease: Mutex::default(),
             backups: kept,
             stop: tokio::sync::Notify::new(),
-            updating: Mutex::default(),
             package_in_config: Mutex::default(),
             fetch_tries: Mutex::default(),
             #[cfg(test)]
@@ -605,9 +560,6 @@ impl Control {
             unbuilt: Mutex::default(),
             embedded: Mutex::default(),
             busy_ended: Default::default(),
-            link_ops: Mutex::default(),
-            new_links: Mutex::default(),
-            replacing: Default::default(),
             update,
             paused_checks: Mutex::default(),
         });

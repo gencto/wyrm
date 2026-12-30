@@ -513,6 +513,10 @@ quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
 - It holds a long step, one link and one or two packages, taken in that order. They go into a task that
   outlives the request, so the guards must be owned.
 - `Control` has 48 fields now (`package_in_config` came). Six leave and `claims` comes: 43, not 42.
+- As built: the struct of `use_package.rs` is `Held`. `copying` takes a function that names the package
+  of a link, called when the links are in the set: a backup looks at the packages of its links too.
+  `BrokerClaim::keep` is called where the work ends (the thread that stages a restore, the task of the
+  broker's update), so the claim does not depend on who waits for the answer.
 
 **Replacing a version (step 7).** `use_package` takes no restore point and writes no `PreviousDef`:
 both packages stay installed, and the way back is the same action. As it stands it is not the third

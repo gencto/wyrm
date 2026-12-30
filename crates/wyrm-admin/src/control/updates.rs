@@ -21,20 +21,21 @@
 //!
 //! A rebuild of the router ([`Control::quiesce`]) waits for steps 1–3 as it
 //! waits for any install, and for step 5 and the end of step 4 (they hold a
-//! [`BusyOwned`]). It does not wait for the polling of step 4: a link may
+//! [`super::claims::LongStep`]). It does not wait for the polling of step 4: a link may
 //! need that very rebuild to come back (a link installed a moment before, a
 //! grant the update added), so a check that sees a rebuild waiting steps
 //! aside ([`Control::pause_check`]) and goes on with the new router
 //! ([`resume`]), with the time it had left.
 
 use super::backups::{BackupError, FileError};
+use super::claims::PackageClaim;
 use super::consent::{Accepted, Ask, Asks, Owner, RollbackBy};
 use super::params_reach::Marks;
 use super::restore::RestoreError;
 use super::ComponentError;
 use super::{
-    encode_params, install_detail, now_s, outcome, packages, rejected, secret, Admin, BusyOwned,
-    Control, Rebuild, StoredParams, INSTALL_TIMEOUT_MS,
+    encode_params, install_detail, now_s, outcome, packages, rejected, secret, Admin, Control,
+    Rebuild, StoredParams, INSTALL_TIMEOUT_MS,
 };
 use crate::audit::AuditOp;
 use crate::registry::{
@@ -849,68 +850,6 @@ pub(super) async fn declare_restore_points(
     Ok(())
 }
 
-/// What holds a package in [`Control::updating`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Phase {
-    /// An operation changes it: an install, the first steps of an update, a
-    /// rollback, a removal, a restore of one of its links.
-    Working,
-    /// Its update is being checked (ADR 0048 §1.5); `stop`: who asked to
-    /// stop the check and roll back.
-    Checking { stop: Option<String> },
-}
-
-/// One operation on a package, from its first step to its last (ADR 0048
-/// §1.9): while it lives no other update, rollback, install, removal or
-/// restore of that package starts. Given back when it is dropped, whatever
-/// way the operation ends.
-pub(super) struct PackageClaim {
-    ctl: Arc<Control>,
-    name: String,
-}
-
-impl PackageClaim {
-    /// The health check starts: `rollback` may now ask it to stop.
-    fn checking(&self) {
-        if let Some(p) = self
-            .ctl
-            .updating
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get_mut(&self.name)
-        {
-            *p = Phase::Checking { stop: None };
-        }
-    }
-}
-
-impl Drop for PackageClaim {
-    fn drop(&mut self) {
-        self.ctl
-            .updating
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&self.name);
-    }
-}
-
-/// One restore that replaces a link (`install_backup`, the broker restore), or its move to another
-/// package (`use_package`): nothing else stops, starts, backs up or replaces the link meanwhile.
-pub(super) struct LinkClaim {
-    ctl: Arc<Control>,
-    id: String,
-}
-
-impl Drop for LinkClaim {
-    fn drop(&mut self) {
-        self.ctl
-            .link_ops
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .remove(&self.id);
-    }
-}
-
 /// A rollback that began (ADR 0048 §1.6): written before anything changes
 /// and removed when it is done, so a broker that ended in between finishes
 /// it at its next start, before any link runs ([`Control::complete_rollbacks`]).
@@ -1017,126 +956,6 @@ impl Control {
             asks.each(&Owner::Link(l.id.clone()), of_all.clone());
         }
         Ok(asks)
-    }
-
-    /// Take package `name` for one operation; `busy` while another has it,
-    /// or while a backup copies the data of one of its links.
-    pub(super) fn claim_package(self: &Arc<Self>, name: &str) -> Result<PackageClaim, LinkError> {
-        {
-            let mut held = self.updating.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(phase) = held.get(name) {
-                return Err(busy_package(name, phase));
-            }
-            held.insert(name.to_owned(), Phase::Working);
-        }
-        let claim = PackageClaim {
-            ctl: self.clone(),
-            name: name.to_owned(),
-        };
-        // claimed first, then looked: a backup or a restore that starts now
-        // sees the claim
-        let links: Vec<String> = links_of(self, name).into_iter().map(|l| l.id).collect();
-        match self.replace_runs().or_else(|| self.backup_copies(&links)) {
-            Some(e) => Err(e),
-            None => Ok(claim),
-        }
-    }
-
-    /// The `busy` of an operation while a restore with `mode: replace` is
-    /// staged.
-    fn replace_runs(&self) -> Option<LinkError> {
-        self.replacing
-            .load(std::sync::atomic::Ordering::SeqCst)
-            .then(|| {
-                LinkError::new(
-                    Status::Busy,
-                    "a restore is replacing this broker's state; try again after its restart",
-                )
-            })
-    }
-
-    /// Is the broker taken for a restore with `mode: replace` or its own update?
-    pub fn is_replacing(&self) -> bool {
-        self.replacing.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// Take the broker for a restore with `mode: replace`: `busy` while an
-    /// operation holds a package or a link, or another replace is staged.
-    /// `false` gives it back (the restore was refused).
-    pub(super) fn replacing(&self, on: bool) -> Result<(), LinkError> {
-        use std::sync::atomic::Ordering::SeqCst;
-        if !on {
-            self.replacing.store(false, SeqCst);
-            return Ok(());
-        }
-        if self.replacing.swap(true, SeqCst) {
-            return Err(LinkError::new(
-                Status::Busy,
-                "a restore is being staged; one at a time",
-            ));
-        }
-        // flagged first, then looked: a claim that starts now sees the flag
-        if self.any_claim() {
-            self.replacing.store(false, SeqCst);
-            return Err(LinkError::new(
-                Status::Busy,
-                "a package or a link is being installed, updated, rolled back or restored; \
-                 try again when it ends",
-            ));
-        }
-        Ok(())
-    }
-
-    /// Take link `id` for a restore that replaces it or for its move to another package; `busy`
-    /// while another operation has it or a backup copies its data.
-    pub(super) fn claim_link(self: &Arc<Self>, id: &str) -> Result<LinkClaim, LinkError> {
-        if !self
-            .link_ops
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(id.to_owned())
-        {
-            return Err(LinkError::new(Status::Busy, link_held(id)));
-        }
-        let claim = LinkClaim {
-            ctl: self.clone(),
-            id: id.to_owned(),
-        };
-        match self
-            .replace_runs()
-            .or_else(|| self.backup_copies(&[id.to_owned()]))
-        {
-            Some(e) => Err(e),
-            None => Ok(claim),
-        }
-    }
-
-    /// Is any package or link held by an operation now?
-    fn any_claim(&self) -> bool {
-        !self
-            .updating
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .is_empty()
-            || !self
-                .link_ops
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .is_empty()
-    }
-
-    /// The `busy` of a link that an operation holds: a restore of it, or
-    /// any operation on its package.
-    pub(super) fn link_busy(&self, id: &str) -> Option<LinkError> {
-        if self
-            .link_ops
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .contains(id)
-        {
-            return Some(LinkError::new(Status::Busy, link_held(id)));
-        }
-        self.link_updating(id)
     }
 
     fn rollback_dir(&self) -> PathBuf {
@@ -1386,77 +1205,6 @@ impl Control {
         u64::from(self.cfg.keep_previous_days.clamp(1, 365)) * 86_400
     }
 
-    /// Is the update of package `name` being checked now (ADR 0048 §1.5)?
-    pub fn package_updating(&self, name: &str) -> bool {
-        self.is_updating(name)
-    }
-
-    /// Is package `name` held by any operation (not only a health check)?
-    fn is_updating(&self, name: &str) -> bool {
-        self.updating
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .contains_key(name)
-    }
-
-    /// `busy` while an operation holds package `name`.
-    pub(super) fn not_updating(&self, name: &str) -> Result<(), LinkError> {
-        match self
-            .updating
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(name)
-        {
-            Some(phase) => Err(busy_package(name, phase)),
-            None => Ok(()),
-        }
-    }
-
-    /// The `busy` of a link whose package an operation holds.
-    pub(super) fn link_updating(&self, id: &str) -> Option<LinkError> {
-        let driver = self.registry().links.get(id)?.driver.clone();
-        let name = driver.strip_prefix(packages::DRIVER_PREFIX)?;
-        self.not_updating(name).err()
-    }
-
-    /// Who asked to stop the check of `name` and roll back.
-    fn update_stop_requested(&self, name: &str) -> Option<String> {
-        match self
-            .updating
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(name)
-        {
-            Some(Phase::Checking { stop }) => stop.clone(),
-            _ => None,
-        }
-    }
-
-    /// Ask the running check of `name` to roll back now; `false`: none runs.
-    fn request_update_stop(&self, name: &str, sub: &str) -> bool {
-        match self
-            .updating
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get_mut(name)
-        {
-            Some(Phase::Checking { stop }) => {
-                *stop = Some(sub.to_owned());
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// A long step of a background check (its rollback, its end): `None`
-    /// while the broker closes for a rebuild, as [`Control::busy`].
-    pub(super) fn busy_owned(self: &Arc<Self>) -> Option<BusyOwned> {
-        use std::sync::atomic::Ordering::SeqCst;
-        self.inflight.fetch_add(1, SeqCst);
-        let b = BusyOwned(self.clone());
-        (!self.closing.load(SeqCst)).then_some(b)
-    }
-
     /// A rebuild of the router is waiting: the check of `plan` steps aside
     /// and goes on with the next router ([`resume`]).
     fn pause_check(&self, plan: UpdatePlan) {
@@ -1487,27 +1235,6 @@ fn restores_data(
         return Err(());
     }
     Ok(restore)
-}
-
-fn link_held(id: &str) -> String {
-    format!("link {id} is being restored or moved to another package; try again when it ends")
-}
-
-/// The `busy` of a package that an operation holds.
-fn busy_package(name: &str, phase: &Phase) -> LinkError {
-    LinkError::new(
-        Status::Busy,
-        match phase {
-            Phase::Checking { .. } => format!(
-                "the update of {name} is being checked (sys/packages/{name}/last_update); \
-                 try again when it ends, or stop it with rollback"
-            ),
-            Phase::Working => format!(
-                "{name} is being installed, updated, rolled back or restored; try again \
-                 when it ends"
-            ),
-        },
-    )
 }
 
 /// One link of a package before its update.
@@ -2155,7 +1882,6 @@ impl Admin {
     /// A rebuild of the router that waits meanwhile gets its way: the check
     /// steps aside and [`resume`] starts it again on the new router.
     async fn check_update(self, mut plan: UpdatePlan) {
-        use std::sync::atomic::Ordering::SeqCst;
         let ctl = self.ctl.clone();
         let name = plan.name.clone();
         let settle = if plan.hot { SETTLE_HOT } else { SETTLE };
@@ -2163,12 +1889,12 @@ impl Admin {
         let leaf = format!("packages/{name}/last_update");
         let mut seen: Option<(Health, tokio::time::Instant)> = None;
         let (health, stopped) = loop {
-            if ctl.closing.load(SeqCst) || self.ctx.is_closed() {
+            if ctl.claims.closing() || self.ctx.is_closed() {
                 plan.left = deadline.saturating_duration_since(tokio::time::Instant::now());
                 return ctl.pause_check(plan);
             }
             let h = self.health(&plan.links).await;
-            if let Some(who) = ctl.update_stop_requested(&name) {
+            if let Some(who) = ctl.claims.stop_requested(&name) {
                 break (h, Some(who));
             }
             // with auto rollback off a link that answers is all the report waits for
@@ -2198,7 +1924,7 @@ impl Admin {
         };
         // What follows stops and starts links: a rebuild waits for it, and
         // one that is closing the router already comes first.
-        let Some(_busy) = ctl.busy_owned() else {
+        let Ok(_busy) = ctl.busy() else {
             plan.left = deadline.saturating_duration_since(tokio::time::Instant::now());
             return ctl.pause_check(plan);
         };
@@ -2511,7 +2237,7 @@ impl Admin {
                 to: to.to_owned(),
             }))));
         }
-        if self.ctl.request_update_stop(name, sub) {
+        if self.ctl.claims.request_stop(name, sub) {
             return Ok(Some(outcome(Ok::<_, RollbackError>(format!(
                 "the update of {name} to {} stops and rolls back to {}: \
                  sys/packages/{name}/last_update",
@@ -2556,7 +2282,7 @@ fn close_stale(ctl: &Control) {
         let Some(r) = p.last_update.as_mut() else {
             continue;
         };
-        if r.result != UpdateResult::Checking || ctl.is_updating(&p.name) {
+        if r.result != UpdateResult::Checking || ctl.package_updating(&p.name) {
             continue;
         }
         r.result = UpdateResult::Failed;
@@ -2583,7 +2309,7 @@ fn expire_previous(ctl: &Control, now: u64) {
         let Some(prev) = p.previous.as_deref() else {
             continue;
         };
-        if prev.keep_until >= now || ctl.is_updating(&p.name) {
+        if prev.keep_until >= now || ctl.package_updating(&p.name) {
             continue;
         }
         if prev.def.version != p.version {
@@ -2626,7 +2352,7 @@ pub(super) async fn resume(ctl: Arc<Control>, ctx: LinkCtx, embedded: super::Run
             return;
         }
         // `closing` falls when the new router is up ([`Control::reopen`])
-        if !ctl.closing.load(std::sync::atomic::Ordering::SeqCst) {
+        if !ctl.claims.closing() {
             let paused =
                 std::mem::take(&mut *ctl.paused_checks.lock().unwrap_or_else(|p| p.into_inner()));
             for mut plan in paused {
@@ -2762,10 +2488,8 @@ mod tests {
     fn a_report_left_checking_is_closed_at_the_next_start() {
         let ctl = super::super::tests::control("upd-stale", false, |_| {});
         updated(&ctl, u64::MAX);
-        ctl.updating
-            .lock()
-            .unwrap()
-            .insert("pkg".to_owned(), Phase::Checking { stop: None });
+        let claim = ctl.claim_package("pkg").unwrap();
+        claim.checking();
         close_stale(&ctl);
         let r = ctl.registry().packages["pkg"].last_update.clone().unwrap();
         assert_eq!(r.result, UpdateResult::Checking, "its check runs");
@@ -2776,7 +2500,7 @@ mod tests {
             "a refusal is an error (docs/links.md §1)"
         );
 
-        ctl.updating.lock().unwrap().clear();
+        drop(claim);
         close_stale(&ctl);
         let p = ctl.registry().packages["pkg"].clone();
         let r = p.last_update.unwrap();
@@ -2800,13 +2524,10 @@ mod tests {
         let old_dir = root.join("pkg/1.0.0");
         expire_previous(&ctl, 1_000);
         assert!(old_dir.is_dir() && ctl.registry().packages["pkg"].previous.is_some());
-        ctl.updating
-            .lock()
-            .unwrap()
-            .insert("pkg".to_owned(), Phase::Working);
+        let claim = ctl.claim_package("pkg").unwrap();
         expire_previous(&ctl, 1_001);
         assert!(old_dir.is_dir(), "kept while the update is being checked");
-        ctl.updating.lock().unwrap().clear();
+        drop(claim);
         expire_previous(&ctl, 1_001);
         assert!(!old_dir.exists() && root.join("pkg/1.1.0").is_dir());
         let now = ctl.registry().packages["pkg"].clone();
@@ -2894,14 +2615,14 @@ mod tests {
         // its links are not stopped, started, removed or backed up
         assert_eq!(ctl.link_busy("l1").unwrap().status, Status::Busy);
         // rollback stops only a check, not the first steps of an update
-        assert!(!ctl.request_update_stop("pkg", "user:a"));
+        assert!(!ctl.claims.request_stop("pkg", "user:a"));
         claim.checking();
-        assert!(ctl.request_update_stop("pkg", "user:a"));
-        assert_eq!(ctl.update_stop_requested("pkg").as_deref(), Some("user:a"));
+        assert!(ctl.claims.request_stop("pkg", "user:a"));
+        assert_eq!(ctl.claims.stop_requested("pkg").as_deref(), Some("user:a"));
         // another package is free
         drop(ctl.claim_package("other").unwrap());
         // a restore that replaces the broker's state waits for it
-        assert_eq!(ctl.replacing(true).unwrap_err().status, Status::Busy);
+        assert_eq!(ctl.claims.broker().err().unwrap().status, Status::Busy);
         drop(claim);
         assert!(ctl.not_updating("pkg").is_ok() && ctl.link_busy("l1").is_none());
 
@@ -2913,12 +2634,15 @@ mod tests {
         assert!(ctl.link_busy("l1").is_none());
 
         // while a replace is staged nothing is taken
-        ctl.replacing(true).unwrap();
-        assert_eq!(ctl.replacing(true).unwrap_err().status, Status::Busy);
+        let broker = ctl.claims.broker().unwrap();
+        assert_eq!(ctl.claims.broker().err().unwrap().status, Status::Busy);
         assert_eq!(ctl.claim_package("pkg").err().unwrap().status, Status::Busy);
         assert_eq!(ctl.claim_link("l1").err().unwrap().status, Status::Busy);
-        assert!(!ctl.any_claim(), "a refused claim leaves nothing");
-        ctl.replacing(false).unwrap();
+        assert!(
+            ctl.claims.holder().is_none(),
+            "a refused claim leaves nothing"
+        );
+        drop(broker);
         drop(ctl.claim_package("pkg").unwrap());
     }
 

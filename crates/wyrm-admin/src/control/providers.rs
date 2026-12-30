@@ -2613,7 +2613,7 @@ mod tests {
             tx
         };
         let old = tokio::spawn(bring_and(ctl.clone(), |_| panic!("the old router is gone")));
-        while ctl.inflight.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        while ctl.claims.steps() == 0 {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         old.abort();
