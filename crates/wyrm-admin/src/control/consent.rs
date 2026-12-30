@@ -1,10 +1,10 @@
 //! Consent (ADR 0087 §1): what code may do and a person must have seen, as values. The readers
-//! ([`ParamsReach`], [`HostGrants`](crate::registry::HostGrants), the
+//! ([`ParamsReach`], [`HostGrants`], the
 //! [`Capabilities`](wyrm_link_sdk::package::Capabilities) of a package) give [`Ask`]s; each
 //! operation puts them in rows and says them in its own words.
 
 use super::*;
-use crate::registry::LinkGrant;
+use crate::registry::{HostGrants, LinkGrant};
 use wyrm_core::decode::DecodeError;
 
 /// One thing that code may do and a person must have seen.
@@ -52,7 +52,7 @@ impl Ask {
         }
     }
 
-    pub fn of_host(host: &crate::registry::HostGrants) -> Vec<Self> {
+    pub fn of_host(host: &HostGrants) -> Vec<Self> {
         host.in_words().into_iter().map(Self::Host).collect()
     }
 
@@ -197,5 +197,123 @@ impl Asks {
     /// Each row in words, for an operation on one package or link, which its answer names.
     pub fn words(&self) -> Vec<String> {
         self.0.iter().map(Row::words).collect()
+    }
+}
+
+/// Proof that the asks of an operation were answered. The steps that give rights take it. Its
+/// field is private, and [`Asks::answer`] is the only way to one.
+#[derive(Debug)]
+pub(super) struct Accepted(());
+
+/// What a new link gets of the host, after an answer.
+#[derive(Debug)]
+pub(super) struct GivenHost(HostGrants);
+
+impl Accepted {
+    /// With this answer a new link gets `host`.
+    pub fn gives(&self, host: HostGrants) -> GivenHost {
+        GivenHost(host)
+    }
+}
+
+impl GivenHost {
+    pub fn into_grants(self) -> HostGrants {
+        self.0
+    }
+}
+
+/// Proof of [`Asks::answer_rollback`] that nobody was asked: it opens no step that takes an
+/// [`Accepted`].
+#[derive(Debug)]
+pub(super) struct Unasked(());
+
+/// Who answers for what a rollback opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RollbackBy {
+    /// Who asks for it, with `accept` or without.
+    Person { accept: bool },
+    /// The health check of an update, which has nobody to ask.
+    HealthCheck,
+}
+
+/// With what a rollback goes on.
+#[derive(Debug)]
+pub(super) enum RollbackLeave {
+    /// The asks were answered, or there were none.
+    Answered(Accepted),
+    /// There were asks and nobody to answer them. Each link comes back with the data it had
+    /// before the update, and one whose data does not come back is held.
+    DataComesBack(Unasked),
+}
+
+impl RollbackLeave {
+    pub fn is_unasked(&self) -> bool {
+        matches!(self, Self::DataComesBack(_))
+    }
+}
+
+impl Asks {
+    /// `Ok` when nothing is asked, with `accept` or without; else the asks that are not accepted.
+    pub fn answer(self, accept: bool) -> Result<Accepted, Asks> {
+        match accept || self.is_empty() {
+            true => Ok(Accepted(())),
+            false => Err(self),
+        }
+    }
+
+    /// The answer for a rollback. A person answers as for any operation. The health check goes on
+    /// unasked only when each link has a restore point to apply (`all_have_points`): what was
+    /// entered under the version that is left goes with its data.
+    pub fn answer_rollback(
+        self,
+        by: RollbackBy,
+        all_have_points: bool,
+    ) -> Result<RollbackLeave, Asks> {
+        let accept = by == RollbackBy::Person { accept: true };
+        self.answer(accept)
+            .map(RollbackLeave::Answered)
+            .or_else(|asks| match by {
+                RollbackBy::HealthCheck if all_have_points => {
+                    Ok(RollbackLeave::DataComesBack(Unasked(())))
+                }
+                RollbackBy::HealthCheck | RollbackBy::Person { .. } => Err(asks),
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_health_check_goes_on_unasked_and_only_with_every_restore_point() {
+        let some = || {
+            let mut asks = Asks::default();
+            asks.each(&Owner::Nobody, [Ask::StoredData]);
+            asks
+        };
+        let person = |accept| RollbackBy::Person { accept };
+        let unasked = |asks: Asks, by, points| {
+            let leave = asks.answer_rollback(by, points).ok();
+            leave.map(|l| l.is_unasked())
+        };
+        for points in [false, true] {
+            assert_eq!(unasked(some(), person(true), points), Some(false));
+            assert_eq!(unasked(some(), person(false), points), None);
+            for by in [person(false), person(true), RollbackBy::HealthCheck] {
+                assert_eq!(unasked(Asks::default(), by, points), Some(false));
+            }
+        }
+        assert_eq!(unasked(some(), RollbackBy::HealthCheck, true), Some(true));
+        assert_eq!(unasked(some(), RollbackBy::HealthCheck, false), None);
+    }
+
+    #[test]
+    fn what_is_not_accepted_comes_back() {
+        let mut asks = Asks::default();
+        assert!(asks.clone().answer(false).is_ok());
+        asks.each(&Owner::Nobody, [Ask::StoredData]);
+        assert!(asks.clone().answer(true).is_ok());
+        assert_eq!(asks.clone().answer(false).unwrap_err(), asks);
     }
 }

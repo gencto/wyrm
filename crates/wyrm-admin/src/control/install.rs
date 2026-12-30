@@ -545,22 +545,23 @@ impl Admin {
         // A new link gets the package's network allowlist and grants: only when the installer
         // saw them and said so (security review WASM-1: a compromised repository or URL could
         // ship egress and PLC writes that applied unasked). Nothing is installed without it.
-        if !reg.links.contains_key(link) && !accept {
-            let of = Owner::Package(def.name.clone());
-            let mut asks = rights_of(&def, app.as_ref());
-            // the person who made the image chose what its packages reach on the host
-            let host = crate::official::host_asked(&def);
-            if trust != Trust::Image {
-                asks.each(&of, Ask::of_host(&host));
-            }
-            if !asks.is_empty() {
-                return Err(InstallError::Asks {
-                    name: def.name,
-                    version: def.version,
+        let accepted = match reg.links.contains_key(link) {
+            true => None,
+            false => {
+                let of = Owner::Package(def.name.clone());
+                let mut asks = rights_of(&def, app.as_ref());
+                // the person who made the image chose what its packages reach on the host
+                if trust != Trust::Image {
+                    asks.each(&of, Ask::of_host(&crate::official::host_asked(&def)));
+                }
+                let accepted = asks.answer(accept).map_err(|asks| InstallError::Asks {
+                    name: def.name.clone(),
+                    version: def.version.clone(),
                     asks: asks.words(),
-                });
+                })?;
+                Some(accepted)
             }
-        }
+        };
         let mut message = match reg.packages.get(&def.name) {
             Some(old) if old.version == def.version => {
                 if old.sha256 != def.sha256 {
@@ -605,7 +606,8 @@ impl Admin {
                 format!("package {} {} installed", def.name, def.version)
             }
         };
-        if !reg.links.contains_key(link) {
+        // a new link
+        if let Some(accepted) = accepted {
             let no_params = || Value::Map(Default::default());
             let (mode, params) = match def.kind {
                 // a portable app as a process: its capabilities as params, as
@@ -621,7 +623,7 @@ impl Admin {
             };
             // shown above, or the image's
             let host = crate::official::host_asked(&def);
-            let given = HostAsk::Given(host.clone());
+            let given = HostAsk::Given(accepted.gives(host.clone()));
             self.install_link(link.to_owned(), driver, Some(mode), params, given, sub)
                 .await
                 .map_err(InstallError::Link)?;

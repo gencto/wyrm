@@ -44,7 +44,7 @@ pub(super) enum HostAsk {
     /// A person installs it on what is here, with `accept` or without: asked again.
     Person { accept: bool },
     /// Shown and accepted before.
-    Given(HostGrants),
+    Given(consent::GivenHost),
 }
 
 /// The words for a refused install or an audit record, `None` for nothing.
@@ -158,22 +158,22 @@ impl HostAsk {
         package: Option<&PackageDef>,
     ) -> Result<HostGrants, LinkError> {
         match (self, package) {
-            (HostAsk::Given(h), _) => Ok(h),
+            (HostAsk::Given(h), _) => Ok(h.into_grants()),
             (HostAsk::Person { .. }, None) => Ok(of_build(driver, mode)),
             (HostAsk::Person { accept }, Some(p)) => {
                 let asked = host_asked(p);
                 let mut asks = Asks::default();
                 let more = Ask::of_host(&asked.beyond(&host_unasked(p)));
                 asks.each(&Owner::Package(p.name.clone()), more);
-                if !asks.is_empty() && !accept {
-                    return Err(LinkError::invalid_parameter(format!(
+                match asks.answer(accept) {
+                    Ok(_) => Ok(asked),
+                    Err(asks) => Err(LinkError::invalid_parameter(format!(
                         "package {} asks for: {}. Nothing is installed: read it, then \
                          install again with Accept Requested Rights",
                         p.name,
                         asks.words().join("; ")
-                    )));
+                    ))),
                 }
-                Ok(asked)
             }
         }
     }

@@ -1654,24 +1654,33 @@ impl Control {
         };
         st.asks.append(self.new_reach_of(&after, &st.changed));
         st.write_registry()?;
-        if !st.asks.is_empty() && !accept {
-            return Err(BrokerRestoreError::Asks {
-                asks: in_words(&st.asks),
-            });
-        }
-        let Staging { data, plan, .. } = st;
+        let Staging {
+            data, plan, asks, ..
+        } = st;
+        let accepted = asks
+            .answer(accept)
+            .map_err(|asks| BrokerRestoreError::Asks {
+                asks: in_words(&asks),
+            })?;
         // the secret store of the backup opens with the key that comes with it
         if keys && data.join(SECRETS_BIN).is_file() && data.join("secrets.key").is_file() {
             crate::secrets::SecretStore::open(&data)
                 .map(drop)
                 .map_err(BrokerRestoreError::SecretStore)?;
         }
-        let text = serde_json::to_vec_pretty(&plan).map_err(BrokerRestoreError::PlanEncode)?;
-        secret::write_private(&tmp.join(PLAN), &text).map_err(|e| FileError::new(tmp, e))?;
+        write_plan(tmp, &plan, &accepted)?;
         // as the start that applies it will read it
         read_plan(tmp)?;
         Ok(plan)
     }
+}
+
+/// The plan makes the staged files a restore that the next start applies, with all the rights in
+/// them.
+fn write_plan(tmp: &Path, plan: &Plan, _: &Accepted) -> Result<(), BrokerRestoreError> {
+    let text = serde_json::to_vec_pretty(plan).map_err(BrokerRestoreError::PlanEncode)?;
+    secret::write_private(&tmp.join(PLAN), &text).map_err(|e| FileError::new(tmp, e))?;
+    Ok(())
 }
 
 /// The asks of a broker restore in words: each row names its package or link.

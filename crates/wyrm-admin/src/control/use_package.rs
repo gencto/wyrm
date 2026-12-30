@@ -55,6 +55,7 @@ struct Move {
     def: LinkDef,
     package: PackageDef,
     more: More,
+    accepted: Accepted,
     sub: String,
     _claims: Claims,
 }
@@ -100,7 +101,7 @@ impl Move {
         admin.stop_link(id, sub).await?;
         // an edit that was under way when the link was claimed is not lost
         let moved = match admin.def(id)? == self.def {
-            true => admin.put_on(&self.def, &self.package, self.more, sub),
+            true => admin.put_on(&self.def, &self.package, self.more, &self.accepted, sub),
             false => Err(LinkError::new(
                 Status::Busy,
                 format!("link {id} was changed meanwhile; try again"),
@@ -177,14 +178,14 @@ impl Admin {
             };
             asks.each(&Owner::Link(def.id.clone()), [network]);
         }
-        if !asks.is_empty() && !a.accept {
-            return Err(refused(format!(
+        let accepted = asks.answer(a.accept).map_err(|asks| {
+            refused(format!(
                 "package {} asks for: {}. The link stays as it is: read it, then ask again with \
                  Accept Requested Rights",
                 a.package,
                 asks.words().join("; ")
-            )));
-        }
+            ))
+        })?;
         if self.ctl.cfg.link_endpoint.is_none() && package.kind == PackageKind::Process {
             return Err(LinkError::not_supported(
                 "process mode needs a tls/ listener",
@@ -195,6 +196,7 @@ impl Admin {
             def,
             package,
             more,
+            accepted,
             sub: sub.to_owned(),
             _claims: claims,
         };
@@ -246,6 +248,7 @@ impl Admin {
         def: &LinkDef,
         package: &PackageDef,
         more: More,
+        _: &Accepted,
         sub: &str,
     ) -> Result<(), LinkError> {
         let params = more.params.as_ref().map(encode_params).transpose()?;

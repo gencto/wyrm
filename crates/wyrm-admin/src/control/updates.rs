@@ -28,7 +28,7 @@
 //! ([`resume`]), with the time it had left.
 
 use super::backups::{BackupError, FileError};
-use super::consent::{Ask, Asks, Owner};
+use super::consent::{Accepted, Ask, Asks, Owner, RollbackBy};
 use super::restore::RestoreError;
 use super::ComponentError;
 use super::{
@@ -1697,6 +1697,7 @@ impl Admin {
         links: &[LinkDef],
         new: &PackageDef,
         app: Option<&Capabilities>,
+        _: &Accepted,
         sub: &str,
     ) -> Result<bool, RightsError> {
         let (mut granted, mut params_changed) = (false, false);
@@ -1814,10 +1815,11 @@ impl Admin {
         links: &[LinkDef],
         def: &PackageDef,
         app: Option<&Capabilities>,
+        accepted: &Accepted,
         sub: &str,
         m: &mut String,
     ) -> bool {
-        let params_changed = match self.apply_rights(links, def, app, sub) {
+        let params_changed = match self.apply_rights(links, def, app, accepted, sub) {
             Ok(changed) => changed,
             Err(e) => {
                 m.push_str(&format!("; the accepted rights were not all applied: {e}"));
@@ -1881,14 +1883,12 @@ impl Admin {
             let new = marks.beyond(&ctl.marks_here(old).await);
             asks.each(&of, new.ask());
         }
-        if !asks.is_empty() && !accept {
-            return Err(UpdateError::Asks {
-                name,
-                version: def.version,
-                // what more than one link is asked is read once
-                asks: BTreeSet::from_iter(asks.words()).into_iter().collect(),
-            });
-        }
+        let accepted = asks.answer(accept).map_err(|asks| UpdateError::Asks {
+            name: name.clone(),
+            version: def.version.clone(),
+            // what more than one link is asked is read once
+            asks: BTreeSet::from_iter(asks.words()).into_iter().collect(),
+        })?;
         let reuse = clear_or_reuse_version_dir(old, &def, &root)?;
 
         // Before anything stops: each link's keys.
@@ -1984,7 +1984,7 @@ impl Admin {
             m.push_str(&format!("; {n}"));
         }
         let hot = self
-            .links_on_new_version(&links, &def, app, sub, &mut m)
+            .links_on_new_version(&links, &def, app, &accepted, sub, &mut m)
             .await;
         if !points.is_empty() {
             m.push_str(&format!("; restore points: {}", points.join(", ")));
@@ -2082,7 +2082,14 @@ impl Admin {
             Some(reason) => {
                 // the update did not end well: what the new version wrote goes
                 if let Err(e) = self
-                    .roll_back(&name, &plan.sub, &reason, report.clone(), Some(true), None)
+                    .roll_back(
+                        &name,
+                        &plan.sub,
+                        &reason,
+                        report.clone(),
+                        Some(true),
+                        RollbackBy::HealthCheck,
+                    )
                     .await
                 {
                     report.result = UpdateResult::Failed;
@@ -2152,9 +2159,9 @@ impl Admin {
     /// becomes `last_update` with `rolled_back` and `reason`. Nothing changes
     /// on `Err`.
     ///
-    /// `accept`: what the person who asks for it said of the addresses that the kept version opens
-    /// beyond the present one; `None` for the health check, which has nobody to ask. No params of a
-    /// link are edited during the check, so then only data that is not restored can have some.
+    /// `by` answers for the addresses that the kept version opens beyond the present one
+    /// ([`Asks::answer_rollback`]). No params of a link are edited during a health check, so then
+    /// only data that is not restored can have some.
     async fn roll_back(
         &self,
         name: &str,
@@ -2162,7 +2169,7 @@ impl Admin {
         reason: &str,
         mut report: UpdateReport,
         restore_data: Option<bool>,
-        accept: Option<bool>,
+        by: RollbackBy,
     ) -> Result<String, RollbackError> {
         let ctl = &self.ctl;
         let cur = ctl
@@ -2210,20 +2217,20 @@ impl Admin {
             }
             points.push((l.id.clone(), p.map(|p| p.id)));
         }
-        let asks = match links.is_empty() || accept == Some(true) {
-            true => None,
-            false => ctl.marks_back(&cur, &prev.def).await,
-        };
-        let unasked = asks.is_some();
-        if let Some(asks) =
-            asks.filter(|_| accept.is_some() || points.iter().any(|(_, p)| p.is_none()))
-        {
-            return Err(RollbackError::Asks {
-                name: name.to_owned(),
-                prev: prev.def.version.clone(),
-                asks: asks.words(),
-            });
+        let mut asks = Asks::default();
+        // reading them compiles both components: only to tell them
+        if !links.is_empty() && by != (RollbackBy::Person { accept: true }) {
+            let of = Owner::Package(name.to_owned());
+            asks.each(&of, ctl.marks_back(&cur, &prev.def).await);
         }
+        let all_have_points = points.iter().all(|(_, p)| p.is_some());
+        let leave =
+            asks.answer_rollback(by, all_have_points)
+                .map_err(|asks| RollbackError::Asks {
+                    name: name.to_owned(),
+                    prev: prev.def.version.clone(),
+                    asks: asks.words().join("; "),
+                })?;
         report.result = UpdateResult::RolledBack;
         report.reason = if restore_data {
             format!("{reason}; the links' data is restored from before the update")
@@ -2244,7 +2251,7 @@ impl Admin {
             sub: sub.to_owned(),
             reason: reason.to_owned(),
             keep_data: !restore_data,
-            unasked,
+            unasked: leave.is_unasked(),
         };
         ctl.write_rollback(&pending)?;
         for l in &links {
@@ -2410,7 +2417,7 @@ impl Admin {
                 &format!("rolled back by {sub}"),
                 report,
                 restore_data,
-                Some(a.accept),
+                RollbackBy::Person { accept: a.accept },
             )
             .await;
         Ok(Some(outcome(r)))

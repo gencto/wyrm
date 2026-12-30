@@ -88,7 +88,7 @@ mod trash;
 mod use_package;
 pub use agent::*;
 use audit::*;
-use consent::{Ask, Asks, Owner};
+use consent::{Accepted, Ask, Asks, Owner};
 pub(crate) use declare::*;
 use enrollment::*;
 pub use errors::*;
