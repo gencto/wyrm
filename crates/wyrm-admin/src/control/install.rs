@@ -792,3 +792,115 @@ impl Admin {
             .ok_or_else(|| LinkError::not_found(name.to_owned()))
     }
 }
+
+/// `sys/links ▸ install…`: the actions of the links root, each from its own
+/// source of a link (a driver, a package from a zip, a component, a URL, a
+/// Git repository, the package repository, a backup).
+pub(super) mod links_actions {
+    use super::*;
+
+    pub(crate) async fn invoke(
+        admin: &Admin,
+        path: &str,
+        action: &str,
+        args: Value,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        match action {
+            "install" => admin.install(Install::decode(args)?, sub).await,
+            "install_zip" => {
+                let _busy = admin.ctl.busy()?;
+                let a = InstallZip::decode(args)?;
+                let r = admin
+                    .install_package(
+                        &a.link.name,
+                        a.zip,
+                        PackageSource::person("zip"),
+                        sub,
+                        a.opts,
+                    )
+                    .await;
+                Ok(Some(outcome(r)))
+            }
+            "install_wasm" => {
+                let _busy = admin.ctl.busy()?;
+                let a = InstallWasm::decode(args)?;
+                let r = match packages::wrap_component(&a.link.name, &a.wasm) {
+                    Ok(zip) => {
+                        admin
+                            .install_package(
+                                &a.link.name,
+                                zip,
+                                PackageSource::person("wasm"),
+                                sub,
+                                a.opts,
+                            )
+                            .await
+                    }
+                    Err(e) => Err(e.into()),
+                };
+                Ok(Some(outcome(r)))
+            }
+            "install_url" => {
+                let _busy = admin.ctl.busy()?;
+                let a = InstallUrl::decode(args)?;
+                let r = match crate::fetch::get(&a.url, packages::MAX_ZIP, FETCH_TIMEOUT).await {
+                    Ok(zip) => {
+                        let source = format!("url {}", wyrm_core::weburl::shown(a.url.trim()));
+                        admin
+                            .install_package(
+                                &a.link.name,
+                                zip,
+                                PackageSource::person(source),
+                                sub,
+                                a.opts,
+                            )
+                            .await
+                    }
+                    Err(e) => Err(e.into()),
+                };
+                Ok(Some(outcome(r)))
+            }
+            "install_git" => {
+                let _busy = admin.ctl.busy()?;
+                let a = InstallGit::decode(args)?;
+                let (url, git_ref) = (&a.url, &a.git_ref);
+                let root = admin.ctl.packages_root();
+                // file:// only in the dev profile (tests, a local checkout)
+                let r = match crate::git::clone_zip(url, git_ref, admin.ctl.cfg.dev, &root).await {
+                    Ok((zip, commit)) => {
+                        let url = wyrm_core::weburl::shown(url);
+                        let source = format!("git {url} {git_ref} {commit}");
+                        admin
+                            .install_package(
+                                &a.link.name,
+                                zip,
+                                PackageSource::person(source),
+                                sub,
+                                a.opts,
+                            )
+                            .await
+                    }
+                    Err(e) => Err(e.into()),
+                };
+                Ok(Some(outcome(r)))
+            }
+            "install_repo" => {
+                let _busy = admin.ctl.busy()?;
+                let a = InstallRepo::decode(args)?;
+                Ok(Some(outcome(
+                    admin
+                        .install_from_repo(&a.link.name, &a.package, sub, a.opts)
+                        .await,
+                )))
+            }
+            "install_backup" => {
+                let _busy = admin.ctl.busy()?;
+                let a = restore::InstallBackup::decode(args)?;
+                let done = admin.install_backup(a, sub).await;
+                Ok(Some(outcome(done)))
+            }
+            _ => Err(LinkError::not_supported(format!("{path}/~act/{action}"))),
+        }
+    }
+}

@@ -1,5 +1,7 @@
 //! [`Link`] for [`Admin`]: start, sets and invokes on `sys/**`.
 
+use super::backups::backup_actions;
+use super::updates::package_actions;
 use super::*;
 
 impl Link for Admin {
@@ -347,6 +349,79 @@ impl Link for Admin {
             Ok(Some(v)) => out.reply(v).await,
             Ok(None) => Ok(()),
             Err(e) => Err(e),
+        }
+    }
+}
+
+/// `sys ▸ …`: the actions of the broker itself.
+mod broker_actions {
+    use super::*;
+
+    pub(super) async fn invoke(
+        admin: &Admin,
+        path: &str,
+        action: &str,
+        args: Value,
+        who: &Caller,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        match action {
+            "enroll" => admin.enroll(Enroll::decode(args)?).await,
+            "get_log" => {
+                let a = GetBrokerLog::decode(args)?;
+                let lc = crate::logs::global()
+                    .ok_or_else(|| LinkError::not_supported("no log control"))?;
+                let lines = lc.tail(
+                    a.log.lines(),
+                    a.log.level(),
+                    &a.log.filter,
+                    a.link.as_deref(),
+                );
+                Ok(Some(log_rows(lines)))
+            }
+            "clear_conns" => {
+                <()>::decode(args)?;
+                admin.clear_conns(sub).await
+            }
+            "update" => {
+                let a = broker_update::Update::decode(args)?;
+                broker_update::update(&admin.ctl, &admin.ctx, a, sub).await
+            }
+            "rollback_update" => {
+                // who may do it first: a caller from an upstream is told so,
+                // whatever its arguments are
+                broker_update::rollback_is_local(who.signer.is_some())?;
+                let a = broker_update::RollbackUpdate::decode(args)?;
+                broker_update::rollback(&admin.ctl, a, sub).await
+            }
+            "check_updates" => {
+                <()>::decode(args)?;
+                broker_update::check_updates(&admin.ctl).await
+            }
+            "get_permissions" => {
+                <()>::decode(args)?;
+                Ok(Some(admin.permission_rows()))
+            }
+            "update_permissions" => {
+                let roles = admin
+                    .ctl
+                    .role_grants()
+                    .ok_or_else(|| LinkError::not_supported("no user gateway"))?;
+                let a = UpdatePermissions::decode(args)?;
+                let (role, path, level) = (a.role.as_str(), a.path.as_str(), a.level);
+                roles
+                    .set_grant(role, path, level)
+                    .map_err(LinkError::from)?;
+                admin.ctl.record(
+                    sub,
+                    AuditOp::UpdatePermissions,
+                    role,
+                    Status::Ok,
+                    &format!("{path} {}", level.name()),
+                );
+                Ok(None)
+            }
+            _ => Err(LinkError::not_supported(format!("{path}/~act/{action}"))),
         }
     }
 }
