@@ -940,6 +940,62 @@ mod tests {
         b.session.close().await.unwrap();
     }
 
+    /// What a link gets is what it waited for when it was asked for, on the link as it is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_grants_that_a_link_waits_for_are_of_the_link_as_it_is() {
+        let gate = gate();
+        let (ctl, _asks) = control_asking("accept-of", Arc::new(Slow(gate.clone())));
+        let b = attached_to(ctl, gate, Vec::new()).await;
+        let admin = b.admin();
+        let host = serde_json::json!({ "host": { "listen": true } });
+        let zip = super::super::asks::zip("acme", "1.0.0", PackageKind::Process, host, "");
+        let source = PackageSource {
+            text: "zip".into(),
+            trust: Trust::Image,
+        };
+        admin
+            .install_package("a", zip, source, "t", UpdateOpts::default())
+            .await
+            .unwrap();
+        let none = HostGrants::default();
+        let id = "a".to_owned();
+        b.ctl.apply(Op::SetHostGrants { id, host: none }).unwrap();
+        let accept = || Box::pin(admin.accept_grants("a", "t"));
+        let has = || b.ctl.registry().links["a"].host.clone().unwrap();
+
+        // the link is another one
+        let mut meanwhile = accept();
+        waits(&mut meanwhile).await;
+        let path = "wy/{site}/downstream/x";
+        admin.set_grant("a", path, Perm::Read, "t").unwrap();
+        assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
+        // its package asks for something else
+        let mut meanwhile = accept();
+        waits(&mut meanwhile).await;
+        let asked = b.ctl.registry().packages["acme"].clone();
+        let mut more = asked.clone();
+        more.host = Some(HostGrants {
+            serial_ports: true,
+            ..more.host.unwrap()
+        });
+        b.ctl.apply(Op::PutPackage(more)).unwrap();
+        assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
+        b.ctl.apply(Op::PutPackage(asked)).unwrap();
+        // an operation has it
+        let mut meanwhile = accept();
+        waits(&mut meanwhile).await;
+        let held = b.ctl.claim_package("acme").unwrap();
+        assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
+        drop(held);
+        assert!(has().is_empty());
+
+        accept().await.unwrap();
+        assert!(has().listen && !has().serial_ports);
+        drop(b.ctl.claim_link("a").unwrap());
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
     /// The process of a driver has no net list: who moves a component there is told.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_component_becomes_a_process_only_when_that_is_accepted() {
