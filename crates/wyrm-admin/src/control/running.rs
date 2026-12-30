@@ -657,18 +657,25 @@ mod tests {
 
     /// `use_package` for the link `z`, which runs until its link has stopped.
     async fn moves(b: &Bench, package: &str) -> JoinHandle<wyrm_link_sdk::Result<Option<Value>>> {
-        let (admin, package) = (b.admin(), package.to_owned());
-        let accept = true;
-        let asked = tokio::spawn(async move {
-            admin
-                .use_package("z", UsePackage { package, accept }, "t")
-                .await
-        });
-        b.until("the stop is asked", |b| {
-            b.at.embedded.state().unwanted.contains("z")
-        })
-        .await;
-        asked
+        for _ in 0..500 {
+            let (admin, package) = (b.admin(), package.to_owned());
+            let accept = true;
+            let asked = tokio::spawn(async move {
+                admin
+                    .use_package("z", UsePackage { package, accept }, "t")
+                    .await
+            });
+            let stops = |b: &Bench| b.at.embedded.state().unwanted.contains("z");
+            b.until("the stop is asked", |b| stops(b) || asked.is_finished())
+                .await;
+            if stops(b) {
+                return asked;
+            }
+            // the new router looks at the stored link
+            assert_eq!(asked.await.unwrap().unwrap_err().status, Status::Busy);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("always busy");
     }
 
     /// The steps that give a right to a link give only what the answer was for: the asks of that
@@ -870,6 +877,229 @@ mod tests {
         );
         b.until("it runs with the edit", |b| b.up() == 1).await;
         assert_eq!(b.asked().pop(), Some(narrow()));
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// `action` goes on until it waits for the first time.
+    async fn waits<T>(action: &mut std::pin::Pin<Box<impl std::future::Future<Output = T>>>) {
+        let first = std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(action.as_mut().poll(cx).is_pending())
+        });
+        assert!(first.await, "it is under way");
+    }
+
+    /// An edit writes over the params that it read, with nothing of others in between.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_edit_is_of_what_it_read() {
+        let b = attached("edit-of", vec![def("z", "slow", 1)]).await;
+        b.gate.go.add_permits(5);
+        b.until("it runs", |b| b.up() == 1).await;
+        let admin = b.admin();
+        let to = |net: &str| Value::Map([("net".to_owned(), net.into())].into());
+        let edit = || Box::pin(admin.update_params("z", to("mine"), "t", AuditOp::Update));
+        let has = || decode_params(&b.ctl.registry().links["z"].params);
+
+        let mut meanwhile = edit();
+        waits(&mut meanwhile).await;
+        let (id, mode) = ("z".to_owned(), Mode::Embedded);
+        let params = params("theirs");
+        b.ctl.apply(Op::Update { id, mode, params }).unwrap();
+        assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
+        assert_eq!(has(), to("theirs"));
+
+        let mut meanwhile = edit();
+        waits(&mut meanwhile).await;
+        let held = b.ctl.claim_link("z").unwrap();
+        assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
+        assert_eq!(has(), to("theirs"));
+        drop(held);
+
+        edit().await.unwrap();
+        assert_eq!(has(), to("mine"));
+        drop(b.ctl.claim_link("z").unwrap());
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// Whatever a person changes in the definition of a link is written under `Edit`, and the move
+    /// of a stored link onto the package of its driver too.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_is_written_under_its_edit() {
+        let mut far = def("far", "device", 1);
+        far.mode = Mode::External;
+        far.token_hash = "h".into();
+        let (b, _asks) = two_forms("written-under", "pkg:snmp-wasm", "").await;
+        b.gate.go.add_permits(5);
+        b.until("it runs", |b| b.up() == 1).await;
+        b.ctl.apply(Op::Install(far)).unwrap();
+        let written = || std::mem::take(&mut *b.ctl.edited.lock().unwrap());
+        let under = |id: &str| vec![(id.to_owned(), true)];
+        written();
+        let admin = b.admin();
+        let to = Value::Map([("n".to_owned(), Value::UInt(2))].into());
+        admin
+            .update_params("far", to, "t", AuditOp::Update)
+            .await
+            .unwrap();
+        assert_eq!(written(), under("far"));
+        let path = "wy/{site}/downstream/x";
+        admin.grant("far", path, Perm::Read, "t").await.unwrap();
+        assert_eq!(written(), under("far"));
+        // the node of the value is not declared here: the level is stored before
+        let level = Some(LogLevel::Debug);
+        if let Err(e) = admin.set_link_log_level("far", level, "t").await {
+            assert_eq!(e.status, Status::NotFound, "{e}");
+        }
+        assert_eq!(written(), under("far"));
+
+        // `snmp-wasm` is what a link on `snmp` would move onto, were it the driver's package
+        let z = b.ctl.registry().links["z"].clone();
+        assert!(b.ctl.move_link(&z, "snmp-wasm").unwrap());
+        assert_eq!(written(), under("z"));
+        let held = b.ctl.claim_link("z").unwrap();
+        let z = b.ctl.registry().links["z"].clone();
+        let e = b.ctl.move_link(&z, "snmp-wasm").unwrap_err();
+        assert_eq!(e.status, Status::Busy);
+        assert!(written().is_empty());
+        drop(held);
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// A link's grants are those of the operation that holds the link or its package.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_grant_during_an_operation_is_busy() {
+        let (b, _asks) = two_forms("grant-held", "pkg:snmp-wasm", "").await;
+        b.gate.go.add_permits(5);
+        b.until("it runs", |b| b.up() == 1).await;
+        let admin = b.admin();
+        let grant = || admin.grant("z", "wy/{site}/downstream/x", Perm::Read, "t");
+        let has = || b.ctl.registry().links["z"].grants.len();
+        let package = b.ctl.claim_package("snmp-wasm").unwrap();
+        assert_eq!(grant().await.unwrap_err().status, Status::Busy);
+        drop(package);
+        let link = b.ctl.claim_link("z").unwrap();
+        assert_eq!(grant().await.unwrap_err().status, Status::Busy);
+        drop(link);
+        assert_eq!(has(), 0);
+        // an operation on the other form is not on this link
+        let _other = b.ctl.claim_package("snmp").unwrap();
+        grant().await.unwrap();
+        assert_eq!(has(), 1);
+        drop(b.ctl.claim_link("z").unwrap());
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// What a link gets is what it waited for when it was asked for, on the link as it is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_grants_that_a_link_waits_for_are_of_the_link_as_it_is() {
+        let gate = gate();
+        let (ctl, _asks) = control_asking("accept-of", Arc::new(Slow(gate.clone())));
+        let b = attached_to(ctl, gate, Vec::new()).await;
+        let admin = b.admin();
+        let host = serde_json::json!({ "host": { "listen": true } });
+        let zip = super::super::asks::zip("acme", "1.0.0", PackageKind::Process, host, "");
+        let source = PackageSource {
+            text: "zip".into(),
+            trust: Trust::Image,
+        };
+        admin
+            .install_package("a", zip, source, "t", UpdateOpts::default())
+            .await
+            .unwrap();
+        let none = HostGrants::default();
+        let id = "a".to_owned();
+        b.ctl.apply(Op::SetHostGrants { id, host: none }).unwrap();
+        let accept = || Box::pin(admin.accept_grants("a", "t"));
+        let has = || b.ctl.registry().links["a"].host.clone().unwrap();
+
+        // the link is another one
+        let mut meanwhile = accept();
+        waits(&mut meanwhile).await;
+        let path = "wy/{site}/downstream/x";
+        admin.set_grant("a", path, Perm::Read, "t").unwrap();
+        assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
+        // its package asks for something else
+        let mut meanwhile = accept();
+        waits(&mut meanwhile).await;
+        let asked = b.ctl.registry().packages["acme"].clone();
+        let mut more = asked.clone();
+        more.host = Some(HostGrants {
+            serial_ports: true,
+            ..more.host.unwrap()
+        });
+        b.ctl.apply(Op::PutPackage(more)).unwrap();
+        assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
+        b.ctl.apply(Op::PutPackage(asked)).unwrap();
+        // an operation has it
+        let mut meanwhile = accept();
+        waits(&mut meanwhile).await;
+        let held = b.ctl.claim_package("acme").unwrap();
+        assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
+        drop(held);
+        assert!(has().is_empty());
+
+        b.ctl.edited.lock().unwrap().clear();
+        accept().await.unwrap();
+        assert_eq!(*b.ctl.edited.lock().unwrap(), [("a".to_owned(), true)]);
+        assert!(has().listen && !has().serial_ports);
+        drop(b.ctl.claim_link("a").unwrap());
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// A person's install on a package has the package to its end, and no other operation has it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_install_by_driver_has_the_package() {
+        let (b, _asks) = two_forms("install-has", "pkg:snmp-wasm", "").await;
+        b.gate.go.add_permits(5);
+        b.until("it runs", |b| b.up() == 1).await;
+        let mut p = b.ctl.registry().packages["snmp-wasm"].clone();
+        p.requester = vec![crate::registry::LinkGrant {
+            path: "wy/{site}/downstream/x".into(),
+            perm: Perm::Read,
+        }];
+        b.ctl.apply(Op::PutPackage(p)).unwrap();
+        let admin = b.admin();
+        let install = |id: &str| {
+            let (id, driver) = (id.to_owned(), "pkg:snmp-wasm".to_owned());
+            Box::pin(admin.install_by_driver(id, driver, None, BTreeMap::new(), true, "t"))
+        };
+
+        let held = b.ctl.claim_package("snmp-wasm").unwrap();
+        assert_eq!(install("y").await.unwrap_err().status, Status::Busy);
+        assert!(!b.ctl.registry().links.contains_key("y"));
+        drop(held);
+
+        // whenever it waits, the package is its own
+        let mut under_way = install("y");
+        let mut times = 0;
+        std::future::poll_fn(|cx| {
+            let now = under_way.as_mut().poll(cx);
+            if now.is_pending() {
+                times += 1;
+                assert!(b.ctl.package_updating("snmp-wasm"), "wait {times}");
+            }
+            now
+        })
+        .await
+        .unwrap();
+        assert!(times > 0, "it waits");
+        assert_eq!(b.ctl.registry().links["y"].grants.len(), 1);
+        drop(b.ctl.claim_package("snmp-wasm").unwrap());
+
+        // an update starts the links that it asked for
+        let up = b.up();
+        let def = b.ctl.registry().packages["snmp-wasm"].clone();
+        b.gate.go.add_permits(5);
+        let none = admin.upgrade_links(&[], &def, false, "t").await;
+        assert_eq!((none, b.up()), ((Vec::new(), false), up));
+        assert_eq!(b.asked().len(), 2);
+        let y = b.ctl.registry().links["y"].clone();
+        admin.upgrade_links(&[y], &def, false, "t").await;
+        b.until("it started again", |b| b.asked().len() == 3).await;
         b.at.stop().await;
         b.session.close().await.unwrap();
     }

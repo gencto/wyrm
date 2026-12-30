@@ -1,7 +1,7 @@
 //! Process links held to their own files (ADR 0085): what the admin does before each start
 //! of one, how each is held now, and the restart when a file of the host was replaced.
 
-use super::updates::{LinkClaim, PackageClaim};
+use super::claims::{LinkClaim, PackageClaim};
 use super::*;
 use crate::isolation::{self, FileId, Isolation, Level, Policy, State};
 use crate::supervisor::{Hold, NotReady};

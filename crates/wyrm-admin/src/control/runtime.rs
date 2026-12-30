@@ -443,41 +443,6 @@ impl Control {
         });
     }
 
-    /// Count a long admin action; refused while the broker is closing for
-    /// a rebuild (the caller tries again on the new one).
-    pub(super) fn busy(&self) -> Result<Busy<'_>, LinkError> {
-        use std::sync::atomic::Ordering::SeqCst;
-        // Count first, then look: either `quiesce` sees this action and
-        // waits for it, or the action sees the flag and backs off.
-        self.inflight.fetch_add(1, SeqCst);
-        let b = Busy(self);
-        if self.closing.load(SeqCst) {
-            return Err(LinkError::new(
-                Status::Busy,
-                "the broker is restarting; try again",
-            ));
-        }
-        Ok(b)
-    }
-
-    /// Before the broker stops for a rebuild: refuse new long actions and
-    /// wait (at most `max`) for those in flight, so an install finishes on
-    /// the broker that started it.
-    pub async fn quiesce(&self, max: Duration) {
-        use std::sync::atomic::Ordering::SeqCst;
-        self.closing.store(true, SeqCst);
-        let until = tokio::time::Instant::now() + max;
-        while self.inflight.load(SeqCst) > 0 && tokio::time::Instant::now() < until {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-
-    /// The new broker is up: long actions run again.
-    pub fn reopen(&self) {
-        self.closing
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-    }
-
     /// Stop all supervised processes (broker exit).
     pub async fn shutdown(&self) {
         self.supervisor.stop_all().await;

@@ -39,8 +39,9 @@
 //! A `seed.json` that is missing or cannot be read installs nothing and
 //! writes no marker: it is tried again at every start, with a warning.
 
+use super::claims::LongStep;
 use super::updates::UpdateOpts;
-use super::{iso_utc, Admin, Busy, InstallError};
+use super::{iso_utc, Admin, InstallError};
 use crate::nofollow::{self, NofollowError};
 use crate::packages::MAX_ZIP;
 use serde::{Deserialize, Serialize};
@@ -340,7 +341,7 @@ impl Admin {
 
     /// One long operation, once no router rebuild holds the broker: `None`
     /// after [`BUSY_WAIT`] or when this router has stopped.
-    async fn wait_busy(&self) -> Option<Busy<'_>> {
+    async fn wait_busy(&self) -> Option<LongStep> {
         let until = tokio::time::Instant::now() + BUSY_WAIT;
         loop {
             if self.ctx.is_closed() {

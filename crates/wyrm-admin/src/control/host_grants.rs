@@ -337,7 +337,8 @@ impl Control {
 
 impl Admin {
     /// `links/<id> ▸ accept_grants`: the link gets what its package asks of the host and
-    /// waits for, and starts again with it. Replies what it got, in words.
+    /// waits for, and starts again with it. Replies what it got, in words. `busy` when the link
+    /// or what it waits for is another one after the look at the host's directories.
     pub(super) async fn accept_grants(
         &self,
         id: &str,
@@ -348,8 +349,14 @@ impl Admin {
         let of = def.clone();
         let got = self.ctl.looks(move |ctl| ctl.waiting_words(&of)).await?;
         if !waiting.is_empty() {
+            let edit = self.ctl.edit_of(&def)?;
+            // the package is another record than the link
+            if self.ctl.waiting_grants(&def) != waiting {
+                return Err(claims::changed_meanwhile(id));
+            }
             let host = self.ctl.host_of(&def).with(&waiting);
             self.ctl.set_host(id, def.host.as_ref(), &host, sub)?;
+            drop(edit);
             self.restart_for_grants(id, sub).await?;
         }
         let got = got.into_iter().map(Value::Str).collect();
