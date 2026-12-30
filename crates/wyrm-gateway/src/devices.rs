@@ -23,6 +23,8 @@
 //! is unknown, used or old get one bare refusal without a code, counted by the login
 //! limiter: they tell a caller nothing about which device ids exist.
 
+pub(crate) mod api;
+
 use crate::client::ClientAddr;
 use crate::session::{self, Amr, SessionClaims};
 use crate::users::{Device, Op};

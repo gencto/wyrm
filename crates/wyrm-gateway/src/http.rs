@@ -2,17 +2,15 @@
 
 use crate::client::ClientAddr;
 use crate::cut::CutPath;
-use crate::devices::{Purpose, Refused};
+use crate::devices::Refused;
 use crate::tunnel::OnTunnel;
-use crate::users::MAX_PASSWORD;
 use crate::{AuditEvent, Error, Gateway, LoginError, Principal, SetupError, SetupRefused};
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Query, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post};
 use axum::{Extension, Router};
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -23,7 +21,8 @@ use tokio::sync::watch;
 use tracing::{info, warn};
 use wyrm_core::decode::ArgValue;
 use wyrm_core::{Perm, Status, Value};
-use zeroize::Zeroizing;
+
+pub(crate) use crate::session::api::me_value;
 
 /// Largest HTTP body.
 const MAX_BODY: usize = 64 * 1024;
@@ -31,9 +30,6 @@ const MAX_BODY: usize = 64 * 1024;
 /// (ADR 0011). WebSocket frames stay at 64 KiB. The same value as the Rust
 /// client's, which refuses a larger one before it sends it (tested).
 const MAX_INVOKE_BODY: usize = (64 << 20) + (64 << 10);
-/// Longest setup code a person may type (26 characters with spaces or `-` between the
-/// groups); `setup::code_hash` refuses anything longer too.
-const MAX_SETUP_CODE: usize = 128;
 /// Largest invoke arguments the clients send in a frame (the Rust client's
 /// `MAX_FRAME_ARGS`, Dart's `maxFrameArgs`).
 const MAX_FRAME_ARGS: usize = 60 * 1024;
@@ -242,50 +238,18 @@ pub(crate) fn tls_config(cert: &[u8], key: &[u8]) -> crate::Result<rustls::Serve
 
 fn router(st: AppState) -> Router {
     let r: Router<AppState> = Router::new()
-        .route("/api/login", post(login))
         .route("/api/info", get(info))
-        .route("/api/setup", post(setup))
-        .route("/api/me", get(me))
-        .route("/api/me/sign-out", post(sign_out))
-        .route("/api/confirm", post(confirm_password))
-        .route("/api/device/challenge", post(device_challenge))
-        .route("/api/device/login", post(device_login))
-        .route("/api/device/confirm", post(device_confirm))
-        .route("/api/devices", get(my_devices).post(add_device))
-        .route("/api/devices/{id}", delete(remove_device))
-        .route("/api/users", get(list_users).post(add_user))
-        .route("/api/users/{name}", delete(remove_user))
-        .route("/api/users/{name}/devices", get(user_devices))
-        .route("/api/users/{name}/password", post(set_password))
-        .route("/api/users/{name}/roles", post(set_roles))
-        .route("/api/users/{name}/disabled", post(set_disabled))
+        .merge(crate::session::api::routes())
+        .merge(crate::setup::routes())
+        .merge(crate::devices::api::routes())
+        .merge(crate::users::api::routes())
         .merge(crate::signin::api::routes())
         .merge(crate::viewers::routes())
         .merge(crate::cut::routes())
-        .route("/api/ws-ticket", post(ws_ticket))
         .route("/api/ws", get(crate::ws::upgrade))
         // The body is read in the handler after the checks, with its own limit.
         .route("/api/invoke", post(invoke))
-        // OAuth 2.1 of the remote MCP endpoint (ADR 0041); 404 while it is off
-        .route(
-            "/.well-known/oauth-protected-resource",
-            get(crate::oauth::protected_resource),
-        )
-        .route(
-            "/.well-known/oauth-protected-resource/mcp",
-            get(crate::oauth::protected_resource),
-        )
-        .route(
-            "/.well-known/oauth-authorization-server",
-            get(crate::oauth::authorization_server),
-        )
-        .route("/oauth/register", post(crate::oauth::register))
-        .route(
-            "/oauth/authorize",
-            get(crate::oauth::authorize_page).post(crate::oauth::authorize_submit),
-        )
-        .route("/oauth/token", post(crate::oauth::token))
-        .route("/oauth/sso/{id}", post(crate::oauth::sso_begin))
+        .merge(crate::oauth::routes())
         .layer(DefaultBodyLimit::max(MAX_BODY));
     #[cfg(feature = "mcp")]
     let r = match crate::mcp::router(st.clone()) {
@@ -668,20 +632,6 @@ pub(crate) fn opt_text(
     field(m, k, "text required")
 }
 
-/// `device`: a device id (32 lower-case hex digits), refused with `400` before any limiter
-/// or audit record (security review of PR 86, H1).
-fn device_id(m: &mut BTreeMap<String, Value>) -> Result<String, ApiError> {
-    let d = text(m, "device")?;
-    if !crate::devices::valid_device_id(&d) {
-        return Err(ApiError::bad("device: a device id (32 hex digits)"));
-    }
-    Ok(d)
-}
-
-fn bytes(m: &mut BTreeMap<String, Value>, k: &str) -> Result<Vec<u8>, ApiError> {
-    required(m, k, "bytes required")
-}
-
 /// The request a step-up names, for HTTP: `{method, path, body}` with the body as its
 /// CBOR value, so the hash leaves its secret fields out (a new password).
 pub(crate) fn http_request(method: &str, path: &str, body: &[u8]) -> Value {
@@ -704,10 +654,6 @@ pub(crate) fn step_up(gw: &Gateway, p: &Principal, request: Value) -> Result<(),
         });
         ApiError::from(r)
     })
-}
-
-fn roles(m: &mut BTreeMap<String, Value>) -> Result<Vec<String>, ApiError> {
-    required(m, "roles", "array of text required")
 }
 
 pub(crate) fn bearer(h: &HeaderMap) -> Option<String> {
@@ -774,82 +720,6 @@ impl FromRequestParts<AppState> for Admin {
             Err(ApiError::forbidden())
         }
     }
-}
-
-async fn login(State(st): State<AppState>, from: ClientAddr, body: Bytes) -> ApiResult {
-    let mut m = body_map(&body)?;
-    let user = text(&mut m, "user")?;
-    let password = Zeroizing::new(text(&mut m, "password")?);
-    // the device this login is on (ADR 0050): its `password_due` starts again
-    let device = opt_text(&mut m, "device")?;
-    if user.len() > 64
-        || password.len() > MAX_PASSWORD
-        || device.as_ref().is_some_and(|d| d.len() > 64)
-    {
-        return Err(ApiError::bad("user or password too long"));
-    }
-    // which check the password goes to (ADR 0060 §4): `local`, an LDAP method's id, or
-    // by the name
-    let method = opt_text(&mut m, "method")?.filter(|m| m.len() <= 64);
-    let who = st
-        .gw
-        .password_sign_in(&user, password, method.as_deref(), from)
-        .await?;
-    if let Some(d) = device.as_deref() {
-        // the device saw the password: its `password_due` starts again (ADR 0050)
-        st.gw.password_seen(&who.name, d)?;
-    }
-    let (session, exp) = st.gw.mint_session(&who)?;
-    Ok(cbor(
-        StatusCode::OK,
-        &crate::signin::api::session_body(session, exp, &who),
-    ))
-}
-
-/// `POST /api/setup {code, user, password}` (ADR 0051 §3), no session: the first admin of
-/// a new broker from its one-time setup code → `204`. Refused: `409 no_setup`, `403
-/// setup_code_wrong`, `400` for a user name or password `add_user` refuses, `429` from the
-/// limiter of `/api/login` (the same budget per user and address).
-async fn setup(State(st): State<AppState>, from: ClientAddr, body: Bytes) -> ApiResult {
-    let mut m = body_map(&body)?;
-    let code = Zeroizing::new(text(&mut m, "code")?);
-    let user = text(&mut m, "user")?;
-    let password = Zeroizing::new(text(&mut m, "password")?);
-    if code.len() > MAX_SETUP_CODE || user.len() > 64 || password.len() > MAX_PASSWORD {
-        return Err(ApiError::bad("code, user or password too long"));
-    }
-    // No setup (a broker with users, as most are): answered at once, without a hashing
-    // permit, a blocking thread or a file removal. `complete_setup` checks again under
-    // its lock for the calls that go on.
-    if !st.gw.setup_pending() {
-        return Err(SetupError::NoSetup.into());
-    }
-    // A locked caller never waits for (or holds) a hashing permit.
-    st.gw.check_limit(&user, from)?;
-    let _permit = st.gw.hashing.acquire().await?;
-    let gw = st.gw.clone();
-    tokio::task::spawn_blocking(move || gw.setup_from(&code, &user, &password, from)).await??;
-    Ok(StatusCode::NO_CONTENT.into_response())
-}
-
-async fn ws_ticket(State(st): State<AppState>, headers: HeaderMap) -> ApiResult {
-    let session = bearer(&headers).ok_or_else(ApiError::unauthenticated)?;
-    let p = st
-        .gw
-        .authenticate_any(&session)
-        .ok_or_else(ApiError::unauthenticated)?;
-    if !p.opens_socket() {
-        return Err(ApiError::not_a_person());
-    }
-    has_role(&st.gw, &p)?;
-    let (ticket, exp) = st
-        .gw
-        .ticket_for(p, &session)
-        .ok_or_else(ApiError::unauthenticated)?;
-    Ok(cbor(
-        StatusCode::OK,
-        &map([("ticket", Value::Str(ticket)), ("exp", Value::UInt(exp))]),
-    ))
 }
 
 #[derive(serde::Deserialize)]
@@ -1070,205 +940,12 @@ async fn check_invoke(
     Ok(c)
 }
 
-async fn me(State(st): State<AppState>, Auth(p): Auth) -> ApiResult {
-    let mut doc = me_map(&st.gw, &p);
-    // a person's own identity attributes (ADR 0061 §2.6): `GET /api/me` only (they may be
-    // read from the directory on the way), never to an MCP token
-    if p.is_person() {
-        st.gw.my_attrs(&p.name).await.insert_into(&mut doc);
-        // the gateway's address from the internet (ADR 0080, amendment 2026-12-27): only
-        // somebody it knows learns that the two addresses are one gateway
-        if let Some(origin) = st.gw.tunnel_origin() {
-            doc.insert("tunnel".to_owned(), Value::Str(origin));
-            // what a client compares with the CA it pinned for the main address: a gateway
-            // that only passes a session on has another one
-            if let Some(ca) = st.gw.presented_ca() {
-                let code = crate::devices::ca_fingerprint(ca);
-                doc.insert("ca_fp".to_owned(), Value::Str(code));
-            }
-        }
-    }
-    Ok(cbor(StatusCode::OK, &Value::Map(doc)))
-}
-
-/// The user's own document: `GET /api/me` and each event of the WebSocket `me` stream
-/// (ADR 0062). One builder for both, so they never differ; `GET /api/me` adds a person's
-/// identity attributes (ADR 0061).
-pub(crate) fn me_value(gw: &Gateway, p: &Principal) -> Value {
-    Value::Map(me_map(gw, p))
-}
-
-/// The fields of [`me_value`].
-fn me_map(gw: &Gateway, p: &Principal) -> BTreeMap<String, Value> {
-    let told: Vec<(String, Perm)> = if p.rights.cut().is_some() {
-        p.rights.cut_grants(gw)
-    } else {
-        let all = p.rights.role_grants().list.iter();
-        all.map(|g| (g.k.clone(), g.p)).collect()
-    };
-    let grants = told
-        .into_iter()
-        .map(|(k, p)| map([("k", Value::Str(k)), ("p", Value::from(p.name()))]))
-        .collect();
-    // A company user also learns where its roles come from (ADR 0060 §3.2): the Welcome
-    // names them, and screens limited to company groups read the groups.
-    let source: BTreeMap<String, Value> = gw
-        .user(&p.name)
-        .and_then(|u| {
-            u.company
-                .as_ref()
-                .map(|c| crate::signin::api::role_source(gw, c, &u.roles))
-        })
-        .unwrap_or_default();
-    let mut out = source;
-    out.extend([
-        ("sub".to_owned(), Value::Str(p.name.clone())),
-        (
-            "roles".to_owned(),
-            Value::Array(p.roles.iter().cloned().map(Value::Str).collect()),
-        ),
-        ("grants".to_owned(), Value::Array(grants)),
-        ("max".to_owned(), Value::from(p.rights.max().name())),
-        ("exp".to_owned(), Value::UInt(p.claims.exp)),
-        // The site the gateway serves (peer sites: its `upstream` and
-        // `downstream` sections).
-        ("site".to_owned(), Value::Str(gw.site().to_owned())),
-        // what the grants reach per section, by the proxy's own check (ADR 0062)
-        ("reach".to_owned(), gw.reach(&p.rights).to_value()),
-        // the user management endpoints answer this user
-        ("admin".to_owned(), Value::Bool(gw.is_admin(p))),
-    ]);
-    if let Some(v) = crate::cut::me_field(p) {
-        out.insert("viewer".to_owned(), v);
-    }
-    out
-}
-
-async fn list_users(State(st): State<AppState>, _: Admin) -> ApiResult {
-    let users = st
-        .gw
-        .list_users()
-        .into_iter()
-        .map(|(name, roles, disabled)| {
-            let devices = st.gw.active_devices(&name) as u64;
-            // where the account comes from: `local`, or a company method (ADR 0060)
-            let mut m = crate::signin::api::source_of(&st.gw, &name);
-            m.insert("devices".into(), Value::UInt(devices));
-            m.insert(
-                "roles".into(),
-                Value::Array(roles.into_iter().map(Value::Str).collect()),
-            );
-            m.insert("disabled".into(), Value::Bool(disabled));
-            m.insert("name".into(), Value::Str(name));
-            Value::Map(m)
-        })
-        .collect();
-    Ok(cbor(StatusCode::OK, &Value::Array(users)))
-}
-
 pub(crate) fn changed(gw: &Gateway, by: &Principal, user: &str, change: &'static str) {
     gw.audit(AuditEvent::UserChanged {
         by: format!("user:{}", by.name),
         user: user.to_owned(),
         change,
     });
-}
-
-/// Run argon2 work off the async runtime, bounded like logins.
-async fn hashing<T: Send + 'static>(
-    gw: &Arc<Gateway>,
-    f: impl FnOnce(&Gateway) -> crate::Result<T> + Send + 'static,
-) -> Result<T, ApiError> {
-    let _permit = gw.hashing.acquire().await?;
-    let gw = gw.clone();
-    tokio::task::spawn_blocking(move || f(&gw))
-        .await?
-        .map_err(Into::into)
-}
-
-async fn add_user(State(st): State<AppState>, Admin(by): Admin, body: Bytes) -> ApiResult {
-    step_up(&st.gw, &by, http_request("POST", "/api/users", &body))?;
-    let mut m = body_map(&body)?;
-    let name = text(&mut m, "name")?;
-    let password = Zeroizing::new(text(&mut m, "password")?);
-    let roles = roles(&mut m)?;
-    let n = name.clone();
-    hashing(&st.gw, move |gw| gw.add_user(&n, &password, roles)).await?;
-    changed(&st.gw, &by, &name, "add");
-    Ok(ok())
-}
-
-async fn set_password(
-    State(st): State<AppState>,
-    Admin(by): Admin,
-    Path(name): Path<String>,
-    body: Bytes,
-) -> ApiResult {
-    step_up(
-        &st.gw,
-        &by,
-        http_request("POST", &format!("/api/users/{name}/password"), &body),
-    )?;
-    let mut m = body_map(&body)?;
-    let password = Zeroizing::new(text(&mut m, "password")?);
-    let n = name.clone();
-    hashing(&st.gw, move |gw| gw.set_password(&n, &password)).await?;
-    changed(&st.gw, &by, &name, "password");
-    Ok(ok())
-}
-
-async fn set_roles(
-    State(st): State<AppState>,
-    Admin(by): Admin,
-    Path(name): Path<String>,
-    body: Bytes,
-) -> ApiResult {
-    step_up(
-        &st.gw,
-        &by,
-        http_request("POST", &format!("/api/users/{name}/roles"), &body),
-    )?;
-    let roles = roles(&mut body_map(&body)?)?;
-    st.gw.set_roles(&name, roles)?;
-    changed(&st.gw, &by, &name, "roles");
-    Ok(ok())
-}
-
-async fn set_disabled(
-    State(st): State<AppState>,
-    Admin(by): Admin,
-    Path(name): Path<String>,
-    body: Bytes,
-) -> ApiResult {
-    step_up(
-        &st.gw,
-        &by,
-        http_request("POST", &format!("/api/users/{name}/disabled"), &body),
-    )?;
-    let disabled: bool = required(&mut body_map(&body)?, "disabled", "bool required")?;
-    st.gw.set_disabled(&name, disabled)?;
-    changed(
-        &st.gw,
-        &by,
-        &name,
-        if disabled { "disabled" } else { "enabled" },
-    );
-    Ok(ok())
-}
-
-async fn remove_user(
-    State(st): State<AppState>,
-    Admin(by): Admin,
-    Path(name): Path<String>,
-) -> ApiResult {
-    step_up(
-        &st.gw,
-        &by,
-        http_request("DELETE", &format!("/api/users/{name}"), &[]),
-    )?;
-    st.gw.remove_user(&name)?;
-    changed(&st.gw, &by, &name, "remove");
-    Ok(ok())
 }
 
 async fn info(
@@ -1282,180 +959,8 @@ async fn info(
     Ok(cbor(StatusCode::OK, &st.gw.info_for(on_tunnel.is_some())))
 }
 
-/// `POST /api/me/sign-out`: sign out everywhere (every session, every device key).
-/// A session for one project ends itself alone (ADR 0078).
-async fn sign_out(State(st): State<AppState>, from: ClientAddr, Auth(p): Auth) -> ApiResult {
-    if let Some(c) = p.rights.cut() {
-        st.gw.end_cut(&p, c, from);
-        return Ok(ok());
-    }
-    st.gw.end_sessions(&p.name)?;
-    changed(&st.gw, &p, &p.name, "sign_out");
-    Ok(ok())
-}
-
-/// `POST /api/device/challenge {device}` → `{nonce, exp}`; with a bearer session
-/// `{purpose: "register" | "confirm"}` instead.
-async fn device_challenge(
-    State(st): State<AppState>,
-    from: ClientAddr,
-    headers: HeaderMap,
-    body: Bytes,
-) -> ApiResult {
-    let mut m = body_map(&body)?;
-    let purpose = match opt_text(&mut m, "purpose")?.as_deref() {
-        None | Some("login") => Purpose::Login {
-            device: device_id(&mut m)?,
-        },
-        // a confirm nonce comes with its `confirm_required` refusal, bound to the request
-        Some("register") => {
-            let p = bearer(&headers)
-                .and_then(|t| st.gw.authenticate(&t))
-                .ok_or_else(ApiError::unauthenticated)?;
-            Purpose::Register {
-                user: p.name,
-                jti: p.claims.jti,
-            }
-        }
-        Some(_) => return Err(ApiError::bad("purpose: login or register")),
-    };
-    let (nonce, exp) = st.gw.device_challenge(purpose, from)?;
-    Ok(cbor(
-        StatusCode::OK,
-        &map([
-            ("nonce", Value::Bytes(nonce.to_vec())),
-            ("exp", Value::UInt(exp)),
-        ]),
-    ))
-}
-
-/// `POST /api/devices {name, platform, alg, public_key, attestation?, origin, nonce,
-/// signature}` → `{device}`.
-async fn add_device(
-    State(st): State<AppState>,
-    from: ClientAddr,
-    Auth(p): Auth,
-    body: Bytes,
-) -> ApiResult {
-    let mut m = body_map(&body)?;
-    let name = text(&mut m, "name")?;
-    let platform = text(&mut m, "platform")?;
-    let alg = text(&mut m, "alg")?;
-    let public_key = bytes(&mut m, "public_key")?;
-    let attestation: Option<Vec<u8>> = field(&mut m, "attestation", "bytes")?;
-    let origin = text(&mut m, "origin")?;
-    let nonce = bytes(&mut m, "nonce")?;
-    let signature = bytes(&mut m, "signature")?;
-    let id = st.gw.register_device(
-        &p,
-        &name,
-        &platform,
-        &alg,
-        &public_key,
-        attestation,
-        &origin,
-        &nonce,
-        &signature,
-        from,
-    )?;
-    Ok(cbor(StatusCode::OK, &map([("device", Value::Str(id))])))
-}
-
-/// `POST /api/device/login {device, origin, nonce, signature, session?}` → `{session, exp}`.
-async fn device_login(State(st): State<AppState>, from: ClientAddr, body: Bytes) -> ApiResult {
-    let mut m = body_map(&body)?;
-    let device = device_id(&mut m)?;
-    let origin = text(&mut m, "origin")?;
-    let nonce = bytes(&mut m, "nonce")?;
-    let signature = bytes(&mut m, "signature")?;
-    let keep = opt_text(&mut m, "session")?.map(Zeroizing::new);
-    let (session, exp) = st.gw.device_login(
-        &device,
-        &origin,
-        &nonce,
-        &signature,
-        keep.as_ref().map(|s| s.as_str()),
-        from,
-    )?;
-    Ok(cbor(
-        StatusCode::OK,
-        &map([("session", Value::Str(session)), ("exp", Value::UInt(exp))]),
-    ))
-}
-
-/// `POST /api/device/confirm {device, origin, nonce, request, signature}`.
-async fn device_confirm(
-    State(st): State<AppState>,
-    from: ClientAddr,
-    Auth(p): Auth,
-    body: Bytes,
-) -> ApiResult {
-    let mut m = body_map(&body)?;
-    let device = device_id(&mut m)?;
-    let origin = text(&mut m, "origin")?;
-    let nonce = bytes(&mut m, "nonce")?;
-    let request = bytes(&mut m, "request")?;
-    let signature = bytes(&mut m, "signature")?;
-    st.gw
-        .confirm_device(&p, &device, &origin, &nonce, &request, &signature, from)?;
-    Ok(ok())
-}
-
-/// `POST /api/confirm {password}`.
-async fn confirm_password(
-    State(st): State<AppState>,
-    from: ClientAddr,
-    Auth(p): Auth,
-    body: Bytes,
-) -> ApiResult {
-    let password = Zeroizing::new(text(&mut body_map(&body)?, "password")?);
-    if password.len() > MAX_PASSWORD {
-        return Err(ApiError::bad("password too long"));
-    }
-    st.gw.confirm_password_any(&p, password, from).await?;
-    Ok(ok())
-}
-
-async fn my_devices(State(st): State<AppState>, Auth(p): Auth) -> ApiResult {
-    let rows = st.gw.devices_of(&p.name, p.claims.dev.as_deref());
-    Ok(cbor(StatusCode::OK, &Value::Array(rows)))
-}
-
-async fn user_devices(State(st): State<AppState>, _: Admin, Path(name): Path<String>) -> ApiResult {
-    if st.gw.user(&name).is_none() {
-        return Err(ApiError::new(
-            StatusCode::NOT_FOUND,
-            Status::NotFound,
-            format!("no user {name}"),
-        ));
-    }
-    Ok(cbor(
-        StatusCode::OK,
-        &Value::Array(st.gw.devices_of(&name, None)),
-    ))
-}
-
-/// `DELETE /api/devices/{id}`: its owner turns it off; an admin removes another user's
-/// device (a `config` change: the step-up applies).
-async fn remove_device(
-    State(st): State<AppState>,
-    Auth(p): Auth,
-    Path(id): Path<String>,
-) -> ApiResult {
-    let theirs = st
-        .gw
-        .devices_owner(&id)
-        .is_some_and(|owner| owner != p.name);
-    if theirs && st.gw.is_admin(&p) {
-        step_up(
-            &st.gw,
-            &p,
-            http_request("DELETE", &format!("/api/devices/{id}"), &[]),
-        )?;
-    }
-    st.gw.remove_device(&p, &id)?;
-    Ok(ok())
-}
+#[cfg(test)]
+mod route_list;
 
 #[cfg(all(test, feature = "mcp"))]
 mod limits {

@@ -2,6 +2,8 @@
 //! 0003). Passwords are argon2id PHC strings; hashing happens before the
 //! operation is logged, so the WAL never sees a plaintext password.
 
+pub(crate) mod api;
+
 use crate::devices::{KeyAlg, Platform};
 use crate::signin::store::{AccessRequest, Answer, LocalMode, Method, SignIn};
 use crate::viewers::Viewer;
