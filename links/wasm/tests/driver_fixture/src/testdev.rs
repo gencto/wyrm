@@ -38,11 +38,11 @@ pub struct Conn {
     pub host: String,
     /// Another one, with a default that a later version changes.
     #[cfg_attr(
-        not(feature = "later"),
+        not(feature = "moved"),
         param(default = "192.0.2.7", reach = "udp", default_port = 9)
     )]
     #[cfg_attr(
-        feature = "later",
+        feature = "moved",
         param(default = "192.0.2.8", reach = "udp", default_port = 9)
     )]
     pub spare: String,

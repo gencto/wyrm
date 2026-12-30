@@ -474,7 +474,7 @@ pub fn portable_component(package: &str) -> Option<Vec<u8>> {
     component_with(package, &[])
 }
 
-/// The test driver of `links/wasm`; feature `later` is its next version.
+/// The test driver of `links/wasm`; feature `moved` is a next version.
 pub const DRIVER_FIXTURE: &str = "wyrm-link-wasm-driver-fixture";
 
 /// [`portable_component`] with more arguments of `cargo build`.

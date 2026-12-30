@@ -2646,7 +2646,7 @@ async fn a_link_goes_from_process_to_component_and_back() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_update_with_other_default_addresses_asks() {
     let built = |args: &[&str]| component_with(DRIVER_FIXTURE, args);
-    let (Some(old), Some(new)) = (built(&[]), built(&["--features", "later"])) else {
+    let (Some(old), Some(new)) = (built(&[]), built(&["--features", "moved"])) else {
         eprintln!("SKIP an_update_with_other_default_addresses: no wasm32-unknown-unknown target");
         return;
     };
@@ -2659,7 +2659,8 @@ async fn an_update_with_other_default_addresses_asks() {
     let (ok, installed) = install_zip(&c, "f1", zip("1.0.0", &old)).await;
     assert!(ok, "{installed}");
     let (ok, msg) = install_zip_with(&c, "f1", zip("1.1.0", &new), false).await;
-    assert!(!ok && msg.contains("spare is 192.0.2.8 at first"), "{msg}");
+    assert!(!ok, "{msg}");
+    assert!(msg.contains("spare is 192.0.2.8 at first"), "{msg}");
     assert_eq!(env.ctl.registry().packages["fwdef"].version, "1.0.0");
     assert!(
         installed.contains("spare is 192.0.2.7 at first"),
