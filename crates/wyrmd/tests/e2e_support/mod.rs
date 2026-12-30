@@ -474,6 +474,9 @@ pub fn portable_component(package: &str) -> Option<Vec<u8>> {
     component_with(package, &[])
 }
 
+/// The test driver of `links/wasm`; feature `later` is its next version.
+pub const DRIVER_FIXTURE: &str = "wyrm-link-wasm-driver-fixture";
+
 /// [`portable_component`] with more arguments of `cargo build`.
 pub fn component_with(package: &str, args: &[&str]) -> Option<Vec<u8>> {
     use std::process::Command;
@@ -493,13 +496,18 @@ pub fn component_with(package: &str, args: &[&str]) -> Option<Vec<u8>> {
     }
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let target = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(package);
-    // a workspace member: the workspace's lock file and release profile
+    let (manifest, features) = match package {
+        // no workspace member, and it has no feature for the form
+        DRIVER_FIXTURE => ("links/wasm/tests/driver_fixture/Cargo.toml", "udp"),
+        // the workspace's lock file and release profile
+        _ => ("Cargo.toml", "wasm"),
+    };
     let out = Command::new(env!("CARGO"))
         .args(["build", "--release", "--lib", "-p", package])
-        .args(["--target", "wasm32-unknown-unknown", "--features", "wasm"])
+        .args(["--target", "wasm32-unknown-unknown", "--features", features])
         .args(args)
         .arg("--manifest-path")
-        .arg(repo.join("Cargo.toml"))
+        .arg(repo.join(manifest))
         .arg("--target-dir")
         .arg(&target)
         .env_remove("RUSTFLAGS")

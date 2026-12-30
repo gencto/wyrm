@@ -1535,7 +1535,7 @@ fn compare(links: &[LinkBefore], now: &[Option<BTreeSet<String>>]) -> Health {
 }
 
 /// Grants and network entries the new version asks for that `link` lacks.
-fn missing_rights(
+pub(super) fn missing_rights(
     link: &LinkDef,
     new: &PackageDef,
     app: Option<&Capabilities>,
@@ -1847,6 +1847,12 @@ impl Admin {
             app.filter(|_| !links.is_empty())
                 .and_then(|c| more_ports(c, had)),
         );
+        // an address that is in a param already becomes a grant with a new mark
+        let marks = ctl.marks_of(&unpacked).await;
+        if !links.is_empty() && marks.in_words().is_some() {
+            let new = marks.beyond(&ctl.marks_here(old).await);
+            asks.extend(new.in_words());
+        }
         if !asks.is_empty() && !accept {
             return Err(UpdateError::Asks {
                 name,

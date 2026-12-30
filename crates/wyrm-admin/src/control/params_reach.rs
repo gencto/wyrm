@@ -6,7 +6,7 @@ use wyrm_core::decode::{DecodeError, Record};
 
 use super::*;
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct ParamsReach {
     /// `net` of the link (a portable app) and of each connection of a WASM driver.
     pub net: Vec<String>,
@@ -19,6 +19,108 @@ pub(super) struct ParamsReach {
     pub own: Option<String>,
     /// `component` of each connection.
     pub code: BTreeSet<String>,
+    /// The connections of a driver component whose addresses nobody here can tell
+    /// ([`Typed::Unknown`]). Known ones are in `net` and `nets`: a typed address is a grant as an
+    /// entry is.
+    pub untold: BTreeMap<String, Value>,
+}
+
+/// The connection params of a driver component in which an address is a grant.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Marks {
+    /// In words, each with its transport and port.
+    names: BTreeSet<String>,
+    /// Why they are not known.
+    unknown: Option<String>,
+}
+
+impl Marks {
+    /// What a person who installs the package reads.
+    pub fn in_words(&self) -> Option<String> {
+        if let Some(e) = &self.unknown {
+            return Some(format!(
+                "which params of a connection hold an address it may send to is not known: {e}"
+            ));
+        }
+        (!self.names.is_empty()).then(|| {
+            let all: Vec<&str> = self.names.iter().map(String::as_str).collect();
+            format!(
+                "it may send to the address that a person enters in {}",
+                all.join(", ")
+            )
+        })
+    }
+
+    /// What is asked of the links on a version with the marks `had`.
+    pub fn beyond(self, had: &Marks) -> Marks {
+        // of a version that nobody can read nothing is known to be given
+        let given = had.unknown.is_none();
+        Marks {
+            names: self
+                .names
+                .into_iter()
+                .filter(|n| !given || !had.names.contains(n))
+                .collect(),
+            unknown: self.unknown,
+        }
+    }
+}
+
+impl Control {
+    async fn marks(self: &Arc<Self>, name: String, bytes: std::io::Result<Vec<u8>>) -> Marks {
+        let read = async {
+            let bytes = bytes.map_err(|e| LinkError::internal(e.to_string()))?;
+            self.looks(move |ctl| ctl.host.marked_params(&name, &bytes))
+                .await?
+        };
+        match read.await {
+            Ok(names) => Marks {
+                names: names.into_iter().collect(),
+                unknown: None,
+            },
+            Err(e) => Marks {
+                names: BTreeSet::new(),
+                unknown: Some(e.message),
+            },
+        }
+    }
+
+    pub(super) async fn marks_of(self: &Arc<Self>, unpacked: &packages::Unpacked) -> Marks {
+        match unpacked.framework_component() {
+            Some(bytes) => self.marks(unpacked.def.name.clone(), bytes).await,
+            None => Marks::default(),
+        }
+    }
+
+    /// Those of the installed package `def`, whose next version is a driver component.
+    pub(super) async fn marks_here(self: &Arc<Self>, def: &PackageDef) -> Marks {
+        if def.kind != PackageKind::Wasm {
+            return Marks::default();
+        }
+        let file = packages::dir(&self.packages_root(), def).join(&def.entry);
+        self.marks(def.name.clone(), std::fs::read(file)).await
+    }
+}
+
+/// What a reader of params must know beside them.
+#[derive(Clone, Copy)]
+pub(super) struct Known<'a> {
+    /// What this broker has built in.
+    pub drivers: &'a [&'a str],
+    /// [`EmbeddedHost::typed_addresses`] of a component in the registry that the link is from.
+    pub typed: &'a dyn Fn(&str, &Value) -> Typed,
+}
+
+/// [`Known::typed`] for the links of `reg`, whose components `host` has.
+pub(super) fn typed_in<'a>(
+    reg: &'a Registry,
+    host: &'a dyn EmbeddedHost,
+) -> impl Fn(&str, &Value) -> Typed + 'a {
+    move |name, connections| match reg.packages.get(name).map(|p| p.kind) {
+        // its process opens what it wants
+        Some(PackageKind::Process) => Typed::Nothing,
+        _ => host.typed_addresses(name, connections),
+    }
 }
 
 /// The driver that link `def` runs on from the next start: a link whose driver this broker
@@ -31,8 +133,7 @@ fn runs_on(def: &LinkDef, drivers: &[&str]) -> String {
 }
 
 impl ParamsReach {
-    /// `drivers`: what this broker has built in.
-    pub fn of(def: &LinkDef, drivers: &[&str]) -> Result<Self, DecodeError> {
+    pub fn of(def: &LinkDef, known: Known<'_>) -> Result<Self, DecodeError> {
         let mut r = match decode_params(&def.params) {
             Value::Null => return Ok(Self::default()),
             v => Record::new(v)?,
@@ -46,7 +147,33 @@ impl ParamsReach {
         }
         out.own = r.opt::<String>("component")?;
         // the driver `wasm` (`links/wasm`), under its name or as a package
-        let driver = runs_on(def, drivers);
+        let driver = runs_on(def, known.drivers);
+        let package = driver.strip_prefix(packages::DRIVER_PREFIX);
+        // a driver of the framework in a component, by its name or as a package
+        let component = match driver.as_str() {
+            "driver" => out.own.clone(),
+            _ if def.mode == Mode::External => None,
+            _ => package.map(str::to_owned),
+        };
+        if let Some(name) = component {
+            if let Some(all) = r.present("connections") {
+                match (known.typed)(&name, &all) {
+                    Typed::Nothing => {}
+                    Typed::Known(list) => {
+                        for e in list {
+                            out.add(None, &e);
+                        }
+                        // what else its connections have is the driver's, not a runtime's
+                        return Ok(out);
+                    }
+                    Typed::Unknown => {
+                        let mut only = Record::of([("connections".to_owned(), all.clone())].into());
+                        out.untold = only.opt("connections")?.unwrap_or_default();
+                    }
+                }
+                r = Record::of([("connections".to_owned(), all)].into());
+            }
+        }
         if driver == "wasm" || driver.starts_with(packages::DRIVER_PREFIX) {
             let all = r.opt::<BTreeMap<String, Value>>("connections")?;
             for (_, c) in all.unwrap_or_default() {
@@ -67,11 +194,32 @@ impl ParamsReach {
     fn add_net(&mut self, code: Option<&str>, text: Option<String>) {
         let text = text.unwrap_or_default();
         for e in wyrm_link_api::net::entries(&text) {
-            self.nets.insert((code.map(str::to_owned), e.to_owned()));
-            if !self.net.iter().any(|h| h == e) {
-                self.net.push(e.to_owned());
-            }
+            self.add(code, e);
         }
+    }
+
+    fn add(&mut self, code: Option<&str>, e: &str) {
+        self.nets.insert((code.map(str::to_owned), e.to_owned()));
+        if !self.net.iter().any(|h| h == e) {
+            self.net.push(e.to_owned());
+        }
+    }
+
+    /// The ask for the connections in `untold` that `had` does not hold as they are.
+    pub fn untold_ask(&self, had: Option<&BTreeMap<String, Value>>) -> Option<String> {
+        let new = |(name, c): &(&String, &Value)| had.and_then(|h| h.get(*name)) != Some(*c);
+        let names: Vec<&str> = self
+            .untold
+            .iter()
+            .filter(new)
+            .map(|(name, _)| name.as_str())
+            .collect();
+        (!names.is_empty()).then(|| {
+            format!(
+                "network: the addresses that its connections name, which are not listed here: {}",
+                names.join(", ")
+            )
+        })
     }
 }
 
@@ -83,9 +231,35 @@ pub(super) struct Replaced<'a> {
     pub changed: &'a BTreeSet<String>,
     /// What this broker has built in.
     pub drivers: &'a [&'a str],
+    pub host: &'a dyn EmbeddedHost,
 }
 
 impl<'a> Replaced<'a> {
+    /// What the params of link `def` of the backup open. The component here tells it of its own
+    /// links only: one that the backup brings may mark other params.
+    fn reach_there(&self, def: &LinkDef) -> Result<ParamsReach, DecodeError> {
+        let typed = |name: &str, connections: &Value| {
+            let kind = self.restored.packages.get(name).map(|p| p.kind);
+            match kind != Some(PackageKind::Process) && !self.same_package(name) {
+                true => Typed::Unknown,
+                false => typed_in(self.restored, self.host)(name, connections),
+            }
+        };
+        let known = Known {
+            drivers: self.drivers,
+            typed: &typed,
+        };
+        ParamsReach::of(def, known)
+    }
+
+    fn reach_here(&self, def: &LinkDef) -> Result<ParamsReach, DecodeError> {
+        let known = Known {
+            drivers: self.drivers,
+            typed: &typed_in(self.here, self.host),
+        };
+        ParamsReach::of(def, known)
+    }
+
     /// The links after the restore: those of the backup, and those of `wyrmd.json5`, which stay
     /// when the backup does not have them and run its packages.
     pub fn links(&self) -> impl Iterator<Item = &'a LinkDef> + use<'a> {
@@ -154,7 +328,8 @@ impl<'a> Replaced<'a> {
         let old = self.here.links.get(&def.id)?;
         let same = old.mode != Mode::External
             && runs_on(old, self.drivers) == driver
-            && ParamsReach::of(old, self.drivers)
+            && self
+                .reach_here(old)
                 .is_ok_and(|o| o.own == reach.own && o.code == reach.code);
         (!same).then(|| {
             let parts = reach
@@ -196,9 +371,9 @@ impl<'a> Replaced<'a> {
 
     fn opened_by(&self, def: &LinkDef, named: &mut BTreeSet<String>, asks: &mut Vec<String>) {
         let id = &def.id;
-        let new = ParamsReach::of(def, self.drivers);
+        let new = self.reach_there(def);
         let old = self.held(def);
-        let old_reach = old.and_then(|l| ParamsReach::of(l, self.drivers).ok());
+        let old_reach = old.and_then(|l| self.reach_here(l).ok());
         let known = new.as_ref().ok().cloned().unwrap_or_default();
         if let Some(what) = self.other_code(def, &known, named) {
             asks.push(format!("link {id}: runs other code: {what}"));
@@ -245,6 +420,11 @@ impl<'a> Replaced<'a> {
                 None => format!("link {id}: network {e}"),
             });
         }
+        // the same connections of the same code open what they opened
+        let held = same_code.then_some(&had.untold);
+        if let Some(ask) = new.untold_ask(held) {
+            asks.push(format!("link {id}: {ask}"));
+        }
         for e in &new.serial {
             if !(same_code && had.serial.contains(e)) {
                 asks.push(format!("link {id}: serial port {e}"));
@@ -268,8 +448,57 @@ mod tests {
             here,
             changed,
             drivers: &["app", "wasm"],
+            host: &Snmp,
         }
         .opened()
+    }
+
+    /// Its component `snmp` is loaded, and `host` and `port` of a connection are an address; it has
+    /// a component `cold`, which is not loaded.
+    struct Snmp;
+
+    impl EmbeddedHost for Snmp {
+        fn drivers(&self) -> Vec<&'static str> {
+            vec!["driver"]
+        }
+        fn validate(&self, _: &str, _: &Value) -> Result<(), LinkError> {
+            Ok(())
+        }
+        fn start(
+            &self,
+            _: Session,
+            _: LinkConfig,
+            _: String,
+            _: Value,
+        ) -> BoxFut<'static, Result<Box<dyn RunningLink>, LinkError>> {
+            Box::pin(async { Err(LinkError::internal("not here")) })
+        }
+        fn typed_addresses(&self, name: &str, connections: &Value) -> Typed {
+            let Value::Map(all) = connections else {
+                return Typed::Nothing;
+            };
+            let host = |c: &Value| match c {
+                Value::Map(c) => match c.get("host") {
+                    Some(Value::Str(h)) => Some(format!("udp:{h}:161")),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match name {
+                "snmp" => Typed::Known(all.values().filter_map(host).collect()),
+                "cold" => Typed::Unknown,
+                _ => Typed::Nothing,
+            }
+        }
+    }
+
+    fn of(def: &LinkDef, drivers: &[&str]) -> Result<ParamsReach, DecodeError> {
+        let typed = |name: &str, c: &Value| Snmp.typed_addresses(name, c);
+        let known = Known {
+            drivers,
+            typed: &typed,
+        };
+        ParamsReach::of(def, known)
     }
 
     fn def(driver: &str, params: Value) -> LinkDef {
@@ -316,7 +545,7 @@ mod tests {
             ),
         ]);
         for driver in ["wasm", "pkg:demo"] {
-            let r = ParamsReach::of(&def(driver, params.clone()), &[]).unwrap();
+            let r = of(&def(driver, params.clone()), &[]).unwrap();
             // as the runtime splits it: spaces and commas
             assert_eq!(
                 r.net,
@@ -326,14 +555,14 @@ mod tests {
             // a connection that names none has none
             assert_eq!(r.code, BTreeSet::from([String::new(), "c".to_owned()]));
         }
-        let none = ParamsReach::of(&def("wasm", Value::Null), &[]).unwrap();
+        let none = of(&def("wasm", Value::Null), &[]).unwrap();
         assert_eq!(none, ParamsReach::default());
         for bad in [
             map(&[("net", Value::UInt(1))]),
             map(&[("serial", Value::UInt(1))]),
             Value::UInt(1),
         ] {
-            assert!(ParamsReach::of(&def("wasm", bad), &[]).is_err());
+            assert!(of(&def("wasm", bad), &[]).is_err());
         }
     }
 
@@ -350,12 +579,59 @@ mod tests {
         ]);
         // under its name, and as the package that an install makes the link on
         for driver in ["driver", "pkg:snmp"] {
-            let r = ParamsReach::of(&def(driver, params.clone()), &["driver"]).unwrap();
-            assert_eq!(r.net, ["udp:10.0.0.0/8:161"], "{driver}");
+            let r = of(&def(driver, params.clone()), &["driver"]).unwrap();
+            assert_eq!(
+                r.net,
+                ["udp:10.0.0.0/8:161", "udp:10.0.0.9:161"],
+                "{driver}"
+            );
             assert_eq!(r.serial, ["bus=/dev/ttyUSB0"], "{driver}");
             assert_eq!(r.own.as_deref(), Some("snmp"), "{driver}");
             // no connection of it runs code of its own
             assert!(r.code.iter().all(String::is_empty), "{driver}");
+        }
+    }
+
+    /// Security: an address that a person typed into a connection is a grant, so a restore that
+    /// changes nothing but it asks, with the address where the component is loaded, and with the
+    /// name of the connection where nobody can tell which param is one.
+    #[test]
+    fn a_restore_that_changes_only_a_host_asks() {
+        let none = BTreeSet::new();
+        for (driver, own) in [("driver", true), ("pkg:", false)] {
+            let reg = |package_: &str, host: &str| {
+                let conn = |h: &str| map(&[("host", h.into())]);
+                let conns = map(&[("a", conn("10.0.0.1")), ("b", conn(host))]);
+                let mut params = vec![("connections", conns)];
+                let mut name = format!("{driver}{package_}");
+                if own {
+                    params.push(("component", package_.into()));
+                    name = driver.into();
+                }
+                let mut r = Registry::default();
+                r.links.insert("a".into(), def(&name, map(&params)));
+                r.packages
+                    .insert(package_.into(), package(package_, "1.0.0"));
+                r
+            };
+            for (name, ask) in [
+                ("snmp", "link a: network udp:10.0.0.3:161"),
+                (
+                    "cold",
+                    "link a: network: the addresses that its connections name, which are not \
+                     listed here: b",
+                ),
+            ] {
+                let here = reg(name, "10.0.0.2");
+                assert!(opened_by(&here, &here, &none).is_empty(), "{driver}{name}");
+                let there = reg(name, "10.0.0.3");
+                assert_eq!(opened_by(&there, &here, &none), [ask], "{driver}{name}");
+            }
+            // other code: it may mark another param, so all are named
+            let here = reg("snmp", "10.0.0.2");
+            let asks = opened_by(&here, &here, &BTreeSet::from(["snmp".to_owned()]));
+            assert!(asks[0].contains("runs other code"), "{asks:?}");
+            assert!(asks[1].ends_with("not listed here: a, b"), "{asks:?}");
         }
     }
 
@@ -411,6 +687,34 @@ mod tests {
         );
     }
 
+    /// An update asks for the marks that the old version had not, and for all when nobody can
+    /// read the old one.
+    #[test]
+    fn new_marks_are_asked() {
+        let marks = |names: &[&str]| Marks {
+            names: names.iter().map(|n| (*n).to_owned()).collect(),
+            unknown: None,
+        };
+        let unread = || Marks {
+            unknown: Some("no file".into()),
+            ..Marks::default()
+        };
+        let old = marks(&["host"]);
+        assert_eq!(marks(&["host"]).beyond(&old).in_words(), None);
+        let asked = marks(&["host", "proxy"]).beyond(&old).in_words().unwrap();
+        assert!(
+            asked.contains("proxy") && !asked.contains("host"),
+            "{asked}"
+        );
+        assert!(marks(&["host"]).beyond(&unread()).in_words().is_some());
+        // a new version that cannot be read is said so
+        assert!(unread()
+            .beyond(&old)
+            .in_words()
+            .unwrap()
+            .contains("no file"));
+    }
+
     /// Review of PR 301: a link that waits for the package of its driver runs that package from
     /// the next start, and is judged by it.
     #[test]
@@ -444,6 +748,7 @@ mod tests {
                 here: &here,
                 changed: &BTreeSet::new(),
                 drivers,
+                host: &Snmp,
             }
             .opened()
         };
@@ -454,6 +759,9 @@ mod tests {
                 "link a: runs other code: package modbus 2.0.0",
                 "link a: write on wy/{site}/downstream/plc",
                 "link a: network 10.0.0.1:502 for component modbus",
+                // another component than the one here: nobody knows what its params mean
+                "link a: network: the addresses that its connections name, which are not listed \
+                 here: x",
                 "link a: serial port bus=/dev/ttyUSB0",
             ]
         );

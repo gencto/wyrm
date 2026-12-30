@@ -420,6 +420,12 @@ fn params_with(name: &str, kind: PackageKind, app: Option<&Capabilities>, store:
 }
 
 impl Unpacked {
+    /// The bytes of its driver of the framework (ADR 0086); `None` when it is anything else.
+    pub fn framework_component(&self) -> Option<std::io::Result<Vec<u8>>> {
+        self.framework
+            .then(|| std::fs::read(self.tmp.join(&self.def.entry)))
+    }
+
     /// The params of a new link on this package ([`link_params`]). A driver of the framework has
     /// no store, and its `connections` start empty.
     pub fn link_params(&self) -> Value {
@@ -531,17 +537,27 @@ fn udp_note(path: &Path, caps: &Capabilities) -> Option<String> {
         .and_then(|b| wyrm_wasm_host::component_imports(&b).ok())?;
     let asked = wyrm_wasm_host::NetPolicy::parse(&caps.net.join(",")).is_ok_and(|p| p.has_udp());
     (imports.contains(&Import::IoUdp) && !asked)
-        .then(|| "the app can use UDP, and its net list has no udp: entry".to_owned())
+        .then(|| "it can use UDP, and its net list has no udp: entry".to_owned())
+}
+
+/// The manifest of the installed package in `dir`; `None` when it cannot be read.
+fn manifest_in(dir: &Path) -> Option<Manifest> {
+    let b = std::fs::read(dir.join(MANIFEST)).ok()?;
+    serde_json::from_slice(&b).ok()
 }
 
 /// The serial ports that the installed package in `dir` asks for: what a person was shown. A
 /// manifest that cannot be read gives 0, so an update asks again.
 pub fn serial_asked(dir: &Path) -> u32 {
-    std::fs::read(dir.join(MANIFEST))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Manifest>(&b).ok())
+    manifest_in(dir)
         .and_then(|m| m.capabilities)
         .map_or(0, |c| c.serial())
+}
+
+/// What the installed package in `dir` asks for in its manifest (the defaults when it names
+/// nothing); `None` when the manifest cannot be read.
+pub fn capabilities_in(dir: &Path) -> Option<Capabilities> {
+    manifest_in(dir).map(|m| m.capabilities.unwrap_or_default())
 }
 
 /// `capabilities.net` parses as the link will parse it.
