@@ -20,7 +20,7 @@ pub enum AdminCmd {
         mode: Option<String>,
         #[arg(long = "param")]
         params: Vec<String>,
-        /// Accept what the package of the driver asks of the host (serial ports, a TCP
+        /// Accept what the package of the driver asks for (network, grants, serial ports, a TCP
         /// listener, directories): without this it is shown and nothing is installed.
         #[arg(long)]
         accept: bool,
