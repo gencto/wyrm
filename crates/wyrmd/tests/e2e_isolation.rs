@@ -514,9 +514,12 @@ async fn compiled_code_is_kept_between_starts() {
         let all = std::fs::read_dir(&dir).into_iter().flatten().flatten();
         all.map(|e| e.path()).collect()
     };
+    // the one file, once it has its name: it is written under another (`.tmp-…`) and renamed
     let one = || async {
         match kept().as_slice() {
-            [one] => std::fs::metadata(one).ok().map(|m| (one.clone(), m.ino())),
+            [one] if !one.file_name()?.to_str()?.starts_with(".tmp-") => {
+                std::fs::metadata(one).ok().map(|m| (one.clone(), m.ino()))
+            }
             _ => None,
         }
     };
