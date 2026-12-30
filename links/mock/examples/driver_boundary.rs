@@ -359,6 +359,7 @@ fn child(args: &Args, form: Form, name: &str) {
                     component: package(if case.what == What::Shared { 0 } else { i }),
                     memory_mb: 64,
                     call_ms: 2000,
+                    net: Default::default(),
                     tree: tree(),
                 };
                 run::<DriverLink>(case.what, case.shape, args.secs, cfg, &line).await;

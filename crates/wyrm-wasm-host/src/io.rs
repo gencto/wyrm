@@ -20,7 +20,7 @@ fn answer<T>(r: Result<T, AppError>) -> Answer<T> {
 /// More than the longest IP literal.
 const MAX_IP_LEN: usize = 64;
 
-fn ip(s: &str) -> Result<IpAddr, AppError> {
+pub(crate) fn ip(s: &str) -> Result<IpAddr, AppError> {
     // the component's text may be as long as its memory: not repeated before it is measured
     if s.len() > MAX_IP_LEN {
         return Err(AppError::new(
@@ -31,6 +31,10 @@ fn ip(s: &str) -> Result<IpAddr, AppError> {
     s.parse().map_err(|_not_an_address| {
         AppError::new(Status::InvalidParameter, format!("{s:?}: an IP literal"))
     })
+}
+
+pub(crate) fn opt_ip(s: Option<&str>) -> Result<Option<IpAddr>, AppError> {
+    s.map(ip).transpose()
 }
 
 impl clock::Host for Ctx {
@@ -46,7 +50,7 @@ impl clock::Host for Ctx {
 impl udp::Host for Ctx {
     fn bind(&mut self, o: udp::Options) -> Answer<u32> {
         let h = self.app()?;
-        answer(o.addr.as_deref().map(ip).transpose().and_then(|addr| {
+        answer(opt_ip(o.addr.as_deref()).and_then(|addr| {
             h.udp_bind(&UdpOptions {
                 port: o.port,
                 addr,

@@ -1,13 +1,20 @@
 //! `testdev`: a driver whose points and actions do what a test needs. One source, compiled into
 //! `tests/driver.rs` and built as a component.
 
+#![allow(
+    unexpected_cfgs,
+    reason = "the features are those of the component; natively it is a module of a test"
+)]
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use wyrm_core::meta::{NodeMeta, Writable};
+use wyrm_core::meta::{NodeMeta, ParamMeta, Writable};
 use wyrm_core::{ActionMeta, TypeCode, Value};
+use wyrm_driver_api::branch::Node;
 use wyrm_driver_api::{
-    Arrival, Driver, DriverError, Level, LinkError, Outcome, ParamEnum, Params, PointId, Target,
+    branch, Arrival, Converted, Driver, DriverError, Level, LinkError, Outcome, ParamEnum, Params,
+    PointId, Target,
 };
 
 #[derive(Debug, Clone, PartialEq, Params)]
@@ -26,6 +33,26 @@ pub struct Conn {
     pub came_ms: u32,
     #[param(default = "", secret)]
     pub token: String,
+    /// An address; only the action `say` sends, to where its caller wants.
+    #[param(default = "", reach = "udp", default_port = 161)]
+    pub host: String,
+    /// Another one, with a default that a later version changes.
+    #[cfg_attr(
+        not(feature = "later"),
+        param(default = "192.0.2.7", reach = "udp", default_port = 9)
+    )]
+    #[cfg_attr(
+        feature = "later",
+        param(default = "192.0.2.8", reach = "udp", default_port = 9)
+    )]
+    pub spare: String,
+    /// An address only in the later version.
+    #[cfg_attr(not(feature = "later"), param(default = "192.0.2.17"))]
+    #[cfg_attr(
+        feature = "later",
+        param(default = "192.0.2.18", reach = "udp", default_port = 9)
+    )]
+    pub third: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Params)]
@@ -196,6 +223,10 @@ impl Driver for TestDev {
             Level::Connection => vec![
                 ("sleep", ActionMeta::new().timeout_ms(60_000)),
                 ("broken", ActionMeta::new()),
+                (
+                    "say",
+                    ActionMeta::new().param("to", ParamMeta::of(TypeCode::String).required(true)),
+                ),
             ],
             Level::Device => Vec::new(),
         }
@@ -206,13 +237,57 @@ impl Driver for TestDev {
         _conn: &Conn,
         _target: Target<'_, Self>,
         action: &str,
-        _args: &Value,
+        args: &Value,
     ) -> Result<Value, LinkError> {
+        if action == "say" {
+            let Value::Map(m) = args else {
+                return Err(LinkError::invalid_parameter("a map"));
+            };
+            let Some(Value::Str(to)) = m.get("to") else {
+                return Err(LinkError::invalid_parameter("to"));
+            };
+            let told = |e: std::io::Error| LinkError::internal(e.to_string());
+            let any = std::net::SocketAddr::from(([0, 0, 0, 0], 0));
+            let s = wyrm_link_io::UdpSocket::bind(any).await.map_err(told)?;
+            let to: std::net::SocketAddr =
+                to.parse().map_err(|_| LinkError::invalid_parameter("to"))?;
+            s.send_to(b"hello", to).await.map_err(told)?;
+            // an answer, from whoever it comes, within a moment
+            let mut buf = [0; 64];
+            let got = wyrm_link_io::timeout(Duration::from_millis(300), s.recv_from(&mut buf));
+            return Ok(match got.await {
+                Ok(Ok((n, _))) => Value::Bytes(buf[..n].to_vec()),
+                Ok(Err(e)) => return Err(told(e)),
+                Err(_) => Value::Null,
+            });
+        }
         if action == "broken" {
             return Err(LinkError::invalid_parameter("broken"));
         }
         wyrm_link_io::sleep(Duration::from_secs(30)).await;
         Ok(Value::UInt(t.polls))
+    }
+
+    /// `bring {host}`: a connection `brought` with that address, which the driver made up.
+    fn root_imports() -> Vec<(&'static str, ActionMeta)> {
+        let host = wyrm_core::meta::ParamMeta::of(TypeCode::String);
+        vec![("bring", ActionMeta::new().param("host", host))]
+    }
+
+    fn convert(_action: &str, args: &Value) -> Result<Converted, LinkError> {
+        let Value::Map(params) = args.clone() else {
+            return Err(LinkError::invalid_parameter("a map"));
+        };
+        Ok(Converted {
+            connections: vec![Node {
+                level: branch::Level::Connection,
+                name: "brought".into(),
+                params,
+                enabled: true,
+                children: Vec::new(),
+            }],
+            report: Default::default(),
+        })
     }
 
     fn listens(conn: &Conn) -> bool {

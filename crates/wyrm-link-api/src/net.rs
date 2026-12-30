@@ -401,6 +401,12 @@ impl NetPolicy {
         class(ip).is_none() && !private(ip)
     }
 
+    /// An address of no special class (loopback, link-local, multicast, metadata, …): public or
+    /// private. What a person types as the address of a device is a grant for such a one only.
+    pub fn ordinary(ip: IpAddr) -> bool {
+        class(plain(ip)).is_none()
+    }
+
     /// `host` (a name the link asked for), resolved to `ip`, may be reached
     /// on `port` (plain TCP or TLS): `ip` is inside an IP entry, or `host`
     /// matches a name entry and `ip` is a public address. A name never opens

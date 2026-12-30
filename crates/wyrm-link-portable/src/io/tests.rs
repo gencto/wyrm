@@ -39,6 +39,8 @@ fn bench(net: &str, serial: &str, opener: SerialOpener, uses: IoUse) -> Bench {
         )
         .with_io(IoSetup {
             policy,
+            peers: Vec::new(),
+            after: 0,
             serial: SerialPorts::parse(serial).unwrap(),
             opener,
             uses,
@@ -274,13 +276,13 @@ fn a_name_opens_public_addresses_only() {
         Status::PermissionDenied
     );
     for lan in ["127.0.0.1", "10.0.0.7", "169.254.169.254", "fd00::1"] {
-        let r = t.admit("agent.example.com", &[161], [ip(lan)].into_iter());
+        let r = t.admit("agent.example.com", &[161], &[], [ip(lan)].into_iter());
         assert_eq!(status(r), Status::PermissionDenied, "{lan}");
         assert!(!t.may_send(ip(lan), 161), "{lan}");
     }
     let found = [ip("203.0.113.7"), ip("10.0.0.7"), ip("10.0.5.7")];
     let got = t
-        .admit("agent.example.com", &[161], found.into_iter())
+        .admit("agent.example.com", &[161], &[], found.into_iter())
         .unwrap();
     assert_eq!(got, [ip("203.0.113.7"), ip("10.0.5.7")]);
     assert!(t.may_send(ip("203.0.113.7"), 161));
@@ -289,7 +291,7 @@ fn a_name_opens_public_addresses_only() {
     assert!(t.known(ip("203.0.113.7")));
     // the answers are bounded, and go with the instance
     let many = (0..200u8).map(|i| IpAddr::from([203, 0, 113, i]));
-    let _ = t.admit("agent.example.com", &[161], many);
+    let _ = t.admit("agent.example.com", &[161], &[], many);
     assert!(t.answers.len() <= MAX_ANSWERS);
     t.clear();
     assert!(!t.known(ip("203.0.113.7")));

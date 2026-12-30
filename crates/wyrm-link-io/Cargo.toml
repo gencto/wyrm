@@ -1,6 +1,6 @@
 [package]
 name = "wyrm-link-io"
-description = "WYRM link I/O: the clock, timers and tasks a driver uses in place of tokio, native (tokio itself) and in a WebAssembly component (ADR 0086)"
+description = "WYRM link I/O: the clock, timers, tasks and datagrams a driver uses in place of tokio, native (tokio itself) and in a WebAssembly component (ADR 0086)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,8 @@ authors.workspace = true
 wyrm-core.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-tokio = { workspace = true, features = ["rt", "time"] }
+tokio = { workspace = true, features = ["rt", "time", "net"] }
+wyrm-core = { workspace = true, features = ["rand"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["sync"] }

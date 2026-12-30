@@ -13,6 +13,10 @@ crate-type = ["cdylib"]
 [features]
 # imports `wyrm:io/tcp`, which the host does not serve to a driver
 tcp = []
+# sends datagrams
+udp = []
+# the next version of `udp`: other defaults
+later = ["udp"]
 # answers what no honest driver answers
 wild = []
 # computes for long in `check`

@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 wasmtime.workspace = true
 wyrm-link-api.workspace = true
+rustix = { workspace = true, features = ["event"] }
 wyrm-core.workspace = true
 wyrm-malloc.workspace = true
 minicbor.workspace = true

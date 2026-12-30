@@ -4,7 +4,13 @@
 mod testdev;
 
 #[cfg(not(any(feature = "tcp", feature = "wild", feature = "slow")))]
+#[cfg(not(feature = "udp"))]
 wyrm_link_guest::export_driver!(testdev::TestDev);
+#[cfg(all(
+    feature = "udp",
+    not(any(feature = "tcp", feature = "wild", feature = "slow"))
+))]
+wyrm_link_guest::export_driver!(testdev::TestDev, udp);
 
 /// Each call of the world, `testdev`'s own but where `$name` says otherwise.
 #[cfg(any(feature = "tcp", feature = "wild", feature = "slow"))]

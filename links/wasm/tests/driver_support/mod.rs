@@ -73,7 +73,7 @@ fn build(features: &str) -> Vec<u8> {
         .expect("componentize")
 }
 
-/// The components `testdev`, `tcp`, `wild` and `slow` are in the store of this process. `false` (and a
+/// The components `testdev`, `tcp`, `udp`, `wild` and `slow` are in the store of this process. `false` (and a
 /// SKIP line) without the wasm32 target.
 pub fn built(test: &str) -> bool {
     static BUILT: OnceLock<bool> = OnceLock::new();
@@ -86,6 +86,8 @@ pub fn built(test: &str) -> bool {
         for (name, features) in [
             ("testdev", ""),
             ("tcp", "tcp"),
+            ("udp", "udp"),
+            ("later", "later"),
             ("wild", "wild"),
             ("slow", "slow"),
         ] {
@@ -136,6 +138,7 @@ pub fn config(component: &str, tree: Tree) -> DriverConfig {
         component: component.into(),
         memory_mb: 16,
         call_ms: 300,
+        net: Default::default(),
         tree,
     }
 }

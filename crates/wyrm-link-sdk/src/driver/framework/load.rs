@@ -56,6 +56,23 @@ fn check(drv: Drv, params: &Value) -> Result<Vec<String>> {
     Ok(wrong)
 }
 
+/// A connection of `drv` has an address that is a grant when a person typed it.
+pub(super) fn marks_address(drv: Drv) -> bool {
+    let kinds = drv.conn().kinds();
+    kinds
+        .iter()
+        .any(|k| k.schema.iter().any(|s| s.reach.is_some()))
+}
+
+/// A native driver has a param with the name of the mark, and keeps it: such a connection has no
+/// mark. (A component may not have one.)
+pub(super) fn own_imported(drv: Drv) -> bool {
+    let kinds = drv.conn().kinds();
+    kinds
+        .iter()
+        .any(|k| k.schema.iter().any(|s| s.name == IMPORTED))
+}
+
 /// The node an action or a set names.
 pub(super) enum At<'a> {
     Root,
@@ -68,19 +85,16 @@ pub(super) enum At<'a> {
 /// A connection of the tree (`{..Conn, kind?, enabled?, devices?}`).
 pub(super) fn load_conn(drv: Drv, cn: &str, cv: &Value) -> Result<ConnEntry> {
     valid_name(cn)?;
-    let mut cm = map_of(cv);
-    let enabled = is_enabled(&mut cm);
-    let devs_raw = take(&mut cm, "devices")
-        .map(|v| map_of(&v))
-        .unwrap_or_default();
+    let c = conn_fields(cv, own_imported(drv));
     let mut devices = BTreeMap::new();
-    for (dn, dv) in devs_raw {
+    for (dn, dv) in c.devices {
         let entry = load_dev(drv, cn, &dn, &dv)?;
         devices.insert(dn, entry);
     }
     Ok(ConnEntry {
-        slot: Slot::parse(drv.conn(), Value::Map(cm))?,
-        enabled,
+        slot: Slot::parse(drv.conn(), Value::Map(c.params))?,
+        enabled: c.enabled,
+        imported: c.imported,
         devices,
         run: None,
     })

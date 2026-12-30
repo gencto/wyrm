@@ -10,6 +10,9 @@
 //! editor = "...", name = "...", enum)]` (`dest`: a field that says where
 //! secrets go, see `ParamSpec::dest`; `display`: the label people see).
 //!
+//! `#[param(reach = "udp", port = "<field>")]` or `#[param(reach = "udp", default_port = <n>)]`:
+//! the text is the address of a device, see `ParamSpec::reach` (ADR 0086).
+//!
 //! On an enum of newtype variants (`enum Conn { Ip(IpConn), Serial(SerialConn) }`)
 //! the derive makes one node kind per variant: `#[param(name = "...",
 //! display = "...")]` on a variant sets its key (default: snake_case
@@ -125,6 +128,9 @@ struct FieldAttrs {
     is_enum: bool,
     /// The enum is a `wyrm_core::named::Named` set, read through that trait.
     named: bool,
+    reach: Option<syn::LitStr>,
+    port: Option<syn::LitStr>,
+    default_port: Option<syn::LitInt>,
 }
 
 impl FieldAttrs {
@@ -162,10 +168,14 @@ fn field_attrs(attrs: &[syn::Attribute]) -> syn::Result<FieldAttrs> {
                 }
                 Some("editor") => a.editor = Some(editor(&m.value()?.parse::<syn::LitStr>()?)?),
                 Some("name") => a.name = Some(m.value()?.parse::<syn::LitStr>()?.value()),
+                Some("reach") => a.reach = Some(m.value()?.parse()?),
+                Some("port") => a.port = Some(m.value()?.parse()?),
+                Some("default_port") => a.default_port = Some(m.value()?.parse()?),
                 _ => {
                     return Err(m.error(
                         "unknown param attribute; expected default, min, max, secret, dest, desc, \
-                         display, placeholder, editor, name, enum or named",
+                         display, placeholder, editor, name, enum, named, reach, port or \
+                         default_port",
                     ))
                 }
             }
@@ -173,6 +183,49 @@ fn field_attrs(attrs: &[syn::Attribute]) -> syn::Result<FieldAttrs> {
         })?;
     }
     Ok(a)
+}
+
+/// The param names of a struct.
+fn names_of(fields: &syn::FieldsNamed) -> syn::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for f in &fields.named {
+        let own = f.ident.as_ref().map(ToString::to_string);
+        names.extend(field_attrs(&f.attrs)?.name.or(own));
+    }
+    Ok(names)
+}
+
+/// `reach = "udp"` with `port` or `default_port`: the call that marks the spec. `names`: the
+/// fields of the struct, which `port` must be one of.
+fn reach(a: &FieldAttrs, kind: Kind, names: &[String], params: &Tokens) -> syn::Result<Tokens> {
+    let Some(over) = &a.reach else {
+        return match (&a.port, &a.default_port) {
+            (Some(p), _) => Err(syn::Error::new_spanned(p, "port goes with reach")),
+            (_, Some(p)) => Err(syn::Error::new_spanned(p, "default_port goes with reach")),
+            _ => Ok(Tokens::new()),
+        };
+    };
+    if over.value() != "udp" {
+        return Err(syn::Error::new_spanned(over, "unknown reach; expected udp"));
+    }
+    if kind != Kind::Str || a.secret {
+        return Err(syn::Error::new_spanned(
+            over,
+            "reach is for a String that is no secret",
+        ));
+    }
+    let port = match (&a.port, &a.default_port) {
+        (Some(p), None) if names.contains(&p.value()) => quote!(#params::ReachPort::Param(#p)),
+        (Some(p), None) => return Err(syn::Error::new_spanned(p, "no such field")),
+        (None, Some(p)) => quote!(#params::ReachPort::Default(#p)),
+        _ => {
+            return Err(syn::Error::new_spanned(
+                over,
+                "reach needs one of port and default_port",
+            ))
+        }
+    };
+    Ok(quote!(.reach(#params::Transport::Udp, #port)))
 }
 
 /// `editor = "textarea"`: the `wyrm_core::meta::Editor` of that wire name. A
@@ -349,6 +402,7 @@ fn expand_params(root: Root, input: &DeriveInput) -> syn::Result<Tokens> {
     let params = root.params();
     let api = root.api();
     let (mut specs, mut reads, mut writes) = (Vec::new(), Vec::new(), Vec::new());
+    let names = names_of(fields)?;
     for f in &fields.named {
         let Some(ident) = f.ident.as_ref() else {
             return Err(syn::Error::new_spanned(
@@ -433,6 +487,8 @@ fn expand_params(root: Root, input: &DeriveInput) -> syn::Result<Tokens> {
         if let Some(d) = &a.editor {
             spec = quote!(#spec.editor(#d));
         }
+        let mark = reach(&a, kind, &names, &params)?;
+        spec = quote!(#spec #mark);
         specs.push(spec);
 
         reads.push(match kind {
@@ -442,15 +498,7 @@ fn expand_params(root: Root, input: &DeriveInput) -> syn::Result<Tokens> {
             Kind::Float => quote!(#ident: #params::field::f64(m, #name)? as #ty),
             Kind::Enum => quote!(#ident: #params::field::#read::<#ty>(m, #name)?),
         });
-        let value = match kind {
-            Kind::Str => quote!(::wyrm_core::Value::Str(::std::clone::Clone::clone(&self.#ident))),
-            Kind::Bool => quote!(::wyrm_core::Value::Bool(self.#ident)),
-            Kind::Float => quote!(::wyrm_core::Value::Float(self.#ident as f64)),
-            Kind::Int { .. } => quote!(#params::field::whole(self.#ident)),
-            Kind::Enum => quote!(::wyrm_core::Value::Str(::std::string::String::from(
-                #set::name(self.#ident)
-            ))),
-        };
+        let value = written(kind, ident, &set, &params);
         writes.push(quote!(m.insert(::std::string::String::from(#name), #value);));
     }
     let ident = &input.ident;
@@ -471,6 +519,19 @@ fn expand_params(root: Root, input: &DeriveInput) -> syn::Result<Tokens> {
             }
         }
     })
+}
+
+/// The field `ident` as a `Value`.
+fn written(kind: Kind, ident: &syn::Ident, set: &Tokens, params: &Tokens) -> Tokens {
+    match kind {
+        Kind::Str => quote!(::wyrm_core::Value::Str(::std::clone::Clone::clone(&self.#ident))),
+        Kind::Bool => quote!(::wyrm_core::Value::Bool(self.#ident)),
+        Kind::Float => quote!(::wyrm_core::Value::Float(self.#ident as f64)),
+        Kind::Int { .. } => quote!(#params::field::whole(self.#ident)),
+        Kind::Enum => quote!(::wyrm_core::Value::Str(::std::string::String::from(
+            #set::name(self.#ident)
+        ))),
+    }
 }
 
 /// `#[derive(Params)]` on an enum: one node kind per newtype variant.
