@@ -1209,14 +1209,17 @@ mod tests {
     #[test]
     fn the_time_of_a_cut_call_only_shrinks() {
         let s = Signal::default();
-        let full = Limits::app(1, 20).time;
-        assert_eq!(ctx(op(1, false), &s).go_on().unwrap(), full);
+        // so long that a busy machine does not use it up between two lines
+        let limits = Limits::app(1, 500);
+        let full = limits.time;
         let mut c = ctx(op(1, false), &s);
+        c.limits = limits;
+        assert_eq!(c.go_on().unwrap(), full);
         c.begin(Op::pure(), false);
         std::thread::sleep(Duration::from_millis(8));
         let left = c.go_on().unwrap();
         assert!(left <= full - Duration::from_millis(8), "{left:?}");
-        std::thread::sleep(Duration::from_millis(15));
+        std::thread::sleep(full);
         assert!(c.go_on().is_err());
     }
 
