@@ -1412,6 +1412,9 @@ Memory at rest, in the container, MiB, four meters with 20 values each on a line
 A further link with its own component costs 3.4 to 4.1 MiB, as a process 3.5 to 3.7 (anonymous). There is no gate for memory since
 2026-12-30.
 
+The ARMv7 binary was built and has not run: qemu-user does not have the ioctl `TCGETS2`, so no form opens a serial
+port there. A Linux kernel has it.
+
 **Raspberry Pi 4B, 64-bit: not measured yet.** Its figures and the reading of the gates on the board go here, and
 those of the ARMv7 binary for comparison.
 
