@@ -1457,6 +1457,9 @@ async fn remove_device(
     Ok(ok())
 }
 
+#[cfg(test)]
+mod route_list;
+
 #[cfg(all(test, feature = "mcp"))]
 mod limits {
     /// The limits are the Rust client's, so it refuses what the gateway would.
