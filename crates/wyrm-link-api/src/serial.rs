@@ -59,6 +59,12 @@ pub fn serial_path_ok(p: &str) -> bool {
             && s.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b':'))
     };
+    // udev writes `_` for whatever is not one of these (its own whitelist): no comma, no space
+    let udev_ok = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"#+-.:=@_".contains(&b))
+    };
     let numbered = |s: &str| {
         let name = s.trim_end_matches(|c: char| c.is_ascii_digit());
         (1..=3).contains(&(s.len() - name.len())) && LinuxPort::from_name(name).is_some()
@@ -69,10 +75,12 @@ pub fn serial_path_ok(p: &str) -> bool {
             let named = rest
                 .strip_prefix("tty.")
                 .or_else(|| rest.strip_prefix("cu."));
-            numbered(rest) || named.is_some_and(name_ok)
+            // the links of Raspberry Pi OS to the UART of the pin header and the other one
+            let alias = matches!(rest, "serial0" | "serial1");
+            alias || numbered(rest) || named.is_some_and(name_ok)
         }
         Some(("serial", sub)) => match sub.split_once('/') {
-            Some(("by-id" | "by-path", name)) => name_ok(name),
+            Some(("by-id" | "by-path", name)) => udev_ok(name),
             _ => false,
         },
         Some(_) => false,
@@ -219,6 +227,9 @@ mod tests {
             "/dev/ttyMSM0",
             "/dev/serial/by-id/usb-FTDI_FT232R-if00-port0",
             "/dev/serial/by-path/pci-0000:00:14.0-usb-0:2:1.0-port0",
+            "/dev/serial/by-id/usb-Maker_USB+RS485_#2_A=1@x-if00",
+            "/dev/serial0",
+            "/dev/serial1",
         ] {
             assert!(serial_path_ok(ok), "{ok}");
         }
@@ -243,6 +254,14 @@ mod tests {
             "/dev/tty/../sda",
             "/dev/serial/by-id/../../sda",
             "/dev/serial/other/x",
+            "/dev/serial/by-id/a,b",
+            "/dev/serial/by-id/a b",
+            "/dev/serial/by-id/a/b",
+            "/dev/cu.a=b",
+            "/dev/serial",
+            "/dev/serial2",
+            "/dev/serial00",
+            "/dev/serial0/x",
             "ttyUSB0",
             "",
         ] {
@@ -260,8 +279,13 @@ mod tests {
             device_behind(by_id, to("/dev/ttyUSB0")).unwrap(),
             "/dev/ttyUSB0"
         );
+        assert_eq!(
+            device_behind("/dev/serial0", to("/dev/ttyAMA0")).unwrap(),
+            "/dev/ttyAMA0"
+        );
         for out in ["/dev/sda", "/etc/shadow", "/dev/tty1", "/dev/pts/1"] {
             assert!(refused(device_behind(by_id, to(out))), "{out}");
+            assert!(refused(device_behind("/dev/serial0", to(out))), "{out}");
         }
         assert!(refused(device_behind("/etc/shadow", to("/dev/ttyUSB0"))));
         assert!(refused(device_of("/dev/null")));
@@ -275,6 +299,8 @@ mod tests {
         assert_eq!(p.names().collect::<Vec<_>>(), ["meter", "bus-2"]);
         assert_eq!(p.path("meter"), Some("/dev/ttyUSB0"));
         assert_eq!(p.path("bus-2"), Some("/dev/serial/by-id/usb-x"));
+        let equals = SerialPorts::parse("m=/dev/serial/by-id/usb-a=1").unwrap();
+        assert_eq!(equals.path("m"), Some("/dev/serial/by-id/usb-a=1"));
         // a path is no name
         assert_eq!(p.path("/dev/ttyUSB0"), None);
         assert!(SerialPorts::parse(" \n,").unwrap().is_empty());

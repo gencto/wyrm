@@ -51,7 +51,7 @@ cycles and scans (`src/bus.rs`) and the register book (`src/book.rs`).
 
 The link opens a path with the name of a serial device only: `/dev/ttyUSB*`, `ttyACM*`, `ttyS*`,
 `ttyAMA*` and the other names of `serial_path_ok` (`crates/wyrm-link-api/src/serial.rs`), `/dev/cu.*`,
-`/dev/tty.*`, `/dev/serial/by-id/*`, `/dev/serial/by-path/*`, `COMn`. A symbolic link among them must lead
+`/dev/tty.*`, `/dev/serial0` and `/dev/serial1` (Raspberry Pi), `/dev/serial/by-id/*`, `/dev/serial/by-path/*`, `COMn`. A symbolic link among them must lead
 to such a device. A udev name of your own (`/dev/meter`) and a pseudo-terminal are refused: use the
 `by-id` name.
 
