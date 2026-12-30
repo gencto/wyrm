@@ -35,20 +35,16 @@ pub(super) struct Marks {
 }
 
 impl Marks {
+    pub fn ask(&self) -> Option<Ask> {
+        if let Some(e) = &self.unknown {
+            return Some(Ask::MarksUnknown(e.clone()));
+        }
+        (!self.names.is_empty()).then(|| Ask::MarkedParams(self.names.iter().cloned().collect()))
+    }
+
     /// What a person who installs the package reads.
     pub fn in_words(&self) -> Option<String> {
-        if let Some(e) = &self.unknown {
-            return Some(format!(
-                "which params of a connection hold an address it may send to is not known: {e}"
-            ));
-        }
-        (!self.names.is_empty()).then(|| {
-            let all: Vec<&str> = self.names.iter().map(String::as_str).collect();
-            format!(
-                "it may send to the address that a person enters in {}",
-                all.join(", ")
-            )
-        })
+        self.ask().map(|a| a.words())
     }
 
     /// What is asked of the links on a version with the marks `had`.
@@ -116,10 +112,10 @@ impl Control {
         self: &Arc<Self>,
         from: &PackageDef,
         to: &PackageDef,
-    ) -> Option<String> {
+    ) -> Option<Ask> {
         let marks = self.marks_here(to).await;
-        marks.in_words()?;
-        marks.beyond(&self.marks_here(from).await).in_words()
+        marks.ask()?;
+        marks.beyond(&self.marks_here(from).await).ask()
     }
 }
 
@@ -227,20 +223,11 @@ impl ParamsReach {
     }
 
     /// The ask for the connections in `untold` that `had` does not hold as they are.
-    pub fn untold_ask(&self, had: Option<&BTreeMap<String, Value>>) -> Option<String> {
+    pub fn untold_ask(&self, had: Option<&BTreeMap<String, Value>>) -> Option<Ask> {
         let new = |(name, c): &(&String, &Value)| had.and_then(|h| h.get(*name)) != Some(*c);
-        let names: Vec<&str> = self
-            .untold
-            .iter()
-            .filter(new)
-            .map(|(name, _)| name.as_str())
-            .collect();
-        (!names.is_empty()).then(|| {
-            format!(
-                "network: the addresses that its connections name, which are not listed here: {}",
-                names.join(", ")
-            )
-        })
+        let new = self.untold.iter().filter(new);
+        let names: Vec<String> = new.map(|(name, _)| name.clone()).collect();
+        (!names.is_empty()).then_some(Ask::Untold(names))
     }
 }
 
@@ -366,16 +353,16 @@ impl<'a> Replaced<'a> {
         })
     }
 
-    /// What the links of the backup may do that the links here with the same id may not, in
-    /// words: other code, grants, network entries, serial ports. The backup says it itself, so a
+    /// What the links of the backup may do that the links here with the same id may not:
+    /// other code, grants, network entries, serial ports. The backup says it itself, so a
     /// person must see it. What a link has here was given to the code it runs here: another
     /// package, or one with other files, has none of it. A network entry was given to one
     /// component, a grant and a serial port to all code of the link.
     ///
     /// It reads the params in the registry. The connections that a driver keeps in the link's
     /// own directory are not seen ([`DATA_ASK`]).
-    pub fn opened(&self) -> Vec<String> {
-        let mut asks = Vec::new();
+    pub fn opened(&self) -> Asks {
+        let mut asks = Asks::default();
         let mut named = BTreeSet::new();
         for def in self.links() {
             self.opened_by(def, &mut named, &mut asks);
@@ -384,20 +371,20 @@ impl<'a> Replaced<'a> {
         for name in self.here.packages.keys() {
             let comes = self.restored.packages.contains_key(name);
             if comes && !named.contains(name) && !self.same_package(name) {
-                asks.push(format!("other code: {}", self.package_words(name)));
+                asks.each(&Owner::Nobody, [Ask::OtherCode(self.package_words(name))]);
             }
         }
         asks
     }
 
-    fn opened_by(&self, def: &LinkDef, named: &mut BTreeSet<String>, asks: &mut Vec<String>) {
-        let id = &def.id;
+    fn opened_by(&self, def: &LinkDef, named: &mut BTreeSet<String>, asks: &mut Asks) {
+        let of = Owner::Link(def.id.clone());
         let new = self.reach_there(def);
         let old = self.held(def);
         let old_reach = old.and_then(|l| self.reach_here(l).ok());
         let known = new.as_ref().ok().cloned().unwrap_or_default();
         if let Some(what) = self.other_code(def, &known, named) {
-            asks.push(format!("link {id}: runs other code: {what}"));
+            asks.each(&of, [Ask::OtherCode(what)]);
         }
         // params that cannot be read do not say whose code it is
         let same_code = match (&new, &old_reach) {
@@ -416,13 +403,12 @@ impl<'a> Replaced<'a> {
                         .any(|h| h.path == g.path && h.perm >= g.perm)
                 })
         };
-        for g in def.grants.iter().filter(|g| !had(g)) {
-            asks.push(format!("link {id}: {} on {}", g.perm.name(), g.path));
-        }
+        let more = def.grants.iter().filter(|g| !had(g));
+        asks.each(&of, more.cloned().map(Ask::Grant));
         let new = match new {
             Ok(r) => r,
             Err(e) => {
-                asks.push(format!("link {id}: params: {e}"));
+                asks.each(&of, [Ask::Unreadable(e)]);
                 return;
             }
         };
@@ -436,21 +422,18 @@ impl<'a> Replaced<'a> {
             if same && had.nets.contains(&(code.clone(), e.clone())) {
                 continue;
             }
-            asks.push(match code {
-                Some(c) => format!("link {id}: network {e} for component {c}"),
-                None => format!("link {id}: network {e}"),
-            });
+            let ask = Ask::Network {
+                entry: e.clone(),
+                component: code.clone(),
+            };
+            asks.each(&of, [ask]);
         }
         // the same connections of the same code open what they opened
         let held = same_code.then_some(&had.untold);
-        if let Some(ask) = new.untold_ask(held) {
-            asks.push(format!("link {id}: {ask}"));
-        }
-        for e in &new.serial {
-            if !(same_code && had.serial.contains(e)) {
-                asks.push(format!("link {id}: serial port {e}"));
-            }
-        }
+        asks.each(&of, new.untold_ask(held));
+        let ports = new.serial.iter();
+        let more = ports.filter(|e| !(same_code && had.serial.contains(e)));
+        asks.each(&of, more.cloned().map(Ask::Serial));
     }
 }
 
@@ -464,14 +447,14 @@ mod tests {
     use super::*;
 
     fn opened_by(restored: &Registry, here: &Registry, changed: &BTreeSet<String>) -> Vec<String> {
-        Replaced {
+        let all = Replaced {
             restored,
             here,
             changed,
             drivers: &["app", "wasm"],
             host: &Snmp,
-        }
-        .opened()
+        };
+        restore_broker::in_words(&all.opened())
     }
 
     /// Its component `snmp` is loaded, and `host` and `port` of a connection are an address; it has
@@ -764,14 +747,14 @@ mod tests {
         };
         let (here, there) = (reg("1.0.0"), reg("2.0.0"));
         let opened = |restored, drivers| {
-            Replaced {
+            let all = Replaced {
                 restored,
                 here: &here,
                 changed: &BTreeSet::new(),
                 drivers,
                 host: &Snmp,
-            }
-            .opened()
+            };
+            restore_broker::in_words(&all.opened())
         };
         assert!(opened(&here, &[]).is_empty());
         assert_eq!(

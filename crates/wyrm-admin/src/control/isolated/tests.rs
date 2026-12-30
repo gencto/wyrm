@@ -130,7 +130,7 @@ fn a_silent_directory_refuses_no_edit() {
         .unwrap();
     let new = ctl.new_reach(&grants, &def.params, None);
     let said = format!("reading and writing {dead}, which does not answer now");
-    assert!(new.contains(&said), "{new:?}");
+    assert!(new.iter().any(|a| a.words() == said), "{new:?}");
 }
 
 /// The copy of the registry is one until the next change.

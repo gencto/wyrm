@@ -172,24 +172,17 @@ impl Admin {
             .and_then(|p| packages.get(p))
             .is_some_and(|p| p.kind == PackageKind::Wasm);
         if was_component && package.kind == PackageKind::Process {
-            let of_host = match keeps_net {
-                true => {
-                    "the network of this host: as a process the link is not limited by the broker, \
-                     only its own code keeps to its net list"
-                }
-                false => {
-                    "the network of this host: as a process the link has no net list. It may send \
-                     to any address, also to those that came with an import"
-                }
+            let network = Ask::HostNetwork {
+                net_list: keeps_net,
             };
-            asks.push(of_host.into());
+            asks.each(&Owner::Link(def.id.clone()), [network]);
         }
         if !asks.is_empty() && !a.accept {
             return Err(refused(format!(
                 "package {} asks for: {}. The link stays as it is: read it, then ask again with \
                  Accept Requested Rights",
                 a.package,
-                asks.join("; ")
+                asks.words().join("; ")
             )));
         }
         if self.ctl.cfg.link_endpoint.is_none() && package.kind == PackageKind::Process {
@@ -209,24 +202,23 @@ impl Admin {
     }
 
     /// What `def` gets with `package`, whose code reads the params of `caps`, and the part that a
-    /// person is asked, in words.
+    /// person is asked.
     fn more_with(
         &self,
         def: &LinkDef,
         package: &PackageDef,
         caps: Option<&Capabilities>,
-    ) -> Result<(More, Vec<String>), LinkError> {
+    ) -> Result<(More, Asks), LinkError> {
         let (grants, net) = updates::missing_rights(def, package, caps);
         let host = self.ctl.host_missing(def, package);
-        let mut asks: Vec<String> = grants
-            .iter()
-            .map(|g| format!("{} on {}", g.perm.name(), g.path))
-            .collect();
-        asks.extend(net.iter().map(|e| format!("network {e}")));
+        let of = Owner::Link(def.id.clone());
+        let mut asks = Asks::default();
+        asks.each(&of, grants.iter().cloned().map(Ask::Grant));
+        asks.each(&of, net.iter().map(Ask::network));
         let unasked = crate::official::host_unasked(package);
         let ask = host.beyond(&unasked);
         if !ask.is_empty() {
-            asks.extend(self.ctl.with_more(def, &ask));
+            asks.each(&of, self.ctl.with_more(def, &ask));
         }
         let params = match def.origin {
             // the file has them

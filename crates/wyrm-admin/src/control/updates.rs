@@ -28,6 +28,7 @@
 //! ([`resume`]), with the time it had left.
 
 use super::backups::{BackupError, FileError};
+use super::consent::{Ask, Asks, Owner};
 use super::restore::RestoreError;
 use super::ComponentError;
 use super::{
@@ -465,23 +466,22 @@ struct TakenPoints {
 }
 
 /// What the new version `def` asks for beyond what `links` have: grants
-/// and network places, in words.
+/// and network places.
 fn rights_asked(
     ctl: &Control,
     links: &[LinkDef],
     def: &PackageDef,
     app: Option<&Capabilities>,
-) -> BTreeSet<String> {
-    let mut asks = BTreeSet::new();
+) -> Asks {
+    let mut asks = Asks::default();
     for l in links {
         let (grants, net) = missing_rights(l, def, app);
-        for g in grants {
-            asks.insert(format!("{} on {}", g.perm.name(), g.path));
-        }
-        asks.extend(net.into_iter().map(|e| format!("network {e}")));
+        let of = Owner::Link(l.id.clone());
+        asks.each(&of, grants.into_iter().map(Ask::Grant));
+        asks.each(&of, net.into_iter().map(Ask::network));
         let host = ctl.host_missing(l, def);
         if !host.is_empty() {
-            asks.extend(ctl.with_more(l, &host));
+            asks.each(&of, ctl.with_more(l, &host));
         }
     }
     asks
@@ -1870,21 +1870,23 @@ impl Admin {
             .await
             .map_err(UpdateError::Looks)?;
         let had = packages::serial_asked(&packages::dir(&root, old));
-        asks.extend(
-            app.filter(|_| !links.is_empty())
-                .and_then(|c| more_ports(c, had)),
-        );
+        let of = Owner::Package(name.clone());
+        let ports = app
+            .filter(|_| !links.is_empty())
+            .and_then(|c| more_ports(c, had));
+        asks.each(&of, ports.map(Ask::SerialPorts));
         // an address that is in a param already becomes a grant with a new mark
         let marks = ctl.marks_of(&unpacked).await;
-        if !links.is_empty() && marks.in_words().is_some() {
+        if !links.is_empty() && marks.ask().is_some() {
             let new = marks.beyond(&ctl.marks_here(old).await);
-            asks.extend(new.in_words());
+            asks.each(&of, new.ask());
         }
         if !asks.is_empty() && !accept {
             return Err(UpdateError::Asks {
                 name,
                 version: def.version,
-                asks: asks.into_iter().collect(),
+                // what more than one link is asked is read once
+                asks: BTreeSet::from_iter(asks.words()).into_iter().collect(),
             });
         }
         let reuse = clear_or_reuse_version_dir(old, &def, &root)?;
@@ -2219,7 +2221,7 @@ impl Admin {
             return Err(RollbackError::Asks {
                 name: name.to_owned(),
                 prev: prev.def.version.clone(),
-                asks,
+                asks: asks.words(),
             });
         }
         report.result = UpdateResult::RolledBack;

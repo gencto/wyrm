@@ -162,14 +162,18 @@ impl HostAsk {
             (HostAsk::Person { .. }, None) => Ok(of_build(driver, mode)),
             (HostAsk::Person { accept }, Some(p)) => {
                 let asked = host_asked(p);
-                match words(&asked.beyond(&host_unasked(p))) {
-                    Some(what) if !accept => Err(LinkError::invalid_parameter(format!(
-                        "package {} asks for: {what}. Nothing is installed: read it, then \
+                let mut asks = Asks::default();
+                let more = Ask::of_host(&asked.beyond(&host_unasked(p)));
+                asks.each(&Owner::Package(p.name.clone()), more);
+                if !asks.is_empty() && !accept {
+                    return Err(LinkError::invalid_parameter(format!(
+                        "package {} asks for: {}. Nothing is installed: read it, then \
                          install again with Accept Requested Rights",
-                        p.name
-                    ))),
-                    _ => Ok(asked),
+                        p.name,
+                        asks.words().join("; ")
+                    )));
                 }
+                Ok(asked)
             }
         }
     }
@@ -182,7 +186,7 @@ impl Control {
     }
 
     /// What a link with `host` ([`enforced`]) and `params` reaches on the host that `old`, the
-    /// link as it is here, does not, in words: each grant, and each directory by its path.
+    /// link as it is here, does not: each grant, and each directory by its path.
     /// Someone else wrote the params (a backup): the name of a parameter does not say where
     /// it leads.
     pub(super) fn new_reach(
@@ -190,9 +194,9 @@ impl Control {
         host: &HostGrants,
         params: &[u8],
         old: Option<&LinkDef>,
-    ) -> Vec<String> {
+    ) -> Vec<Ask> {
         let had = old.map(|o| self.host_of(o)).unwrap_or_default();
-        let mut out = host.beyond(&had).in_words();
+        let mut out = Ask::of_host(&host.beyond(&had));
         let roots = |host: &HostGrants, params: &[u8]| {
             let listed = Control::roots_of(host, &decode_params(params));
             listed.into_iter().map(|r| {
@@ -209,30 +213,26 @@ impl Control {
         for (r, at) in roots(host, params) {
             match at {
                 Some((at, _)) if before.iter().any(|b| at.starts_with(b)) => {}
-                Some((at, _)) => out.push(format!("reading and writing {}", at.display())),
-                None => out.push(format!(
-                    "reading and writing {}, which does not answer now",
-                    r.display()
-                )),
+                Some((at, _)) => out.push(Ask::Directory { at, answers: true }),
+                None => out.push(Ask::Directory {
+                    at: r,
+                    answers: false,
+                }),
             }
         }
         out
     }
 
-    /// The words for link `def` that gets `more`, with the directories this opens.
-    pub(super) fn with_more(&self, def: &LinkDef, more: &HostGrants) -> Vec<String> {
+    /// What link `def` is asked that gets `more`, with the directories this opens.
+    pub(super) fn with_more(&self, def: &LinkDef, more: &HostGrants) -> Vec<Ask> {
         self.new_reach(&self.host_of(def).with(more), &def.params, Some(def))
     }
 
     /// What the links of `restored`, a registry that a backup puts in place of this one, can
-    /// reach and the links here do not, in words: of the host (ADR 0085), and what their grants
+    /// reach and the links here do not: of the host (ADR 0085), and what their grants
     /// and params open ([`params_reach::Replaced::opened`], ADR 0086). `changed`: packages whose files
     /// the backup replaces; what a link has here was not given to that code.
-    pub(super) fn new_reach_of(
-        &self,
-        restored: &Registry,
-        changed: &BTreeSet<String>,
-    ) -> Vec<String> {
+    pub(super) fn new_reach_of(&self, restored: &Registry, changed: &BTreeSet<String>) -> Asks {
         let (here, drivers) = (self.snapshot(), self.host.drivers());
         let replaced = params_reach::Replaced {
             restored,
@@ -241,20 +241,20 @@ impl Control {
             drivers: &drivers,
             host: &*self.host,
         };
-        let of_link = |d: &LinkDef| {
-            let mut more: Vec<String> = Vec::new();
+        let mut asks = Asks::default();
+        for d in replaced.links() {
+            let mut more: Vec<Ask> = Vec::new();
             let old = replaced.held(d);
             for host in may_reach(d, restored, &drivers) {
-                for word in self.new_reach(&host, &d.params, old) {
-                    if !more.contains(&word) {
-                        more.push(word);
+                for ask in self.new_reach(&host, &d.params, old) {
+                    if !more.contains(&ask) {
+                        more.push(ask);
                     }
                 }
             }
-            (!more.is_empty()).then(|| format!("link {}: {}", d.id, more.join("; ")))
-        };
-        let mut asks: Vec<String> = replaced.links().filter_map(of_link).collect();
-        asks.extend(replaced.opened());
+            asks.together(&Owner::Link(d.id.clone()), more);
+        }
+        asks.append(replaced.opened());
         asks
     }
 
@@ -348,7 +348,11 @@ impl Control {
         let waiting = self.waiting_grants(def);
         match waiting.is_empty() {
             true => Vec::new(),
-            false => self.with_more(def, &waiting),
+            false => self
+                .with_more(def, &waiting)
+                .iter()
+                .map(Ask::words)
+                .collect(),
         }
     }
 
@@ -392,6 +396,7 @@ impl Admin {
 
 #[cfg(test)]
 mod tests {
+    use super::super::restore_broker::in_words;
     use super::super::tests::control_tweaked;
     use super::*;
     use crate::packages::testkit::zip_of;
@@ -679,7 +684,7 @@ mod tests {
         restored.packages = ctl.registry().packages.clone();
         let dirs = "reading and writing the directories in allowed_roots";
         assert_eq!(
-            ctl.new_reach_of(&restored, &BTreeSet::new()),
+            in_words(&ctl.new_reach_of(&restored, &BTreeSet::new())),
             [
                 format!("link inside: {dirs}; reading and writing /nowhere/i"),
                 "link moved: reading and writing /nowhere/b".to_owned(),
@@ -710,10 +715,16 @@ mod tests {
             ]
         };
         let changed = BTreeSet::from(["files".to_owned()]);
-        assert_eq!(ctl.new_reach_of(&restored, &changed), all("1.0.0"));
+        assert_eq!(
+            in_words(&ctl.new_reach_of(&restored, &changed)),
+            all("1.0.0")
+        );
         let p = package(&ctl, &zip("files", "1.0.1", Some(&directories())), false);
         restored.packages.insert("files".into(), p);
-        assert_eq!(ctl.new_reach_of(&restored, &BTreeSet::new()), all("1.0.1"));
+        assert_eq!(
+            in_words(&ctl.new_reach_of(&restored, &BTreeSet::new())),
+            all("1.0.1")
+        );
     }
 
     /// What is shown is what is enforced, for each kind of link.
@@ -792,7 +803,7 @@ mod tests {
             }));
         let dirs = "reading and writing the directories in allowed_roots";
         assert_eq!(
-            ctl.new_reach_of(&restored, &BTreeSet::new()),
+            in_words(&ctl.new_reach_of(&restored, &BTreeSet::new())),
             [
                 "link moved: serial ports of this host".to_owned(),
                 format!("link old: {dirs}; reading and writing /nowhere/o"),
@@ -863,7 +874,10 @@ mod tests {
             &below.display().to_string(),
         );
         assert_eq!(
-            ctl.new_reach(&directories(), &new.params, Some(&old)),
+            ctl.new_reach(&directories(), &new.params, Some(&old))
+                .iter()
+                .map(Ask::words)
+                .collect::<Vec<_>>(),
             [format!(
                 "reading and writing {}",
                 crate::isolation::resolved(&below).display()
