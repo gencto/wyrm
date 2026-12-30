@@ -1125,6 +1125,13 @@ fn asks_of(
     asks
 }
 
+fn not_accepted(def: &LinkDef, asks: &Asks) -> RestoreError {
+    RestoreError::Asks {
+        link: def.id.clone(),
+        asks: in_words(asks),
+    }
+}
+
 /// The asks of a link backup in words: the answer names the link, a row names a package.
 fn in_words(asks: &Asks) -> Vec<String> {
     let row = |r: &consent::Row| {
@@ -1260,12 +1267,8 @@ impl Admin {
             asks.each(&of, [Ask::StoredData]);
         }
         asks.each(&of, self.take_host(&mut r, existing.as_ref()).await?);
-        if !asks.is_empty() && !accept {
-            return Err(RestoreError::Asks {
-                link: r.def.id.clone(),
-                asks: in_words(&asks),
-            });
-        }
+        let answer = asks.answer(Owner::Link(id.clone()), accept);
+        let accepted = answer.map_err(|asks| not_accepted(&r.def, &asks))?;
         let from = format!("{}@{} of {}", r.def.id, r.manifest.site, r.manifest.created);
         let params = self.check_restored(&r, &id, existing.as_ref())?;
         // Review AI-3 holds for a restore as for an edit: when the backup's params move an
@@ -1292,7 +1295,9 @@ impl Admin {
                 message.push_str(&made);
             }
             None => {
-                let made = self.install_for_restore(&id, &r, params, sub).await?;
+                let made = self
+                    .install_for_restore(&id, &r, params, &accepted, sub)
+                    .await?;
                 message.push_str(&made);
             }
         }
@@ -1558,6 +1563,7 @@ impl Admin {
         id: &str,
         r: &LinkRestore,
         params: Value,
+        accepted: &Accepted,
         sub: &str,
     ) -> Result<String, RestoreError> {
         let mut message = String::new();
@@ -1567,7 +1573,7 @@ impl Admin {
                 r.def.driver.clone(),
                 Some(r.def.mode),
                 params,
-                HostAsk::Given(r.def.host.clone().unwrap_or_default()),
+                HostAsk::Given(accepted.gives(r.def.host.clone().unwrap_or_default())),
                 sub,
             )
             .await

@@ -477,6 +477,8 @@ quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
   (`accept: None`): it is refused when a link has no restore point to apply; else it goes on with
   `PendingRollback::unasked`, and a link whose data does not come back is held. `Accepted` needs a rule
   for this case.
+  Step 5 gives it one: the health check gets no `Accepted`, but `RollbackLeave::DataComesBack`, and only
+  when each link has a restore point (`Asks::answer_rollback`).
 - `use_package` is one more path that asks. It has no variant: its text goes straight into a
   `LinkError`.
 - `Ask` needs variants for what is asked today and is not in the sketch: marked address params, marks

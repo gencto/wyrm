@@ -1124,6 +1124,10 @@ impl Control {
 
     /// The link `d` runs from package `name` in `mode` from its next start, with `host` beside
     /// what it has of the host and with `params`, when they change. All of it or nothing.
+    ///
+    /// It writes what it is given and asks for no answer ([`Accepted`]). Two may call it:
+    /// `Admin::put_on`, which takes one, and [`Self::move_link`], for the system, with what the
+    /// link gets unasked. Any other path goes through `put_on`.
     pub(super) fn set_package(
         &self,
         d: &LinkDef,
