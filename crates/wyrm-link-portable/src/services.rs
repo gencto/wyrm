@@ -229,7 +229,7 @@ impl RuntimeServices {
 
     /// Room for one more connection beside the sockets and ports.
     fn room(&self) -> Result<(), AppError> {
-        if self.conns.len() + self.io.len() >= MAX_CONNS {
+        if self.conns.len() + self.io.count() >= MAX_CONNS {
             return Err(net_err(
                 Status::ResourceExhausted,
                 format!("at most {MAX_CONNS} connections, sockets and ports"),

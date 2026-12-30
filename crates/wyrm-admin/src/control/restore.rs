@@ -1113,7 +1113,7 @@ fn asks_of(
     let mut asks = package.map(package_asks).unwrap_or_default();
     match ParamsReach::of(def, known) {
         Ok(r) => {
-            asks.each(&of, r.untold_ask(None));
+            asks.each(&of, r.untold_asks(None));
             asks.together(&of, r.net.into_iter().map(Ask::network));
             asks.together(&of, r.serial.into_iter().map(Ask::Serial));
         }
@@ -1158,9 +1158,16 @@ impl Control {
             Some(_) => Typed::Unknown,
             None => here(name, c),
         };
+        let root = self.packages_root();
+        let of_here = params_reach::ports_in(&reg, &root);
+        let ports = |name: &str| match brings.filter(|p| p.def.name == name) {
+            Some(p) => p.app.as_ref().is_some_and(|c| c.serial() > 0),
+            None => of_here(name),
+        };
         let known = params_reach::Known {
             drivers: &self.host.drivers(),
             typed: &typed,
+            ports: &ports,
         };
         asks_of(def, brings, known)
     }
@@ -1863,6 +1870,7 @@ mod tests {
     const NONE: params_reach::Known<'static> = params_reach::Known {
         drivers: &[],
         typed: &|_, _| Typed::Nothing,
+        ports: &|_| false,
     };
 
     /// ADR 0048 §1.3 with the security review of the restore point (commit

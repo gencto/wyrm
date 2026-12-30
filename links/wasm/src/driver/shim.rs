@@ -2,7 +2,7 @@
 
 use super::conn::{HostPort, Plan as HostPlan, Worker};
 use super::env::{config_wire, Env, Facts};
-use super::net::peers;
+use super::net::{peers, port_of, Grants};
 use std::any::Any;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
@@ -13,7 +13,7 @@ use wyrm_link_sdk::driver::erased::{
     Actions, Aim, Came, Cfg, CfgRef, Drv, Erased, Fut, Known, Lvl, Plan, Port, Refused, ServedDev,
 };
 use wyrm_link_sdk::driver::framework::params_of;
-use wyrm_link_sdk::driver::params::{normalize, Kind, ParamSpec};
+use wyrm_link_sdk::driver::params::{normalize, Kind, ParamSpec, Reach};
 use wyrm_link_sdk::driver::{
     Changed, Converted, DriverError, FolderImport, Later, Level, Outcome, Reading, Remote,
 };
@@ -330,6 +330,39 @@ fn port(t: &mut Port) -> Option<&mut HostPort> {
     t.downcast_mut()
 }
 
+/// What the params of a connection grant it beside the lists of its link. `imported`: nobody typed
+/// them: the text of an import did, or the component itself.
+fn grants(
+    env: &Env,
+    schema: &[ParamSpec],
+    params: &BTreeMap<String, Value>,
+    imported: bool,
+) -> std::result::Result<Grants, DriverError> {
+    let mut peers = peers(schema, params);
+    let no = |what: &str, address: &str, list| {
+        DriverError::Transport(format!(
+            "{what} came with an import: enter the {address} with edit, or add it to the link's \
+             {list}"
+        ))
+    };
+    if imported {
+        if let Some(p) = peers.iter().find(|p| !env.may_reach(p)) {
+            return Err(no(&p.to_string(), "address", "net"));
+        }
+        peers.clear();
+    }
+    let port = match port_of(schema, params) {
+        Some((path, entered)) if !env.has_port(&path) => match (imported, entered) {
+            (true, _) => return Err(no(&path, "path", "serial")),
+            // a default: the component is refused when it opens the port
+            (false, false) => None,
+            (false, true) => Some(path),
+        },
+        listed => listed.map(|(path, _)| path),
+    };
+    Ok(Grants { peers, port })
+}
+
 fn wire_of(c: &dyn Cfg) -> Option<Arc<[u8]>> {
     cast(c).map(|c| c.wire.clone())
 }
@@ -380,9 +413,21 @@ impl Erased for Shim {
         self.point
     }
 
-    /// The world has no call for it: the choices of a component are in its schema.
-    fn choices(&self, _param: &str) -> Vec<String> {
-        Vec::new()
+    /// The world has no call for it. The host lists its own serial ports, for a name that is a
+    /// serial port in each kind of connection that has it.
+    fn choices(&self, param: &str) -> Vec<String> {
+        let serial = self.table(
+            |t| {
+                let kinds = t.kinds(Tier::Conn).iter().flat_map(|k| &k.schema);
+                let mut named = kinds.filter(|s| s.name == param).peekable();
+                named.peek().is_some() && named.all(|s| s.reach == Some(Reach::Serial))
+            },
+            false,
+        );
+        match serial {
+            true => wyrm_link_portable::io::serial_devices(),
+            false => Vec::new(),
+        }
     }
 
     fn actions(&self, level: Level, kind: &str) -> Actions {
@@ -516,18 +561,8 @@ impl Erased for Shim {
         };
         let listens = self.listens(conn);
         Box::pin(async move {
-            let mut peers = peers(cfg.schema(), &cfg.params);
-            if imported {
-                // nobody typed these: the text of an import did, or the component itself
-                if let Some(p) = peers.iter().find(|p| !cfg.env.may_reach(p)) {
-                    return Err(DriverError::Transport(format!(
-                        "{p} came with an import: enter the address with edit, or add it to the \
-                         link's net"
-                    )));
-                }
-                peers.clear();
-            }
-            let port = HostPort::open(cfg.worker()?, cfg.wire.clone(), peers, listens).await?;
+            let grants = grants(&cfg.env, cfg.schema(), &cfg.params, imported)?;
+            let port = HostPort::open(cfg.worker()?, cfg.wire.clone(), grants, listens).await?;
             let port: Box<Port> = Box::new(port);
             Ok(port)
         })

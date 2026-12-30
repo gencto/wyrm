@@ -55,7 +55,7 @@ use std::time::Duration;
 use tracing::debug;
 use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
-use wyrm_driver_api::params::{field, ParamSpec, ReachPort, Transport as Over};
+use wyrm_driver_api::params::{field, ParamSpec, Reach, ReachPort};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_driver_api::{
     Args, Counters, Driver, DriverError, Level, LinkError, Outcome, ParamEnum, Params, PointId,
@@ -222,7 +222,7 @@ impl Params for V3Conn {
                 .display("Host")
                 .placeholder("192.0.2.10")
                 .dest()
-                .reach(Over::Udp, ReachPort::Param("port")),
+                .reach(Reach::Udp(ReachPort::Param("port"))),
             ParamSpec::new("port", TypeCode::Number)
                 .default(161u64)
                 .bounds(1.0, 65535.0)

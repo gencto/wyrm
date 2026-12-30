@@ -10,7 +10,7 @@ use super::*;
 pub(super) struct ParamsReach {
     /// `net` of the link (a portable app) and of each connection of a WASM driver.
     pub net: Vec<String>,
-    /// `<name>=<path>` pairs.
+    /// `<name>=<path>` pairs, and the paths entered in the connections of a driver component.
     pub serial: Vec<String>,
     /// `net` again, each entry with who gets it: `None` the link's own code, else the component of
     /// a connection.
@@ -23,67 +23,96 @@ pub(super) struct ParamsReach {
     /// ([`Typed::Unknown`]). Known ones are in `net` and `nets`: a typed address is a grant as an
     /// entry is.
     pub untold: BTreeMap<String, Value>,
+    /// Those connections may name serial ports too: their package asks for some.
+    pub untold_ports: bool,
 }
 
-/// The connection params of a driver component in which an address is a grant.
+/// The connection params of a driver component in which an address or a serial port is a grant.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Marks {
     /// In words, each with its transport and port.
-    names: BTreeSet<String>,
+    hosts: BTreeSet<String>,
+    ports: BTreeSet<String>,
     /// Why they are not known.
     unknown: Option<String>,
+    /// The package asks for serial ports.
+    serial: bool,
 }
 
 impl Marks {
-    pub fn ask(&self) -> Option<Ask> {
+    pub fn asks(&self) -> Vec<Ask> {
         if let Some(e) = &self.unknown {
-            return Some(Ask::MarksUnknown(e.clone()));
+            let ports = self.serial.then(|| Ask::PortMarksUnknown(e.clone()));
+            return [Ask::MarksUnknown(e.clone())]
+                .into_iter()
+                .chain(ports)
+                .collect();
         }
-        (!self.names.is_empty()).then(|| Ask::MarkedParams(self.names.iter().cloned().collect()))
+        let ask = |of: &BTreeSet<String>, ask: fn(Vec<String>) -> Ask| {
+            (!of.is_empty()).then(|| ask(of.iter().cloned().collect()))
+        };
+        [
+            ask(&self.hosts, Ask::MarkedParams),
+            ask(&self.ports, Ask::MarkedPorts),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     /// What a person who installs the package reads.
-    pub fn in_words(&self) -> Option<String> {
-        self.ask().map(|a| a.words())
+    pub fn in_words(&self) -> Vec<String> {
+        self.asks().iter().map(Ask::words).collect()
     }
 
     /// What is asked of the links on a version with the marks `had`.
     pub fn beyond(self, had: &Marks) -> Marks {
         // of a version that nobody can read nothing is known to be given
         let given = had.unknown.is_none();
+        let new = |own: BTreeSet<String>, had: &BTreeSet<String>| {
+            let mut own = own;
+            own.retain(|n| !given || !had.contains(n));
+            own
+        };
         Marks {
-            names: self
-                .names
-                .into_iter()
-                .filter(|n| !given || !had.names.contains(n))
-                .collect(),
-            unknown: self.unknown,
+            hosts: new(self.hosts, &had.hosts),
+            ports: new(self.ports, &had.ports),
+            ..self
         }
     }
 }
 
 impl Control {
-    async fn marks(self: &Arc<Self>, name: String, bytes: std::io::Result<Vec<u8>>) -> Marks {
+    async fn marks(
+        self: &Arc<Self>,
+        name: String,
+        bytes: std::io::Result<Vec<u8>>,
+        serial: bool,
+    ) -> Marks {
         let read = async {
             let bytes = bytes.map_err(|e| LinkError::internal(e.to_string()))?;
             self.looks(move |ctl| ctl.host.marked_params(&name, &bytes))
                 .await?
         };
         match read.await {
-            Ok(names) => Marks {
-                names: names.into_iter().collect(),
+            Ok(all) => Marks {
+                hosts: all.net.into_iter().collect(),
+                ports: all.serial.into_iter().collect(),
                 unknown: None,
+                serial,
             },
             Err(e) => Marks {
-                names: BTreeSet::new(),
                 unknown: Some(e.message),
+                serial,
+                ..Marks::default()
             },
         }
     }
 
     pub(super) async fn marks_of(self: &Arc<Self>, unpacked: &packages::Unpacked) -> Marks {
+        let serial = unpacked.app.as_ref().is_some_and(|c| c.serial() > 0);
         match unpacked.framework_component() {
-            Some(bytes) => self.marks(unpacked.def.name.clone(), bytes).await,
+            Some(bytes) => self.marks(unpacked.def.name.clone(), bytes, serial).await,
             None => Marks::default(),
         }
     }
@@ -95,13 +124,17 @@ impl Control {
         }
         let dir = packages::dir(&self.packages_root(), def);
         let entry = def.entry.clone();
-        let read = move |_: &Control| packages::framework_component_in(&dir, &entry);
+        let read = move |_: &Control| {
+            let serial = may_ask_ports(&dir, PackageKind::Wasm);
+            (packages::framework_component_in(&dir, &entry), serial)
+        };
         match self.looks(read).await {
-            Ok(Some(bytes)) => self.marks(def.name.clone(), bytes).await,
-            Ok(None) => Marks::default(),
+            Ok((Some(bytes), serial)) => self.marks(def.name.clone(), bytes, serial).await,
+            Ok((None, _)) => Marks::default(),
             Err(e) => Marks {
-                names: BTreeSet::new(),
                 unknown: Some(e.message),
+                serial: true,
+                ..Marks::default()
             },
         }
     }
@@ -112,10 +145,12 @@ impl Control {
         self: &Arc<Self>,
         from: &PackageDef,
         to: &PackageDef,
-    ) -> Option<Ask> {
+    ) -> Vec<Ask> {
         let marks = self.marks_here(to).await;
-        marks.ask()?;
-        marks.beyond(&self.marks_here(from).await).ask()
+        if marks.asks().is_empty() {
+            return Vec::new();
+        }
+        marks.beyond(&self.marks_here(from).await).asks()
     }
 }
 
@@ -126,6 +161,21 @@ pub(super) struct Known<'a> {
     pub drivers: &'a [&'a str],
     /// [`EmbeddedHost::typed_addresses`] of a component in the registry that the link is from.
     pub typed: &'a dyn Fn(&str, &Value) -> Typed,
+    /// Whether that component asks for serial ports; `true` when that is not known.
+    pub ports: &'a dyn Fn(&str) -> bool,
+}
+
+/// Whether the package of `kind` in `dir` asks for serial ports; `true` when nobody can read it.
+fn may_ask_ports(dir: &Path, kind: PackageKind) -> bool {
+    packages::capabilities_in(dir, kind).map_or(true, |c| c.is_some_and(|c| c.serial() > 0))
+}
+
+/// [`Known::ports`] for the links of `reg`, whose packages are in `root`.
+pub(super) fn ports_in<'a>(reg: &'a Registry, root: &'a Path) -> impl Fn(&str) -> bool + 'a {
+    move |name| match reg.packages.get(name) {
+        Some(p) => may_ask_ports(&packages::dir(root, p), p.kind),
+        None => true,
+    }
 }
 
 /// [`Known::typed`] for the links of `reg`, whose components `host` has.
@@ -176,16 +226,18 @@ impl ParamsReach {
             if let Some(all) = r.present("connections") {
                 match (known.typed)(&name, &all) {
                     Typed::Nothing => {}
-                    Typed::Known(list) => {
-                        for e in list {
+                    Typed::Known(opened) => {
+                        for e in opened.net {
                             out.add(None, &e);
                         }
+                        out.serial.extend(opened.serial);
                         // what else its connections have is the driver's, not a runtime's
                         return Ok(out);
                     }
                     Typed::Unknown => {
                         let mut only = Record::of([("connections".to_owned(), all.clone())].into());
                         out.untold = only.opt("connections")?.unwrap_or_default();
+                        out.untold_ports = (known.ports)(&name);
                     }
                 }
                 r = Record::of([("connections".to_owned(), all)].into());
@@ -222,12 +274,16 @@ impl ParamsReach {
         }
     }
 
-    /// The ask for the connections in `untold` that `had` does not hold as they are.
-    pub fn untold_ask(&self, had: Option<&BTreeMap<String, Value>>) -> Option<Ask> {
+    /// The asks for the connections in `untold` that `had` does not hold as they are.
+    pub fn untold_asks(&self, had: Option<&BTreeMap<String, Value>>) -> Vec<Ask> {
         let new = |(name, c): &(&String, &Value)| had.and_then(|h| h.get(*name)) != Some(*c);
         let new = self.untold.iter().filter(new);
         let names: Vec<String> = new.map(|(name, _)| name.clone()).collect();
-        (!names.is_empty()).then_some(Ask::Untold(names))
+        if names.is_empty() {
+            return Vec::new();
+        }
+        let ports = self.untold_ports.then(|| Ask::UntoldPorts(names.clone()));
+        [Ask::Untold(names)].into_iter().chain(ports).collect()
     }
 }
 
@@ -240,6 +296,10 @@ pub(super) struct Replaced<'a> {
     /// What this broker has built in.
     pub drivers: &'a [&'a str],
     pub host: &'a dyn EmbeddedHost,
+    /// The packages here.
+    pub root: &'a Path,
+    /// Whether a package whose files the backup brings asks for serial ports.
+    pub with_ports: &'a BTreeMap<String, bool>,
 }
 
 impl<'a> Replaced<'a> {
@@ -253,9 +313,15 @@ impl<'a> Replaced<'a> {
                 false => typed_in(self.restored, self.host)(name, connections),
             }
         };
+        let ports = |name: &str| match self.same_package(name) {
+            true => ports_in(self.here, self.root)(name),
+            // unknown when its files are not in the backup
+            false => self.with_ports.get(name).copied().unwrap_or(true),
+        };
         let known = Known {
             drivers: self.drivers,
             typed: &typed,
+            ports: &ports,
         };
         ParamsReach::of(def, known)
     }
@@ -264,6 +330,7 @@ impl<'a> Replaced<'a> {
         let known = Known {
             drivers: self.drivers,
             typed: &typed_in(self.here, self.host),
+            ports: &ports_in(self.here, self.root),
         };
         ParamsReach::of(def, known)
     }
@@ -430,7 +497,7 @@ impl<'a> Replaced<'a> {
         }
         // the same connections of the same code open what they opened
         let held = same_code.then_some(&had.untold);
-        asks.each(&of, new.untold_ask(held));
+        asks.each(&of, new.untold_asks(held));
         let ports = new.serial.iter();
         let more = ports.filter(|e| !(same_code && had.serial.contains(e)));
         asks.each(&of, more.cloned().map(Ask::Serial));
@@ -453,6 +520,8 @@ mod tests {
             changed,
             drivers: &["app", "wasm"],
             host: &Snmp,
+            root: Path::new("/none"),
+            with_ports: &BTreeMap::new(),
         };
         restore_broker::in_words(&all.opened())
     }
@@ -489,7 +558,10 @@ mod tests {
                 _ => None,
             };
             match name {
-                "snmp" => Typed::Known(all.values().filter_map(host).collect()),
+                "snmp" => Typed::Known(Reach {
+                    net: all.values().filter_map(host).collect(),
+                    ..Reach::default()
+                }),
                 "cold" => Typed::Unknown,
                 _ => Typed::Nothing,
             }
@@ -501,6 +573,7 @@ mod tests {
         let known = Known {
             drivers,
             typed: &typed,
+            ports: &|_| false,
         };
         ParamsReach::of(def, known)
     }
@@ -618,18 +691,23 @@ mod tests {
                     .insert(package_.into(), package(package_, "1.0.0"));
                 r
             };
-            for (name, ask) in [
-                ("snmp", "link a: network udp:10.0.0.3:161"),
+            for (name, asks) in [
+                ("snmp", &["link a: network udp:10.0.0.3:161"][..]),
                 (
                     "cold",
-                    "link a: network: the addresses that its connections name, which are not \
-                     listed here: b",
+                    &[
+                        "link a: network: the addresses that its connections name, which are not \
+                         listed here: b",
+                        // its manifest is not here to say that it has no serial port
+                        "link a: serial ports: those that its connections name, which are not \
+                         listed here: b",
+                    ],
                 ),
             ] {
                 let here = reg(name, "10.0.0.2");
                 assert!(opened_by(&here, &here, &none).is_empty(), "{driver}{name}");
                 let there = reg(name, "10.0.0.3");
-                assert_eq!(opened_by(&there, &here, &none), [ask], "{driver}{name}");
+                assert_eq!(opened_by(&there, &here, &none), asks, "{driver}{name}");
             }
             // other code: it may mark another param, so all are named
             let here = reg("snmp", "10.0.0.2");
@@ -696,27 +774,38 @@ mod tests {
     #[test]
     fn new_marks_are_asked() {
         let marks = |names: &[&str]| Marks {
-            names: names.iter().map(|n| (*n).to_owned()).collect(),
-            unknown: None,
+            hosts: names.iter().map(|n| (*n).to_owned()).collect(),
+            ..Marks::default()
         };
         let unread = || Marks {
             unknown: Some("no file".into()),
             ..Marks::default()
         };
         let old = marks(&["host"]);
-        assert_eq!(marks(&["host"]).beyond(&old).in_words(), None);
-        let asked = marks(&["host", "proxy"]).beyond(&old).in_words().unwrap();
+        assert_eq!(marks(&["host"]).beyond(&old).asks(), []);
+        let asked = marks(&["host", "proxy"]).beyond(&old).in_words().concat();
         assert!(
             asked.contains("proxy") && !asked.contains("host"),
             "{asked}"
         );
-        assert!(marks(&["host"]).beyond(&unread()).in_words().is_some());
+        assert!(marks(&["host"]).beyond(&unread()).in_words().len() == 1);
         // a new version that cannot be read is said so
         assert!(unread()
             .beyond(&old)
             .in_words()
-            .unwrap()
+            .concat()
             .contains("no file"));
+        // a serial port is asked for by itself, also under the name of an address
+        let ports = |names: &[&str]| Marks {
+            ports: names.iter().map(|n| (*n).to_owned()).collect(),
+            serial: true,
+            ..Marks::default()
+        };
+        assert_eq!(ports(&["port"]).beyond(&ports(&["port"])).asks(), []);
+        assert_eq!(
+            ports(&["host"]).beyond(&old).asks(),
+            [Ask::MarkedPorts(vec!["host".into()])]
+        );
     }
 
     /// Review of PR 301: a link that waits for the package of its driver runs that package from
@@ -753,6 +842,8 @@ mod tests {
                 changed: &BTreeSet::new(),
                 drivers,
                 host: &Snmp,
+                root: Path::new("/none"),
+                with_ports: &BTreeMap::new(),
             };
             restore_broker::in_words(&all.opened())
         };
@@ -765,6 +856,8 @@ mod tests {
                 "link a: network 10.0.0.1:502 for component modbus",
                 // another component than the one here: nobody knows what its params mean
                 "link a: network: the addresses that its connections name, which are not listed \
+                 here: x",
+                "link a: serial ports: those that its connections name, which are not listed \
                  here: x",
                 "link a: serial port bus=/dev/ttyUSB0",
             ]

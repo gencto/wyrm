@@ -10,7 +10,8 @@ pub use crate::bindings::driver as bindings;
 /// `wyrm:driver/framework-driver`.
 ///
 /// `export_driver!($driver, udp)` for a driver that has sockets of `wyrm-link-io`: only then does
-/// the component import `wyrm:io/udp`.
+/// the component import `wyrm:io/udp`. `export_driver!($driver, serial)` is the same for one with a
+/// serial port (`wyrm:io/serial`): its package asks for it with `serial = 1`.
 ///
 /// Use it once, in the driver crate built as a `cdylib` for `wasm32-unknown-unknown`. The driver's
 /// transport and plans live in a thread-local cell: an instance runs one call at a time.
@@ -21,6 +22,9 @@ macro_rules! export_driver {
     };
     ($driver:ty, udp) => {
         $crate::export_driver!(@world $driver, $crate::driver::install_udp());
+    };
+    ($driver:ty, serial) => {
+        $crate::export_driver!(@world $driver, $crate::driver::install_serial());
     };
     (@world $driver:ty, $io:expr) => {
         const _: () = {
@@ -97,16 +101,16 @@ macro_rules! export_driver {
 #[cfg(target_family = "wasm")]
 pub use guest::*;
 #[cfg(target_family = "wasm")]
-pub use system::install_udp;
+pub use system::{install_serial, install_udp};
 
 #[cfg(target_family = "wasm")]
 mod system {
-    use super::bindings::wyrm::io::{clock, log, poll, random, udp};
+    use super::bindings::wyrm::io::{clock, log, poll, random, serial, udp};
     use std::io::{Error, ErrorKind, Result};
     use std::net::{IpAddr, SocketAddr};
     use wyrm_core::Status;
     use wyrm_link_api::AppError;
-    use wyrm_link_io::{Datagrams, Flags, System};
+    use wyrm_link_io::{Datagrams, Flags, Flow, Parity, Ports, SerialSettings, System};
 
     struct Wit;
 
@@ -192,6 +196,54 @@ mod system {
     /// The sockets of `wyrm-link-io` stand on `wyrm:io/udp` (`export_driver!(…, udp)`).
     pub fn install_udp() {
         wyrm_link_io::install_udp(&Wit);
+    }
+
+    fn settings(s: &SerialSettings) -> serial::Settings {
+        serial::Settings {
+            baud: s.baud,
+            data_bits: s.data_bits,
+            parity: match s.parity {
+                Parity::None => serial::Parity::None,
+                Parity::Even => serial::Parity::Even,
+                Parity::Odd => serial::Parity::Odd,
+            },
+            stop_bits: s.stop_bits,
+            flow: match s.flow {
+                Flow::None => serial::Flow::None,
+                Flow::Software => serial::Flow::Software,
+                Flow::Hardware => serial::Flow::Hardware,
+            },
+            quiet_us: s.quiet_us,
+            rs485: s.rs485.map(|r| serial::Rs485 {
+                rts_when_sending: r.rts_when_sending,
+                before_us: r.before_us,
+                after_us: r.after_us,
+                echo: r.echo,
+            }),
+        }
+    }
+
+    impl Ports for Wit {
+        fn open(&self, name: &str, s: &SerialSettings) -> Result<u32> {
+            serial::open(name, settings(s)).map_err(|e| error(&e))
+        }
+        fn write(&self, port: u32, data: &[u8], timeout_ms: u32) -> Result<()> {
+            serial::write(port, data, timeout_ms).map_err(|e| error(&e))
+        }
+        fn recv(&self, port: u32, max: u32) -> Result<Vec<u8>> {
+            serial::recv(port, max, 0, 0).map_err(|e| error(&e))
+        }
+        fn set_rts(&self, port: u32, level: bool) -> Result<()> {
+            serial::set_lines(port, Some(level), None).map_err(|e| error(&e))
+        }
+        fn close(&self, port: u32) {
+            serial::close(port);
+        }
+    }
+
+    /// The serial port of `wyrm-link-io` stands on `wyrm:io/serial` (`export_driver!(…, serial)`).
+    pub fn install_serial() {
+        wyrm_link_io::install_serial(&Wit);
     }
 
     /// The level `error` of `wyrm:io/log` (`wyrm_link_api::Level`).

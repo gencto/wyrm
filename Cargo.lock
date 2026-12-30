@@ -7469,7 +7469,9 @@ name = "wyrm-link-io"
 version = "0.4.3"
 dependencies = [
  "tokio",
+ "tokio-serial",
  "wyrm-core",
+ "wyrm-link-api",
 ]
 
 [[package]]
@@ -7527,13 +7529,28 @@ name = "wyrm-link-mbus"
 version = "0.4.3"
 dependencies = [
  "clap",
+ "ed25519-dalek",
+ "rcgen",
+ "serialport",
  "thiserror 2.0.21",
  "tokio",
  "tokio-serial",
  "tracing",
+ "wit-component 0.263.0",
+ "wyrm-bench",
  "wyrm-core",
+ "wyrm-driver-api",
+ "wyrm-link-api",
+ "wyrm-link-guest",
+ "wyrm-link-io",
  "wyrm-link-mbus",
+ "wyrm-link-portable",
  "wyrm-link-sdk",
+ "wyrm-link-wasm",
+ "wyrm-malloc",
+ "wyrm-wasm-cache",
+ "wyrm-wasm-host",
+ "zenoh",
 ]
 
 [[package]]
@@ -7686,6 +7703,7 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "rcgen",
+ "rustix 1.1.6",
  "rustls",
  "rustls-pki-types",
  "serialport",

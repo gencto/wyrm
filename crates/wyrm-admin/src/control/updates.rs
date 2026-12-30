@@ -989,16 +989,16 @@ impl Control {
             packages::serial_asked(&packages::dir(&self.packages_root(), p))
         });
         let ports = app.and_then(|c| more_ports(c, had));
-        // an address that is in a param already becomes a grant with a new mark
-        let marked = match marks.ask() {
-            Some(_) => {
+        // an address or a path that is in a param already becomes a grant with a new mark
+        let marked = match marks.asks().is_empty() {
+            true => Vec::new(),
+            false => {
                 let had = match old {
                     Some(p) => self.marks_here(p).await,
                     None => Marks::default(),
                 };
-                marks.beyond(&had).ask()
+                marks.beyond(&had).asks()
             }
-            None => None,
         };
         // the package says them once, and each link gets them
         let of_all = ports.map(Ask::SerialPorts).into_iter().chain(marked);

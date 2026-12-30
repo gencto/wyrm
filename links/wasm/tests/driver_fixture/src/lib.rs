@@ -4,8 +4,10 @@
 mod testdev;
 
 #[cfg(not(any(feature = "tcp", feature = "wild", feature = "slow", feature = "fickle")))]
-#[cfg(not(feature = "udp"))]
+#[cfg(not(any(feature = "udp", feature = "serial")))]
 wyrm_link_guest::export_driver!(testdev::TestDev);
+#[cfg(feature = "serial")]
+wyrm_link_guest::export_driver!(testdev::TestDev, serial);
 #[cfg(all(
     feature = "udp",
     not(any(feature = "tcp", feature = "wild", feature = "slow", feature = "fickle"))

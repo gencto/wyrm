@@ -1,6 +1,9 @@
 //! Serial ports of a link (ADR 0086): which device paths are serial ports at all, and the ports a
 //! person granted by name (the link param `serial`). `core` only, so it builds for wasm32.
 
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+
 /// Serial ports one link may be granted and may have open.
 pub const MAX_SERIAL: usize = 2;
 /// Longest name of a granted port.
@@ -99,6 +102,33 @@ pub fn pairs(text: &str) -> impl Iterator<Item = &str> {
     text.split([',', '\n', '\r'])
         .map(str::trim)
         .filter(|e| !e.is_empty())
+}
+
+/// The device to open for `path`: [`serial_path_ok`] holds before and after symbolic links are
+/// followed, and the path that was checked last is the one to open. Each opener of a port asks it.
+pub fn device_of(path: &str) -> io::Result<String> {
+    // a COM port of Windows is no file, so there is no link to follow
+    device_behind(path, |p| match cfg!(windows) {
+        true => Ok(p.to_owned()),
+        false => p.canonicalize(),
+    })
+}
+
+fn device_behind(path: &str, follow: impl Fn(&Path) -> io::Result<PathBuf>) -> io::Result<String> {
+    let denied = |p: &str| {
+        io::Error::new(
+            ErrorKind::PermissionDenied,
+            format!("{p:?} is not a serial device path"),
+        )
+    };
+    if !serial_path_ok(path) {
+        return Err(denied(path));
+    }
+    let real = follow(Path::new(path))?;
+    match real.to_str() {
+        Some(p) if serial_path_ok(p) => Ok(p.to_owned()),
+        _ => Err(denied(&format!("{path} -> {}", real.display()))),
+    }
 }
 
 /// The serial ports a person granted to a link: `<name>=<path>` pairs, for example
@@ -218,6 +248,23 @@ mod tests {
         ] {
             assert!(!serial_path_ok(bad), "{bad}");
         }
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn a_link_that_leaves_the_rule_is_not_followed() {
+        let to = |p: &'static str| move |_: &Path| Ok(PathBuf::from(p));
+        let by_id = "/dev/serial/by-id/usb-x";
+        let refused = |r: io::Result<String>| r.unwrap_err().kind() == ErrorKind::PermissionDenied;
+        assert_eq!(
+            device_behind(by_id, to("/dev/ttyUSB0")).unwrap(),
+            "/dev/ttyUSB0"
+        );
+        for out in ["/dev/sda", "/etc/shadow", "/dev/tty1", "/dev/pts/1"] {
+            assert!(refused(device_behind(by_id, to(out))), "{out}");
+        }
+        assert!(refused(device_behind("/etc/shadow", to("/dev/ttyUSB0"))));
+        assert!(refused(device_of("/dev/null")));
     }
 
     #[test]

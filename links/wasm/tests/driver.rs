@@ -18,9 +18,13 @@ use driver_support::{
 use std::time::{Duration, Instant};
 use wyrm_core::status::StatusCode;
 use wyrm_core::{Attachment, Perm, Quality, Status, Value};
+use wyrm_link_api::serial::SerialPorts;
+use wyrm_link_api::AppError;
+use wyrm_link_portable::io::SerialOpener;
 use wyrm_link_sdk::driver::Tree;
 use wyrm_link_sdk::params::FromParams;
 use wyrm_link_sdk::{Link, TestHarness};
+use wyrm_link_wasm::driver::net::Marked;
 use wyrm_link_wasm::driver::DriverConfig;
 use wyrm_link_wasm::DriverLink;
 
@@ -491,7 +495,7 @@ async fn a_default_is_no_grant_after_an_update() {
         h.stop().await;
     }
     std::fs::remove_dir_all(&dir).unwrap();
-    let (old, new) = (marks("udp").unwrap(), marks("later").unwrap());
+    let (old, new) = (marks("udp").unwrap().hosts, marks("later").unwrap().hosts);
     assert_eq!(old.len(), 2, "{old:?}");
     assert_eq!(
         new.iter().filter(|m| !old.contains(m)).count(),
@@ -501,7 +505,7 @@ async fn a_default_is_no_grant_after_an_update() {
 }
 
 /// What a person who installs the component `name` of this store reads.
-fn marks(name: &str) -> wyrm_link_sdk::Result<Vec<String>> {
+fn marks(name: &str) -> wyrm_link_sdk::Result<Marked> {
     let store = std::env::temp_dir().join(format!("wyrm-testdev-{}", std::process::id()));
     let file = store.join(format!("{name}.wasm"));
     wyrm_link_wasm::driver::marked_params(name, &std::fs::read(file).unwrap())
@@ -529,6 +533,7 @@ async fn a_component_says_the_same_of_itself_each_time() {
     std::thread::sleep(Duration::from_millis(2));
     assert_eq!(marks("fickle").unwrap(), told);
     let shown = told
+        .hosts
         .iter()
         .find_map(|m| m.split("spare is ").nth(1))
         .unwrap();
@@ -638,6 +643,182 @@ async fn an_address_of_an_import_is_no_grant() {
     wait("by the net list", 10, || up(&h, "two")).await;
     h.stop().await;
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+const ONE: &str = "/dev/ttyUSB1";
+const TWO: &str = "/dev/ttyUSB2";
+
+/// Pseudo-terminals that answer `yes`, or nothing (`TWO`), and the paths the host opened.
+fn lines() -> (SerialOpener, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use serialport::SerialPort;
+    use std::io::{Read, Write};
+    let mut ptys = Vec::new();
+    for path in [ONE, "/dev/ttyS7", "/dev/ttyS8", TWO] {
+        let (mut far, near) = serialport::TTYPort::pair().unwrap();
+        far.set_timeout(Duration::from_secs(60)).unwrap();
+        let name = near.name().unwrap();
+        ptys.push((path, name, near));
+        std::thread::spawn(move || {
+            let mut buf = [0; 5];
+            while far.read_exact(&mut buf).is_ok() {
+                if path != TWO {
+                    far.write_all(b"yes").unwrap();
+                }
+            }
+        });
+    }
+    let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (all, ptys) = (opened.clone(), std::sync::Mutex::new(ptys));
+    let opener = SerialOpener::new(move |path, s| {
+        all.lock().unwrap().push(path.to_owned());
+        let ptys = ptys.lock().unwrap();
+        let (_, pty, _) = ptys.iter().find(|p| p.0 == path).expect("a line");
+        let b = wyrm_link_portable::io::builder(pty, s);
+        // a pseudo-terminal of macOS takes no baud rate
+        let b = match cfg!(target_os = "macos") {
+            true => b.baud_rate(0),
+            false => b,
+        };
+        serialport::TTYPort::open(&b).map_err(|e| AppError::new(Status::Busy, e.to_string()))
+    });
+    (opener, opened)
+}
+
+async fn exchange(h: &TestHarness<DriverLink>, c: &str, port: &str) -> Attachment {
+    act(h, c, "exchange", map(&[("port", port.into())])).await
+}
+
+/// Security: a component opens the serial port that a person entered in the connection and no
+/// other, whatever it or the caller of an action names, and not the one before an edit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_component_opens_only_the_port_a_person_entered() {
+    if !built("a_component_opens_only_the_port_a_person_entered") {
+        return;
+    }
+    let (opener, opened) = lines();
+    let c = conn(&[("port", ONE.into())], &[]);
+    let mut cfg = config("serial", tree(&[("c", c)]));
+    cfg.opener = opener;
+    let h = TestHarness::<DriverLink>::start(cfg).await;
+    let up = || state(&h, "c").as_deref() == Some("connected");
+    wait("connected", 10, up).await;
+    for _ in 0..2 {
+        // the port is closed after each
+        let a = exchange(&h, "c", ONE).await;
+        assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+    }
+    for other in [TWO, "/dev/ttyS7", "/dev/null", "", "/dev/../dev/ttyUSB1"] {
+        let a = exchange(&h, "c", other).await;
+        let why = a.err.clone().unwrap_or_default();
+        assert!(
+            why.contains("no grant for the serial port"),
+            "{other}: {a:?}"
+        );
+    }
+    assert_eq!(*opened.lock().unwrap(), [ONE, ONE]);
+    let a = act(&h, "c", "edit", map(&[("port", "/dev/ttyS8".into())])).await;
+    assert_eq!(status(&a), Some(Status::Ok));
+    let end = Instant::now() + Duration::from_secs(10);
+    while status(&exchange(&h, "c", "/dev/ttyS8").await) != Some(Status::Ok) {
+        assert!(Instant::now() < end, "the new port is no grant");
+    }
+    let a = exchange(&h, "c", ONE).await;
+    assert_ne!(status(&a), Some(Status::Ok), "{a:?}");
+    h.stop().await;
+}
+
+/// Security: a port that is the default of the component, of this version or the next, or that
+/// came with an import is no grant. An entry of the link's `serial` opens it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_default_or_imported_port_is_no_grant() {
+    if !built("a_default_or_imported_port_is_no_grant") {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("wyrm-ports-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (opener, opened) = lines();
+    let start = |component: &str, serial: &str| {
+        let mut cfg = config(component, tree(&[]));
+        cfg.serial = SerialPorts::parse(serial).unwrap();
+        cfg.opener = opener.clone();
+        let dir = dir.clone();
+        TestHarness::<DriverLink>::start_with(cfg, move |c| {
+            c.data_dir = Some(dir);
+            c.secrets.insert(
+                wyrm_link_sdk::driver::persist::STORE_KEY,
+                wyrm_link_sdk::Secret::new(vec![5; 32]),
+            );
+        })
+    };
+    let up = |h: &TestHarness<DriverLink>, c: &str| state(h, c).as_deref() == Some("connected");
+    for (component, own) in [("serial", "/dev/ttyS7"), ("serial_later", "/dev/ttyS8")] {
+        let h = start(component, "").await;
+        if component == "serial" {
+            // as a form sends it: filled in, with the default
+            let new = [("name", "c".into()), ("port", own.into())];
+            let a = act(&h, "", "add_connection", map(&new)).await;
+            assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+            let a = act(&h, "", "bring", map(&[("port", ONE.into())])).await;
+            assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+            act(&h, "brought", "start", map(&[])).await;
+        }
+        wait("connected", 10, || up(&h, "c")).await;
+        for to in ["/dev/ttyS7", "/dev/ttyS8", ONE] {
+            let a = exchange(&h, "c", to).await;
+            assert_ne!(status(&a), Some(Status::Ok), "{component} {to}: {a:?}");
+        }
+        wait("refused", 10, || {
+            state(&h, "brought").as_deref() == Some("failed")
+                && said(&h, "brought").contains("came with an import")
+        })
+        .await;
+        assert!(opened.lock().unwrap().is_empty());
+        h.stop().await;
+    }
+    let h = start("serial_later", &format!("a=/dev/ttyS8,b={ONE}")).await;
+    wait("by the list", 10, || up(&h, "c") && up(&h, "brought")).await;
+    for (c, port, ok) in [
+        ("c", "/dev/ttyS8", true),
+        ("brought", ONE, true),
+        // the list says what an entered path may be, not what a component may name
+        ("c", ONE, false),
+    ] {
+        let a = exchange(&h, c, port).await;
+        assert_eq!(status(&a) == Some(Status::Ok), ok, "{c} {port}: {a:?}");
+    }
+    h.stop().await;
+    std::fs::remove_dir_all(&dir).unwrap();
+    // and the person who updates reads the default
+    let [old, new] = ["serial", "serial_later"].map(|c| marks(c).unwrap().ports);
+    assert!(old[0].contains("/dev/ttyS7") && new[0].contains("/dev/ttyS8"));
+}
+
+/// A stop ends a read of a port on which nobody answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_ends_a_silent_read() {
+    if !built("a_stop_ends_a_silent_read") {
+        return;
+    }
+    let (opener, opened) = lines();
+    let c = conn(&[("port", TWO.into())], &[]);
+    let mut cfg = config("serial", tree(&[("c", c)]));
+    cfg.opener = opener;
+    let h = TestHarness::<DriverLink>::start(cfg).await;
+    wait("connected", 10, || {
+        state(&h, "c").as_deref() == Some("connected")
+    })
+    .await;
+    let begun = Instant::now();
+    let (_, stopped) = tokio::join!(exchange(&h, "c", TWO), async {
+        while opened.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        act(&h, "c", "stop", map(&[])).await
+    });
+    assert_eq!(status(&stopped), Some(Status::Ok), "{stopped:?}");
+    assert!(begun.elapsed() < Duration::from_secs(8));
+    h.stop().await;
 }
 
 /// Security: a component that names an interface it is not given does not load.

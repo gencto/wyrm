@@ -39,8 +39,8 @@
 //! - **Memory** ([`Limits::memory_bytes`]): a resource limiter turns any
 //!   growth above the limit into a trap, [`Error::Memory`]. Instances,
 //!   memories and tables per store are capped too.
-//! - **Time** ([`Limits::time`]): epoch interruption with a 10 ms tick
-//!   (one ticker thread per [`Host`]); [`Error::Time`].
+//! - **Time** ([`Limits::time`]): epoch interruption (one thread per
+//!   [`Host`], `deadline.rs`), at most [`TICK`] late; [`Error::Time`].
 //!
 //! A trap poisons a component instance, so after any trap the host drops
 //! the store and instantiates the component again (with `init`) on the next
@@ -59,7 +59,11 @@ use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use wasmtime::component::{Component, Linker};
-use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, WasmFeatures};
+use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap, UpdateDeadline, WasmFeatures};
+
+mod deadline;
+
+use deadline::{Deadline, Metered};
 /// Lowercase hex SHA-256 of `bytes`: the artifact id (an id is 64 lowercase hex
 /// characters, `wyrm_core::hex::is_lower_hex(id, 32)`).
 use wyrm_core::codec::CodecError;
@@ -141,8 +145,7 @@ pub const GUEST_FEATURES: WasmFeatures = WasmFeatures::WASM2
     .union(WasmFeatures::MEMORY64)
     .union(WasmFeatures::COMPONENT_MODEL);
 
-/// Epoch tick of the time limit.
-pub const TICK: Duration = Duration::from_millis(10);
+pub use deadline::TICK;
 
 /// Maximum size of a component binary the host compiles.
 pub const MAX_ARTIFACT_BYTES: usize = 16 << 20;
@@ -266,6 +269,8 @@ pub struct Ctx {
     app: Option<BufferHost>,
     /// `framework-driver` world: its host and the call that runs.
     driver: Option<driver::DriverCtx>,
+    /// The end of the time of the guest that runs. [`new_store`] gives it.
+    deadline: Deadline,
 }
 
 impl Ctx {
@@ -278,6 +283,7 @@ impl Ctx {
             budget: DecodeBudget::answer(),
             app: None,
             driver: None,
+            deadline: Deadline::none(),
         }
     }
 }
@@ -553,11 +559,11 @@ impl World for PointWorld {
 // ---------- host and artifacts ----------
 
 /// One `wasmtime` engine (fuel and epoch interruption on), a cache of
-/// compiled components by SHA-256, and the epoch ticker thread. Cheap to
-/// clone; the ticker stops when the last clone is dropped.
+/// compiled components by SHA-256, and the thread that ends its guests. Cheap to
+/// clone; the thread stops when the last clone and the last store are dropped.
 #[derive(Clone)]
 pub struct Host {
-    engine: Engine,
+    engine: Metered,
     compiled: Arc<Mutex<HashMap<String, Component>>>,
     /// One load of a component at a time, by its SHA-256.
     loading: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
@@ -583,17 +589,8 @@ impl Host {
             .wasm_features(GUEST_FEATURES, true)
             .wasm_features(GUEST_FEATURES.complement(), false);
         let engine = Engine::new(&cfg).map_err(|e| Error::Invalid(format!("engine: {e:#}")))?;
-        let weak = engine.weak();
-        std::thread::Builder::new()
-            .name("wyrm-wasm-epoch".into())
-            .spawn(move || loop {
-                std::thread::sleep(TICK);
-                match weak.upgrade() {
-                    Some(e) => e.increment_epoch(),
-                    None => return,
-                }
-            })
-            .map_err(|e| Error::Invalid(format!("epoch ticker: {e}")))?;
+        let engine =
+            Metered::new(engine).map_err(|e| Error::Invalid(format!("epoch thread: {e}")))?;
         Ok(Self {
             engine,
             compiled: Arc::new(Mutex::new(HashMap::new())),
@@ -620,13 +617,13 @@ impl Host {
         let _turn = turn.lock().unwrap_or_else(|p| p.into_inner());
         let cached = self.cache().get(&sha).cloned();
         let known = cached.is_some();
-        let kept = cached.or_else(|| self.disk.load(&self.engine, &sha));
+        let kept = cached.or_else(|| self.disk.load(&self.engine.engine, &sha));
         let component = match &kept {
             Some(c) => c.clone(),
             None => {
                 self.compiles
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let made = Component::new(&self.engine, bytes);
+                let made = Component::new(&self.engine.engine, bytes);
                 // the compiler freed megabytes of small buffers, which glibc would keep
                 wyrm_malloc::return_free_pages();
                 made.map_err(|e| Error::Invalid(format!("{e:#}")))?
@@ -634,16 +631,17 @@ impl Host {
         };
         if let Some((name, _)) = component
             .component_type()
-            .imports(&self.engine)
+            .imports(&self.engine.engine)
             .find(|(name, _)| !Import::from_name(name).is_some_and(|i| W::IMPORTS.contains(&i)))
         {
             return Err(Error::Denied(name.to_owned()));
         }
-        let linker = W::linker(&self.engine).map_err(|e| Error::Invalid(format!("{e:#}")))?;
+        let linker =
+            W::linker(&self.engine.engine).map_err(|e| Error::Invalid(format!("{e:#}")))?;
         let pre = W::pre(&linker, &component).map_err(|e| Error::Invalid(format!("{e:#}")))?;
         // Only components that passed every check stay compiled.
         if kept.is_none() {
-            self.disk.store(&self.engine, &sha, &component);
+            self.disk.store(&self.engine.engine, &sha, &component);
         }
         if !known {
             self.cache().insert(sha.clone(), component);
@@ -683,7 +681,7 @@ impl Host {
 pub struct Artifact<W: World> {
     sha: String,
     pre: W::Pre,
-    engine: Engine,
+    engine: Metered,
 }
 
 impl<W: World> Clone for Artifact<W> {
@@ -763,17 +761,20 @@ impl<W: World> Slot<W> {
 /// A store of one instance. `passed`: what one call from the guest may make the host allocate for
 /// its arguments, and one answer of the guest. The engine counts host-side sizes; for the `string`
 /// and `list<u8>` of the worlds here that is one unit per byte the guest holds.
-fn new_store(engine: &Engine, ctx: Ctx, passed: usize) -> Store<Ctx> {
-    let mut store = Store::new(engine, ctx);
+fn new_store(engine: &Metered, mut ctx: Ctx, passed: usize) -> Store<Ctx> {
+    ctx.deadline = engine.deadline();
+    let mut store = Store::new(&engine.engine, ctx);
+    // the epoch rises for the deadline of any store
+    store.epoch_deadline_callback(|c| {
+        Ok(match c.data().deadline.expired() {
+            true => UpdateDeadline::Interrupt,
+            false => UpdateDeadline::Continue(1),
+        })
+    });
     store.limiter(|c| c);
     store.set_hostcall_fuel(passed);
     store.set_max_component_handles(MAX_COMPONENT_HANDLES);
     store
-}
-
-/// The epoch deadline of a call.
-fn ticks(time: Duration) -> u64 {
-    time.as_millis().div_ceil(TICK.as_millis()) as u64 + 1
 }
 
 /// A fresh budget before a call: fuel, epoch deadline, the end of host I/O, decoded arguments.
@@ -785,7 +786,8 @@ fn arm(store: &mut Store<Ctx>, limits: &Limits) -> Result<(), Error> {
     store
         .set_fuel(limits.fuel)
         .map_err(|e| Error::Trap(format!("fuel: {e:#}")))?;
-    store.set_epoch_deadline(ticks(limits.time));
+    store.set_epoch_deadline(1);
+    store.data_mut().deadline.set(limits.time);
     Ok(())
 }
 
@@ -887,6 +889,7 @@ impl<W: World> Runner<W> {
         };
         Self::arm(&mut live.store, &self.limits)?;
         let r = f(&live.world, &mut live.store);
+        live.store.data_mut().deadline.rest();
         self.fuel_used = self
             .limits
             .fuel
@@ -1689,6 +1692,7 @@ impl AppRunner {
         };
         std::mem::swap(host, slot);
         let r = f(&live.world, &mut live.store);
+        live.store.data_mut().deadline.rest();
         // the caller's buffer comes back first, whatever happened
         if let Some(slot) = live.store.data_mut().app.as_mut() {
             std::mem::swap(host, slot);

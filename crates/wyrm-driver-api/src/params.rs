@@ -13,6 +13,7 @@ wyrm_core::name_enum! {
     /// What the address in a param is reached over ([`Reach`]).
     pub enum Transport as "transport" {
         Udp => "udp",
+        Serial => "serial",
     }
 }
 
@@ -26,12 +27,22 @@ pub enum ReachPort {
 }
 
 /// The param is an address of a device: what a person types there is the grant of a component for
-/// that address and port (ADR 0086). A native driver needs no grant, and the mark changes nothing
-/// for it.
+/// it (ADR 0086). A native driver needs no grant, and the mark changes nothing for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Reach {
-    pub over: Transport,
-    pub port: ReachPort,
+pub enum Reach {
+    /// A host that datagrams go to, on this port.
+    Udp(ReachPort),
+    /// The path of a serial device (`/dev/ttyUSB0`).
+    Serial,
+}
+
+impl Reach {
+    pub fn over(self) -> Transport {
+        match self {
+            Self::Udp(_) => Transport::Udp,
+            Self::Serial => Transport::Serial,
+        }
+    }
 }
 
 /// One parameter of a node kind.
@@ -130,8 +141,8 @@ impl ParamSpec {
         self
     }
 
-    pub const fn reach(mut self, over: Transport, port: ReachPort) -> Self {
-        self.reach = Some(Reach { over, port });
+    pub const fn reach(mut self, r: Reach) -> Self {
+        self.reach = Some(r);
         self
     }
 

@@ -17,15 +17,21 @@ pub(super) enum Ask {
     },
     /// Params of a connection that hold an address, each in words with its transport and port.
     MarkedParams(Vec<String>),
+    /// Params of a connection that hold the path of a serial port, each in words.
+    MarkedPorts(Vec<String>),
     /// Which params hold an address is not known, and why.
     MarksUnknown(String),
+    /// The same for the path of a serial port, of a package that asks for serial ports.
+    PortMarksUnknown(String),
     /// Connections that name addresses which nobody here can tell, by their names.
     Untold(Vec<String>),
+    /// The same for serial ports, on a package that asks for them.
+    UntoldPorts(Vec<String>),
     /// The network of this host, for a process that has a net list of its own or none.
     HostNetwork {
         net_list: bool,
     },
-    /// `<name>=<path>`: a serial port of a link.
+    /// `<name>=<path>`: a serial port of a link; `<path>`: one entered in a connection.
     Serial(String),
     /// How many serial ports a package asks for, in the words of its capabilities.
     SerialPorts(String),
@@ -70,11 +76,22 @@ impl Ask {
                 "it may send to the address that a person enters in {}",
                 names.join(", ")
             ),
+            Self::MarkedPorts(names) => format!(
+                "each connection may open the serial port that a person enters in {}",
+                names.join(", ")
+            ),
+            Self::PortMarksUnknown(e) => format!(
+                "which params of a connection hold a serial port it may open is not known: {e}"
+            ),
             Self::MarksUnknown(e) => format!(
                 "which params of a connection hold an address it may send to is not known: {e}"
             ),
             Self::Untold(names) => format!(
                 "network: the addresses that its connections name, which are not listed here: {}",
+                names.join(", ")
+            ),
+            Self::UntoldPorts(names) => format!(
+                "serial ports: those that its connections name, which are not listed here: {}",
                 names.join(", ")
             ),
             Self::HostNetwork { net_list: true } => {
