@@ -651,3 +651,55 @@ impl Admin {
             .await
     }
 }
+
+/// `sys/quarantine ▸ authorize | deauthorize` and `sys/quarantine/<node> ▸
+/// approve | reject`: who waits there, admitted or refused.
+pub(super) mod quarantine_actions {
+    use super::*;
+
+    pub(crate) async fn invoke(
+        admin: &Admin,
+        path: &str,
+        rest: &[&str],
+        action: &str,
+        args: Value,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        match (rest, action) {
+            ([node], "approve") => {
+                let cn = admin.quarantine_key(node);
+                // it must be in quarantine before its arguments are read
+                if !admin.ctl.registry().quarantine.contains_key(&cn) {
+                    return Err(LinkError::not_found(cn));
+                }
+                // a downstream broker declares only its key and the sites it relays
+                let how = if crate::registry::broker_site(&cn).is_some() {
+                    ApproveBroker::decode(args)?.into()
+                } else {
+                    Approve::decode(args)?
+                };
+                admin.approve(&cn, how, sub).await
+            }
+            ([], "authorize") => {
+                let a = Authorize::decode(args)?;
+                admin.approve(&a.dsid, a.how, sub).await
+            }
+            ([], "deauthorize") => {
+                let a = Deauthorize::decode(args)?;
+                admin.deauthorize(&a.link, sub).await
+            }
+            ([node], "reject") => {
+                let cn = admin.quarantine_key(node);
+                // in quarantine first, as `main` answered
+                if !admin.ctl.registry().quarantine.contains_key(&cn) {
+                    return Err(LinkError::invalid_parameter(format!(
+                        "{cn} is not in quarantine"
+                    )));
+                }
+                <()>::decode(args)?;
+                admin.reject(&cn, sub).await.map(|_| None)
+            }
+            _ => Err(LinkError::not_supported(format!("{path}/~act/{action}"))),
+        }
+    }
+}

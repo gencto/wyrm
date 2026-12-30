@@ -2678,6 +2678,50 @@ struct DataInfo {
     skipped: u64,
 }
 
+/// `sys/backups/** ▸ …`: the restores of a broker backup and the sending
+/// of one here; every other backup action is [`backups::invoke`]'s.
+pub(super) mod backup_actions {
+    use super::*;
+
+    pub(crate) async fn invoke(
+        admin: &Admin,
+        rest: &[&str],
+        action: &str,
+        args: Value,
+        who: &Caller,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        // a limited key signed it: an upstream site with allow_config
+        let remote = who.signer.is_some();
+        match (rest, action) {
+            // A check reads the whole file and `add` installs links: a rebuild
+            // of the router waits for both, as for `replace` and any install,
+            // and neither starts on a broker that is closing for one. `busy`
+            // comes before the arguments, as for every install.
+            ([], "restore_check") => {
+                let _busy = admin.ctl.busy()?;
+                let file = restore_broker::RestoreCheck::decode(args)?;
+                admin.restore_broker(file, None, sub, remote).await
+            }
+            ([], "restore_apply") => {
+                let _busy = admin.ctl.busy()?;
+                let a = restore_broker::RestoreApply::decode(args)?;
+                admin.restore_broker(a.file, Some(a.how), sub, remote).await
+            }
+            ([id], "send") => {
+                let _busy = admin.ctl.busy()?;
+                // the backup first, whatever the arguments are
+                if admin.ctl.backups().get(id).is_none() {
+                    return Err(LinkError::not_found(format!("backup {id}")));
+                }
+                let a = send::SendBackup::decode(args)?;
+                send::send(&admin.ctl, &admin.ctx, id, a, sub).await
+            }
+            _ => backups::invoke(&admin.ctl, &admin.ctx, rest, action, args, sub, remote).await,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

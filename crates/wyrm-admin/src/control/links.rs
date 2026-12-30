@@ -848,6 +848,128 @@ pub(super) async fn to_the_end<T: Send + 'static>(
     })
 }
 
+/// `sys/links/<id> ▸ …`: the actions of one link. The link must exist
+/// before anything else is said about it, whatever the arguments are
+/// (`hello` answers for itself: an unknown id is a refused handshake).
+pub(super) mod link_actions {
+    use super::*;
+
+    pub(crate) async fn invoke(
+        admin: &Admin,
+        path: &str,
+        id: &str,
+        action: &str,
+        args: Value,
+        who: &Caller,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        match action {
+            "hello" => admin.hello(id, Hello::decode(args)?).await,
+            // a link's actions: the link first, whatever the arguments are
+            // (`hello` answers for itself: an unknown id is a refused handshake)
+            _ if admin.def(id).is_err() => Err(LinkError::not_found(id.to_owned())),
+            // a link that an operation holds (an update of its package with
+            // its check, a rollback, a restore of the link) is that
+            // operation's to stop and start (ADR 0048 §1.9): `busy` until it ends
+            "start" | "stop" | "remove" | "update" | "rollback" | "accept_grants"
+            | "use_package"
+                if admin.ctl.link_busy(id).is_some() =>
+            {
+                Err(admin.ctl.link_busy(id).unwrap_or_else(|| {
+                    LinkError::new(Status::Busy, "the link is being updated or restored")
+                }))
+            }
+            "start" => {
+                let a = Start::decode(args)?;
+                // a link held after a rollback that did not restore its data
+                // starts only when the operator says so (ADR 0048 §1.6)
+                if a.force && admin.ctl.release_hold(id) {
+                    admin.ctl.record(
+                        sub,
+                        AuditOp::Start,
+                        id,
+                        Status::Ok,
+                        "forced: the hold is lifted",
+                    );
+                }
+                // before the start: a link that does not come up now is still to run
+                admin.mark_stopped(id, false)?;
+                admin.start_link(id, sub).await.map(|_| None)
+            }
+            "stop" => {
+                <()>::decode(args)?;
+                // before the stop, which waits for a start under way: the mark holds also
+                // when the caller gave up waiting
+                if admin.def(id)?.mode != Mode::External {
+                    admin.mark_stopped(id, true)?;
+                }
+                admin.stop_link(id, sub).await.map(|()| None)
+            }
+            "remove" => {
+                <()>::decode(args)?;
+                admin.remove(id, sub).await.map(|_| None)
+            }
+            "update" => {
+                let a = UpdateParams::decode(args)?;
+                admin
+                    .update_params(id, Value::Map(a.params), sub, AuditOp::Update)
+                    .await
+            }
+            "history" => {
+                <()>::decode(args)?;
+                admin.params_history(id)
+            }
+            "grant" => {
+                let a = Grant::decode(args)?;
+                admin
+                    .grant(id, &a.path, a.level.perm(), sub)
+                    .await
+                    .map(|_| None)
+            }
+            "accept_grants" => {
+                <()>::decode(args)?;
+                admin.accept_grants(id, sub).await
+            }
+            "use_package" => admin.use_package(id, UsePackage::decode(args)?, sub).await,
+            "get_log" => admin.link_log(id, GetLog::decode(args)?),
+            "rollback" => {
+                let rev = Rollback::decode(args)?.rev;
+                let old = admin
+                    .ctl
+                    .registry()
+                    .history
+                    .get(id)
+                    .and_then(|h| h.iter().find(|(r, _)| *r == rev).cloned())
+                    .ok_or_else(|| LinkError::not_found(format!("{id} rev {rev}")))?;
+                admin
+                    .update_params(id, decode_params(&old.1), sub, AuditOp::Rollback)
+                    .await
+            }
+            // the link must exist before its arguments are read
+            "set_secret" => admin.set_secret(id, SetSecret::decode(args)?, sub),
+            "delete_secret" => admin.delete_secret(id, DeleteSecret::decode(args)?, sub),
+            "secrets" => {
+                <()>::decode(args)?;
+                Ok(Some(admin.secret_names(id)))
+            }
+            "backup" => {
+                // the link must exist before anything is said about it
+                admin.def(id)?;
+                let a = backups::BackupLink::decode(args)?;
+                let job = admin
+                    .ctl
+                    .backup_start(backups::link_request(a, id, who.signer.is_some()), sub)?;
+                backups::show_job(&admin.ctx, &admin.ctl, &job).await;
+                Ok(Some(Value::Map(BTreeMap::from([(
+                    "id".to_owned(),
+                    Value::Str(job),
+                )]))))
+            }
+            _ => Err(LinkError::not_supported(format!("{path}/~act/{action}"))),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

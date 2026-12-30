@@ -2531,6 +2531,46 @@ pub(super) async fn keep(ctl: Arc<Control>, ctx: LinkCtx) {
     }
 }
 
+/// `sys/packages/<name> ▸ …`: the package first, whatever the arguments are.
+pub(super) mod package_actions {
+    use super::super::*;
+
+    pub(crate) async fn invoke(
+        admin: &Admin,
+        path: &str,
+        name: &str,
+        action: &str,
+        args: Value,
+        sub: &str,
+    ) -> wyrm_link_sdk::Result<Option<Value>> {
+        match action {
+            // a package's actions: the package first, whatever the arguments are
+            _ if admin.package(name).is_err() => Err(LinkError::not_found(name.to_owned())),
+            "remove" => {
+                <()>::decode(args)?;
+                match admin.ctl.claim_package(name) {
+                    Ok(_claim) => admin.remove_package(name, sub).await,
+                    Err(e) => Err(e),
+                }
+            }
+            // the package must exist before its arguments are read
+            "update" => {
+                admin.package(name)?;
+                admin
+                    .update_action(name, updates::UpdatePackage::decode(args)?, sub)
+                    .await
+            }
+            "rollback" => {
+                admin.package(name)?;
+                admin
+                    .rollback_action(name, updates::RollbackPackage::decode(args)?, sub)
+                    .await
+            }
+            _ => Err(LinkError::not_supported(format!("{path}/~act/{action}"))),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
