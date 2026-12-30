@@ -595,11 +595,24 @@ mod tests {
         driver: &str,
         net: &str,
     ) -> (Bench, mpsc::UnboundedReceiver<RebuildAsk>) {
+        // the process of a driver of the framework has no capabilities
+        let forms = [("snmp", None), ("snmp-wasm", Some(77))];
+        forms_installed(name, forms, driver, params(net)).await
+    }
+
+    /// The packages of one link, its process and its component, each with `call_ms` of its
+    /// capabilities, when its manifest has any. The link `z` on `driver` still starts.
+    async fn forms_installed(
+        name: &str,
+        [process, component]: [(&str, Option<u32>); 2],
+        driver: &str,
+        params: Vec<u8>,
+    ) -> (Bench, mpsc::UnboundedReceiver<RebuildAsk>) {
         let gate = gate();
         let (ctl, asks) = control_asking(name, Arc::new(Slow(gate.clone())));
-        for (name, kind) in [
-            ("snmp", PackageKind::Process),
-            ("snmp-wasm", PackageKind::Wasm),
+        for ((name, call_ms), kind) in [
+            (process, PackageKind::Process),
+            (component, PackageKind::Wasm),
         ] {
             let p = PackageDef {
                 name: name.into(),
@@ -620,16 +633,19 @@ mod tests {
             };
             let dir = packages::dir(&ctl.packages_root(), &p);
             std::fs::create_dir_all(&dir).unwrap();
-            let m = serde_json::json!({
+            let mut m = serde_json::json!({
                 "name": name, "version": "1.0.0", "wyrm_link": wyrm_link_sdk::LINK_PROTOCOL,
-                "kind": kind.name(), "entry": "run", "capabilities": { "call_ms": 77 },
+                "kind": kind.name(), "entry": "run",
             });
+            if let Some(ms) = call_ms {
+                m["capabilities"] = serde_json::json!({ "call_ms": ms });
+            }
             std::fs::write(dir.join(packages::MANIFEST), m.to_string()).unwrap();
             std::fs::write(dir.join("run"), "").unwrap();
             ctl.apply(Op::PutPackage(p)).unwrap();
         }
         let mut z = def("z", driver, 1);
-        z.params = params(net);
+        z.params = params;
         (attached_to(ctl, gate, vec![z]).await, asks)
     }
 
@@ -712,7 +728,7 @@ mod tests {
         b.session.close().await.unwrap();
     }
 
-    /// A process has no net list: who moves a component there is told.
+    /// The process of a driver has no net list: who moves a component there is told.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_component_becomes_a_process_only_when_that_is_accepted() {
         let (b, _asks) = two_forms("form-ask", "pkg:snmp-wasm", "").await;
@@ -727,7 +743,58 @@ mod tests {
         assert!(e.message.contains("no net list"), "{e}");
         assert_eq!(b.up(), 1);
         admin.use_package("z", to(true), "t").await.unwrap();
-        assert_eq!(b.ctl.registry().links["z"].mode, Mode::Process);
+        let z = b.ctl.registry().links["z"].clone();
+        assert_eq!(z.mode, Mode::Process);
+        assert_eq!(decode_params(&z.params), Value::Map(BTreeMap::new()));
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// The process of a portable app reads the params that its component has, but for the name of
+    /// the component: they stay as a person set them, both ways, and the ask says what holds the
+    /// link to its net list.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_app_keeps_its_params_in_both_forms() {
+        let own = BTreeMap::from([
+            ("net".to_owned(), Value::from("api.telegram.org:443")),
+            ("memory_mb".to_owned(), Value::UInt(32)),
+            ("call_ms".to_owned(), Value::UInt(9000)),
+            ("store_mb".to_owned(), Value::UInt(2)),
+        ]);
+        let mut on_component = own.clone();
+        on_component.insert("component".to_owned(), "telegram".into());
+        let (b, _asks) = forms_installed(
+            "form-app",
+            [("telegram-process", Some(77)), ("telegram", Some(77))],
+            "pkg:telegram",
+            encode_params(&Value::Map(on_component)).unwrap(),
+        )
+        .await;
+        b.gate.go.add_permits(3);
+        b.until("it runs", |b| b.up() == 1).await;
+        let to = |package: &str, accept| UsePackage {
+            package: package.into(),
+            accept,
+        };
+        let admin = b.admin();
+        let process = to("telegram-process", false);
+        let e = admin.use_package("z", process, "t").await.unwrap_err();
+        assert!(e.message.contains("the network of this host"), "{e}");
+        assert!(e.message.contains("its own code keeps to its net"), "{e}");
+        assert!(!e.message.contains("no net list"), "{e}");
+
+        let process = to("telegram-process", true);
+        admin.use_package("z", process, "t").await.unwrap();
+        let z = b.ctl.registry().links["z"].clone();
+        assert_eq!(z.mode, Mode::Process);
+        assert_eq!(decode_params(&z.params), Value::Map(own.clone()));
+
+        // nothing new is asked on the way back
+        let component = to("telegram", false);
+        admin.use_package("z", component, "t").await.unwrap();
+        let z = b.ctl.registry().links["z"].clone();
+        assert_eq!(z.mode, Mode::Embedded);
+        assert_eq!(decode_params(&z.params), Value::Map(own));
         b.at.stop().await;
         b.session.close().await.unwrap();
     }

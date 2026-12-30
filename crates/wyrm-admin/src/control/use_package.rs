@@ -7,7 +7,8 @@ use wyrm_core::decode::Record;
 use wyrm_link_sdk::package::Capabilities;
 
 wyrm_core::name_enum! {
-    /// The params that a component link has beside its tree.
+    /// The params of a runtime beside the link's own: of a component, and but for `component` of
+    /// the process of a portable app.
     enum OfComponent as "param of a component" without codec {
         Component => "component",
         Net => "net",
@@ -161,17 +162,27 @@ impl Admin {
         let package = packages.get(&a.package).cloned().ok_or_else(|| {
             LinkError::not_found(format!("package {} is not installed", a.package))
         })?;
-        let (more, mut asks) = self.more_with(&def, &package)?;
+        let dir = packages::dir(&self.ctl.packages_root(), &package);
+        let caps = packages::capabilities_in(&dir, package.kind)
+            .map_err(|e| LinkError::internal(format!("package {}: {e}", package.name)))?;
+        let keeps_net = caps.is_some();
+        let (more, mut asks) = self.more_with(&def, &package, caps.as_ref())?;
         let on = def.driver.strip_prefix(packages::DRIVER_PREFIX);
         let was_component = on
             .and_then(|p| packages.get(p))
             .is_some_and(|p| p.kind == PackageKind::Wasm);
         if was_component && package.kind == PackageKind::Process {
-            asks.push(
-                "the network of this host: as a process the link has no net list. It may send to \
-                 any address, also to those that came with an import"
-                    .into(),
-            );
+            let of_host = match keeps_net {
+                true => {
+                    "the network of this host: as a process the link is not limited by the broker, \
+                     only its own code keeps to its net list"
+                }
+                false => {
+                    "the network of this host: as a process the link has no net list. It may send \
+                     to any address, also to those that came with an import"
+                }
+            };
+            asks.push(of_host.into());
         }
         if !asks.is_empty() && !a.accept {
             return Err(refused(format!(
@@ -197,23 +208,15 @@ impl Admin {
         to_the_end(work.run()).await
     }
 
-    /// What `def` gets with `package`, and the part that a person is asked, in words.
+    /// What `def` gets with `package`, whose code reads the params of `caps`, and the part that a
+    /// person is asked, in words.
     fn more_with(
         &self,
         def: &LinkDef,
         package: &PackageDef,
+        caps: Option<&Capabilities>,
     ) -> Result<(More, Vec<String>), LinkError> {
-        let caps = match package.kind {
-            PackageKind::Process => None,
-            PackageKind::Wasm => {
-                let dir = packages::dir(&self.ctl.packages_root(), package);
-                let caps = packages::capabilities_in(&dir).ok_or_else(|| {
-                    LinkError::internal(format!("package {}: no manifest", package.name))
-                })?;
-                Some(caps)
-            }
-        };
-        let (grants, net) = updates::missing_rights(def, package, caps.as_ref());
+        let (grants, net) = updates::missing_rights(def, package, caps);
         let host = self.ctl.host_missing(def, package);
         let mut asks: Vec<String> = grants
             .iter()
@@ -228,7 +231,7 @@ impl Admin {
         let params = match def.origin {
             // the file has them
             Origin::Config => None,
-            Origin::Runtime => Some(params_on(&decode_params(&def.params), caps.as_ref(), &net)),
+            Origin::Runtime => Some(params_on(&decode_params(&def.params), caps, &net)),
         };
         if def.origin == Origin::Config && !net.is_empty() {
             return Err(LinkError::not_supported(format!(
@@ -265,17 +268,20 @@ impl Admin {
     }
 }
 
-/// The `params` of a link on a component with `caps` (`None`: on a process), which gets `net`
-/// beside the entries it has.
+/// The `params` of a link on a component or a portable app with `caps` (`None`: on the process of a
+/// driver, which reads none of them). It gets `net` beside the entries it has, and of the bounds
+/// those it does not have.
 fn params_on(params: &Value, caps: Option<&Capabilities>, net: &[String]) -> Value {
     let mut all = Record::of([("params".to_owned(), params.clone())].into());
     let read = all.opt::<BTreeMap<String, Value>>("params");
     let mut m = read.ok().flatten().unwrap_or_default();
     let had = Record::of(m.clone()).opt::<String>(OfComponent::Net.name());
-    m.retain(|k, _| OfComponent::from_name(k).is_none());
     let Some(caps) = caps else {
+        m.retain(|k, _| OfComponent::from_name(k).is_none());
         return Value::Map(m);
     };
+    // the package says it
+    m.remove(OfComponent::Component.name());
     let mut all: Vec<String> = had
         .ok()
         .flatten()
@@ -283,12 +289,15 @@ fn params_on(params: &Value, caps: Option<&Capabilities>, net: &[String]) -> Val
         .into_iter()
         .collect();
     all.extend(net.iter().cloned());
+    m.insert(
+        OfComponent::Net.name().to_owned(),
+        Value::Str(all.join(",")),
+    );
     for (k, v) in [
-        (OfComponent::Net, Value::Str(all.join(","))),
         (OfComponent::MemoryMb, Value::UInt(caps.memory_mb().into())),
         (OfComponent::CallMs, Value::UInt(caps.call_ms().into())),
     ] {
-        m.insert(k.name().to_owned(), v);
+        m.entry(k.name().to_owned()).or_insert(v);
     }
     Value::Map(m)
 }
@@ -309,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn a_process_keeps_no_param_of_the_component() {
+    fn the_process_of_a_driver_keeps_no_param_of_the_component() {
         let tree = Value::Map([("c".to_owned(), Value::Null)].into());
         let own = Value::Map([("connections".to_owned(), tree)].into());
         let caps = Capabilities::default();
