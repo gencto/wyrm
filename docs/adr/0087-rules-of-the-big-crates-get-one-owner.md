@@ -473,15 +473,16 @@ quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
 - A rollback asks too: `marks_back` finds the params that hold an address for the kept version and
   not for the present one, and `RollbackError::Asks` says them. So "a rollback adds no right" holds no
   more, and the variants `Asks` are five: install, update, rollback, link backup, broker restore.
-- The rollback of the health check has nobody to ask (`accept: None`). It is refused when a link has no
-  restore point to apply; else it goes on with `PendingRollback::unasked`, and a link whose data does
-  not come back is held. `Accepted` needs a rule for this case.
+- When `marks_back` finds something, the rollback of the health check has nobody to ask
+  (`accept: None`): it is refused when a link has no restore point to apply; else it goes on with
+  `PendingRollback::unasked`, and a link whose data does not come back is held. `Accepted` needs a rule
+  for this case.
 - `use_package` is one more path that asks. It has no variant: its text goes straight into a
   `LinkError`.
 - `Ask` needs variants for what is asked today and is not in the sketch: marked address params, marks
   that are not known, connections whose addresses cannot be told (`untold`), the network of this host,
   params that cannot be read, and a count of serial ports (a package names no path).
-- The network of this host has two texts, by what the process reads: a driver has no net list; a
+- The network of this host has two texts since the pull request that adds this section, by what the process reads: a driver has no net list; a
   portable app has one, and its own code keeps to it.
 - `&Accepted` belongs on `Admin::put_on`, not on `Control::set_package`: `move_link` calls that one
   for the system, with nobody to ask.
