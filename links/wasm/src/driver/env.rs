@@ -1,7 +1,7 @@
 //! What a link has of its component ([`Env`]): the driver's constants ([`Table`]), read once from
 //! `describe`, and the config instance that answers `check` and `convert`.
 
-use super::net::Sockets;
+use super::net::{Grants, Sockets};
 use super::{at_least, short};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -11,8 +11,9 @@ use wyrm_core::meta::Editor;
 use wyrm_core::{ActionMeta, DecodeBudget, NodeMeta, TypeCode, Value};
 use wyrm_driver_api::wire::{self, Checked, Config, Tier};
 use wyrm_link_api::buffer::check_action_name;
+use wyrm_link_api::serial::SerialPorts;
 use wyrm_link_api::Level as LogLevel;
-use wyrm_link_portable::io::{IoSetup, Peer};
+use wyrm_link_portable::io::{IoSetup, Peer, SerialOpener};
 use wyrm_link_sdk::driver::erased::Refused;
 use wyrm_link_sdk::driver::params::{Kind, ParamSpec, Reach, ReachPort, Transport};
 use wyrm_link_sdk::driver::{branch, Converted, FolderImport, Level};
@@ -258,20 +259,30 @@ fn check_default(p: &wire::ParamDef) -> Result<()> {
 }
 
 /// The mark of an address ([`Reach`]) is on a text of a connection that people see, and its port
-/// is there. A device has none yet: the host opens the sockets for a connection.
+/// is there. A device has none yet: the host opens the sockets for a connection. A kind of
+/// connection has one serial port.
 fn check_reach(tier: Tier, p: &wire::ParamDef, all: &[wire::ParamDef]) -> Result<()> {
     let Some(r) = &p.reach else {
         return Ok(());
     };
     let bad = |why: &str| Err(refuse(format!("param {:?}: reach: {why}", p.name)));
-    if Transport::from_name(&r.over).is_none() {
-        return bad("only udp");
-    }
+    let Some(over) = Transport::from_name(&r.over) else {
+        return bad("only udp and serial");
+    };
     if tier != Tier::Conn {
         return bad("only on a connection");
     }
     if p.secret || type_of(p)? != TypeCode::String {
         return bad("the address is a text that is no secret");
+    }
+    if over == Transport::Serial {
+        let ports = all.iter().filter_map(|p| p.reach.as_ref());
+        let ports = ports.filter(|r| r.over == Transport::Serial.name()).count();
+        return match (&r.param, r.default_port) {
+            (None, None) if ports == 1 => Ok(()),
+            (None, None) => bad("a connection has one serial port"),
+            _ => bad("a serial port has no port number"),
+        };
     }
     match (&r.param, r.default_port) {
         (None, Some(_)) => Ok(()),
@@ -283,13 +294,15 @@ fn check_reach(tier: Tier, p: &wire::ParamDef, all: &[wire::ParamDef]) -> Result
     }
 }
 
+/// A mark that [`check_reach`] let pass.
 fn reach(names: &Names, r: wire::ReachDef) -> Result<Reach> {
-    Ok(Reach {
-        over: Transport::from_name(&r.over).ok_or_else(|| refuse("reach: only udp"))?,
-        port: match (r.param, r.default_port) {
+    Ok(match Transport::from_name(&r.over) {
+        Some(Transport::Udp) => Reach::Udp(match (r.param, r.default_port) {
             (Some(p), _) => ReachPort::Param(names.text(&p)?),
             (None, p) => ReachPort::Default(p.unwrap_or(0)),
-        },
+        }),
+        Some(Transport::Serial) => Reach::Serial,
+        None => return Err(refuse("reach: only udp and serial")),
     })
 }
 
@@ -647,6 +660,8 @@ pub struct Env {
     unanswered: AtomicBool,
     /// The link's `net` list.
     net: NetPolicy,
+    serial: SerialPorts,
+    opener: SerialOpener,
     /// Datagrams dropped because of their sender, of all connections.
     pub dropped: Arc<AtomicU64>,
 }
@@ -721,13 +736,21 @@ pub fn trap(e: &Error) -> String {
     wire::cut(format!("component: {e}"), wire::MAX_TEXT)
 }
 
+/// What the params of a link let all of its connections reach.
+pub struct LinkReach {
+    pub net: NetPolicy,
+    /// Ports that a connection may name though nobody entered them in it.
+    pub serial: SerialPorts,
+    pub opener: SerialOpener,
+}
+
 impl Env {
     pub fn new(
         art: FrameworkArtifact,
         limits: Limits,
         package: &str,
         link: &str,
-        net: NetPolicy,
+        reach: LinkReach,
     ) -> Result<Arc<Self>> {
         let host = Arc::new(Host::new(package, link));
         let ask = || {
@@ -765,7 +788,9 @@ impl Env {
             prepared: Mutex::default(),
             plans: AtomicU32::new(1),
             unanswered: AtomicBool::new(false),
-            net,
+            net: reach.net,
+            serial: reach.serial,
+            opener: reach.opener,
             dropped: Arc::default(),
         }))
     }
@@ -780,16 +805,24 @@ impl Env {
         p.within(&self.net)
     }
 
-    /// The sockets of a connection that is opened now, within the link's `net` list and `peers`.
+    /// The link's `serial` list has the port `path`.
+    pub fn has_port(&self, path: &str) -> bool {
+        self.serial
+            .names()
+            .any(|n| self.serial.path(n) == Some(path))
+    }
+
+    /// What a connection that is opened now has: sockets within the link's `net` list and its
+    /// grants, and the serial port of its grants.
     /// `handles`: the last handle of the thread so far.
-    pub fn sockets(&self, peers: Vec<Peer>, handles: &Arc<AtomicU32>) -> Sockets {
+    pub fn sockets(&self, grants: Grants, handles: &Arc<AtomicU32>) -> Sockets {
         let setup = IoSetup {
-            peers,
+            peers: grants.peers,
             after: handles.load(Ordering::Relaxed),
             dropped: self.dropped.clone(),
             ..IoSetup::of(self.net.clone())
         };
-        Sockets::new(setup, handles.clone())
+        Sockets::new(setup, grants.port, self.opener.clone(), handles.clone())
     }
 
     pub fn next_plan(&self) -> u32 {
@@ -1194,6 +1227,36 @@ mod tests {
             vec![host(mark(None, None))],
             vec![host(tcp)],
             vec![secret],
+        ] {
+            assert!(with(bad.clone()).is_err(), "{bad:?}");
+        }
+        // a serial port is a text, has no port and no secret, and a kind has one
+        let serial = || wire::ReachDef {
+            over: "serial".into(),
+            ..mark(None, None)
+        };
+        let dev = |name: &str, reach| wire::ParamDef {
+            reach: Some(reach),
+            ..text(name, None)
+        };
+        with(vec![dev("a", serial())]).unwrap();
+        with(vec![dev("a", serial()), host(mark(None, Some(161)))]).unwrap();
+        let with_port = |param: Option<&str>, default_port| wire::ReachDef {
+            over: "serial".into(),
+            ..mark(param, default_port)
+        };
+        for bad in [
+            vec![dev("a", serial()), dev("b", serial())],
+            vec![dev("a", with_port(Some("port"), None)), port()],
+            vec![dev("a", with_port(None, Some(1)))],
+            vec![wire::ParamDef {
+                secret: true,
+                ..dev("a", serial())
+            }],
+            vec![wire::ParamDef {
+                ty: TypeCode::Number.code(),
+                ..dev("a", serial())
+            }],
         ] {
             assert!(with(bad.clone()).is_err(), "{bad:?}");
         }

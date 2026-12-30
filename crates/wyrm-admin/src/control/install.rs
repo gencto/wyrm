@@ -217,7 +217,7 @@ pub(super) fn asks_of_new_link(
     let of = Owner::Package(def.name.clone());
     let mut asks = rights_of(def, app);
     let host = Ask::of_host(&crate::official::host_asked(def));
-    let what = host.into_iter().chain(marks.ask());
+    let what = host.into_iter().chain(marks.asks());
     match trust {
         Trust::Image => asks.by_image(&of, what),
         Trust::Person | Trust::Official => asks.each(&of, what),
@@ -769,6 +769,7 @@ impl Admin {
         let params = unpacked.link_params();
         let note = unpacked.note.clone();
         let marks = self.ctl.marks_of(&unpacked).await;
+        let framework = unpacked.framework;
         if def.kind == PackageKind::Process && self.ctl.cfg.link_endpoint.is_none() {
             return Err(InstallError::NoListener);
         }
@@ -884,14 +885,15 @@ impl Admin {
             // what the app link may use, shown (ADR 0023)
             if let Some(c) = &app {
                 message.push_str(&format!("; capabilities {}", c.describe()));
-                if c.serial() > 0 {
+                // a driver of the framework has them in its connections
+                if c.serial() > 0 && !framework {
                     message.push_str("; name its serial ports in the link's param serial");
                 }
             }
             if let Some(n) = note {
                 message.push_str(&format!("; {n}"));
             }
-            if let Some(m) = marks.in_words() {
+            for m in marks.in_words() {
                 message.push_str(&format!("; {m}"));
             }
             if let Some(h) = super::host_grants::words(&host) {

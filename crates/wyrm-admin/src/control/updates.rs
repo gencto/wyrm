@@ -933,16 +933,16 @@ impl Control {
             packages::serial_asked(&packages::dir(&self.packages_root(), p))
         });
         let ports = app.and_then(|c| more_ports(c, had));
-        // an address that is in a param already becomes a grant with a new mark
-        let marked = match marks.ask() {
-            Some(_) => {
+        // an address or a path that is in a param already becomes a grant with a new mark
+        let marked = match marks.asks().is_empty() {
+            true => Vec::new(),
+            false => {
                 let had = match old {
                     Some(p) => self.marks_here(p).await,
                     None => Marks::default(),
                 };
-                marks.beyond(&had).ask()
+                marks.beyond(&had).asks()
             }
-            None => None,
         };
         // the package says them once, and each link gets them
         let of_all = ports.map(Ask::SerialPorts).into_iter().chain(marked);
@@ -1400,7 +1400,10 @@ pub(super) fn missing_rights(
     (grants, net)
 }
 
-/// What a link gets with `grants`, `net` and `host`, as it was asked ([`rights_asked`]).
+/// What a link gets with `grants`, `net` and `host`, as it was asked ([`rights_asked`]). No serial
+/// port of a component is here, nor in [`Accepted::gives`]: an update, `use_package` and a restore
+/// rely on the list of asks alone for these, because they grant no new path. A step that writes a
+/// path must add it here.
 pub(super) fn as_asks(
     grants: &[LinkGrant],
     net: &[String],

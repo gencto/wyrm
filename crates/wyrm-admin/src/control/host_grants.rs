@@ -194,14 +194,22 @@ impl Control {
     /// reach and the links here do not: of the host (ADR 0085), and what their grants
     /// and params open ([`params_reach::Replaced::opened`], ADR 0086). `changed`: packages whose files
     /// the backup replaces; what a link has here was not given to that code.
-    pub(super) fn new_reach_of(&self, restored: &Registry, changed: &BTreeSet<String>) -> Asks {
+    pub(super) fn new_reach_of(
+        &self,
+        restored: &Registry,
+        changed: &BTreeSet<String>,
+        with_ports: &BTreeMap<String, bool>,
+    ) -> Asks {
         let (here, drivers) = (self.snapshot(), self.host.drivers());
+        let root = self.packages_root();
         let replaced = params_reach::Replaced {
             restored,
             here: &here,
             changed,
             drivers: &drivers,
             host: &*self.host,
+            root: &root,
+            with_ports,
         };
         let mut asks = Asks::default();
         for d in replaced.links() {
@@ -623,7 +631,7 @@ mod tests {
         restored.packages = ctl.registry().packages.clone();
         let dirs = "reading and writing the directories in allowed_roots";
         assert_eq!(
-            in_words(&ctl.new_reach_of(&restored, &BTreeSet::new())),
+            in_words(&ctl.new_reach_of(&restored, &BTreeSet::new(), &BTreeMap::new())),
             [
                 format!("link inside: {dirs}; reading and writing /nowhere/i"),
                 "link moved: reading and writing /nowhere/b".to_owned(),
@@ -632,7 +640,7 @@ mod tests {
             ]
         );
         assert!(ctl
-            .new_reach_of(&ctl.registry(), &BTreeSet::new())
+            .new_reach_of(&ctl.registry(), &BTreeSet::new(), &BTreeMap::new())
             .is_empty());
     }
 
@@ -646,7 +654,9 @@ mod tests {
         let l = files("a", "pkg:files", Mode::Process, "/nowhere/a");
         ctl.apply(Op::Install(l)).unwrap();
         let mut restored = ctl.registry();
-        assert!(ctl.new_reach_of(&restored, &BTreeSet::new()).is_empty());
+        assert!(ctl
+            .new_reach_of(&restored, &BTreeSet::new(), &BTreeMap::new())
+            .is_empty());
         let all = |version: &str| {
             [
                 "link a: reading and writing the directories in allowed_roots; reading and writing /nowhere/a".to_owned(),
@@ -655,13 +665,13 @@ mod tests {
         };
         let changed = BTreeSet::from(["files".to_owned()]);
         assert_eq!(
-            in_words(&ctl.new_reach_of(&restored, &changed)),
+            in_words(&ctl.new_reach_of(&restored, &changed, &BTreeMap::new())),
             all("1.0.0")
         );
         let p = package(&ctl, &zip("files", "1.0.1", Some(&directories())), false);
         restored.packages.insert("files".into(), p);
         assert_eq!(
-            in_words(&ctl.new_reach_of(&restored, &BTreeSet::new())),
+            in_words(&ctl.new_reach_of(&restored, &BTreeSet::new(), &BTreeMap::new())),
             all("1.0.1")
         );
     }
@@ -742,7 +752,7 @@ mod tests {
             }));
         let dirs = "reading and writing the directories in allowed_roots";
         assert_eq!(
-            in_words(&ctl.new_reach_of(&restored, &BTreeSet::new())),
+            in_words(&ctl.new_reach_of(&restored, &BTreeSet::new(), &BTreeMap::new())),
             [
                 "link moved: serial ports of this host".to_owned(),
                 format!("link old: {dirs}; reading and writing /nowhere/o"),

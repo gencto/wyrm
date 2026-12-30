@@ -14,6 +14,7 @@ wyrm_core::name_enum! {
         Net => "net",
         MemoryMb => "memory_mb",
         CallMs => "call_ms",
+        Serial => "serial",
     }
 }
 
@@ -286,6 +287,10 @@ fn params_on(params: &Value, caps: Option<&Capabilities>, net: &[String]) -> Val
     ] {
         m.entry(k.name().to_owned()).or_insert(v);
     }
+    if caps.serial() > 0 {
+        let serial = OfComponent::Serial.name().to_owned();
+        m.entry(serial).or_insert_with(|| "".into());
+    }
     Value::Map(m)
 }
 
@@ -297,6 +302,9 @@ mod tests {
     fn only_the_forms_of_one_driver() {
         for driver in ["snmp", "pkg:snmp", "pkg:snmp-wasm"] {
             assert_eq!(forms_of(driver), ["snmp", "snmp-wasm"], "{driver}");
+        }
+        for driver in ["mbus", "pkg:mbus", "pkg:mbus-wasm"] {
+            assert_eq!(forms_of(driver), ["mbus", "mbus-wasm"], "{driver}");
         }
         // one form, and none
         for driver in ["modbus", "pkg:modbus", "pkg:mine", "mine"] {
@@ -323,5 +331,20 @@ mod tests {
             Value::from("udp:10.0.0.0/8:161,udp:192.0.2.1:161")
         );
         assert_eq!(params_on(&more, None, &[]), own);
+        // the list of its serial ports is there to be filled, and stays when it is
+        assert!(!m.contains_key("serial"));
+        let caps = Capabilities {
+            serial: Some(1),
+            ..caps
+        };
+        let on = params_on(&own, Some(&caps), &[]);
+        let Value::Map(mut m) = on.clone() else {
+            panic!("{on:?}")
+        };
+        assert_eq!(m["serial"], Value::from(""));
+        assert_eq!(params_on(&on, None, &[]), own);
+        m.insert("serial".into(), "bus=/dev/ttyUSB0".into());
+        let had = Value::Map(m);
+        assert_eq!(params_on(&had, Some(&caps), &[]), had);
     }
 }

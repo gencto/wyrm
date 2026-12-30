@@ -16,6 +16,10 @@ Iteration 8 (first version): `wyrm-wasm-host` and the flow node `wasm` (`put_art
 
 Sockets of a driver (ADR 0086 step 3): `src/driver.rs` only moves the calls to a `DriverIo`, which the embedder gives with `DriverRunner::set_io` for the time of one open connection; without it every call is refused. The grants are the embedder's (`links/wasm/src/driver/net.rs`). `src/driver/wake.rs` waits for the sockets and for the `Signal` together.
 
+Serial ports of a driver (step 4) go the same way: `DriverIo::serial_*`, refused without an open connection.
+
+The end of a guest's time is `src/deadline.rs`: the thread `wyrm-wasm-epoch` sleeps until the first deadline of a store, and raises the epoch only then. There is no fixed tick. So whatever runs a guest calls `Deadline::set` before and `rest` after, and a host call that waits does `rest` before the wait. A new import goes through the same wrapper (`driver.rs`), or the thread wakes for nothing.
+
 Compiled code: `Host::load` looks in memory, then in the `CacheSlot` (`crates/wyrm-wasm-cache`), then compiles, one turn per SHA-256. What came from disk passes the same check of its imports. Only what was accepted is kept. `Host::compiles()` tells a test whether the code came from the cache.
 
 ## Data from a component

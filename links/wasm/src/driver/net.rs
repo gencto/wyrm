@@ -1,35 +1,41 @@
-//! The datagrams of a connection (ADR 0086, "Grants"): its sockets, and the addresses that a
-//! person typed in its params. The checks are those of an app's sockets ([`IoTable`]).
+//! What a connection reaches (ADR 0086, "Grants"): its sockets and its serial port, and the
+//! addresses that a person typed in its params. The checks are those of an app's sockets
+//! ([`IoTable`]) and ports.
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::os::fd::BorrowedFd;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wyrm_core::args::ArgValue;
-use wyrm_core::Value;
-use wyrm_link_api::io::{Datagram, Handle, SockId, UdpOptions};
+use wyrm_core::{Status, Value};
+use wyrm_link_api::io::{Datagram, Handle, ModemLines, PortId, SerialSettings, SockId, UdpOptions};
+use wyrm_link_api::serial::serial_path_ok;
 use wyrm_link_api::AppError;
-use wyrm_link_portable::io::{IoSetup, IoTable, Peer};
+use wyrm_link_portable::io::direct::{refusal, DirectPort, Take};
+use wyrm_link_portable::io::{IoSetup, IoTable, Peer, SerialOpener};
 use wyrm_link_sdk::driver::framework::{conn_fields, params_in};
-use wyrm_link_sdk::driver::params::{field, Kind, ParamSpec, ReachPort};
-use wyrm_wasm_host::DriverIo;
+use wyrm_link_sdk::driver::params::{field, Kind, ParamSpec, Reach, ReachPort};
+use wyrm_wasm_host::{DriverIo, Pause, SerialGot};
 
 use super::shim::normal_in;
 
-/// The addresses that the params `m` of a connection grant: those of the params marked with
-/// `reach`. One that is equal to its default is no grant, because nobody can tell it from one that
+/// The hosts that the params `m` of a connection grant: those of the params marked with
+/// `reach = "udp"`. One that is equal to its default is no grant, because nobody can tell it from one that
 /// was filled in; a port counts with its default. `m` is the stored tree's, never the guest's.
 pub fn peers(schema: &[ParamSpec], m: &BTreeMap<String, Value>) -> Vec<Peer> {
-    let typed = schema.iter().filter_map(|s| Some((s, s.reach?)));
+    let typed = schema.iter().filter_map(|s| match s.reach? {
+        Reach::Udp(port) => Some((s, port)),
+        Reach::Serial => None,
+    });
     typed
-        .filter_map(|(s, reach)| {
+        .filter_map(|(s, at)| {
             let text = &field::string(m, s.name).ok()?;
             if s.default.as_ref() == m.get(s.name) || text.is_empty() {
                 return None;
             }
-            match reach.port {
+            match at {
                 ReachPort::Param(p) => Some(Peer::new(text, port(m.get(p)?)?)),
                 ReachPort::Default(p) => match host_port(text) {
                     Some((host, p)) => Some(Peer::new(host, p)),
@@ -38,6 +44,25 @@ pub fn peers(schema: &[ParamSpec], m: &BTreeMap<String, Value>) -> Vec<Peer> {
             }
         })
         .collect()
+}
+
+/// The serial port that the params of a connection name (`reach = "serial"`): its path as it is
+/// stored, and whether a person entered it. One that is equal to its default is not entered, as
+/// for [`peers`]. A kind has one such param at most.
+pub fn port_of(schema: &[ParamSpec], m: &BTreeMap<String, Value>) -> Option<(String, bool)> {
+    let s = schema.iter().find(|s| s.reach == Some(Reach::Serial))?;
+    let path = field::string(m, s.name).ok().filter(|p| !p.is_empty())?;
+    let entered = s.default.as_ref() != m.get(s.name);
+    Some((path, entered))
+}
+
+/// What the connections of a link open by their addresses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Opened {
+    /// Entries as those of a `net` list.
+    pub net: Vec<String>,
+    /// Paths of serial ports.
+    pub serial: Vec<String>,
 }
 
 /// The connection kinds of the components that this process has loaded, by the hash of the
@@ -61,65 +86,84 @@ fn kinds_of(sha256: &str) -> Option<Arc<[Kind]>> {
 }
 
 /// The addresses that `connections`, those of a link's params, open to the driver component
-/// `bytes`, as entries of a `net` list. `None`: this process has not loaded the component, so
+/// `bytes`. `None`: this process has not loaded the component, so
 /// nobody here knows which params are addresses.
-pub fn typed(bytes: &[u8], connections: &Value) -> Option<Vec<String>> {
+pub fn typed(bytes: &[u8], connections: &Value) -> Option<Opened> {
     let kinds = kinds_of(&wyrm_core::hex::sha256_hex(bytes))?;
     let all = BTreeMap::<String, Value>::from_value(&mut connections.clone()).unwrap_or_default();
-    let opened = all.values().flat_map(|c| typed_by(&kinds, c));
-    Some(opened.map(|p| p.to_string()).collect())
+    let mut out = Opened::default();
+    for (peers, port) in all.values().map(|c| typed_by(&kinds, c)) {
+        out.net.extend(peers.iter().map(ToString::to_string));
+        out.serial.extend(port);
+    }
+    Some(out)
 }
 
 /// What one connection of a tree opens, read as the framework and the shim read it.
-fn typed_by(kinds: &[Kind], raw: &Value) -> Vec<Peer> {
+fn typed_by(kinds: &[Kind], raw: &Value) -> (Vec<Peer>, Option<String>) {
     // no param of a component has the name of the mark
     let c = conn_fields(raw, false);
     if c.imported {
-        return Vec::new();
+        return Default::default();
     }
     let (_, kind, params) = params_in(kinds.len() > 1, &Value::Map(c.params));
     match normal_in(kinds, &kind, &params) {
         Ok((k, params)) => {
             let mut p = peers(&k.schema, &params);
             p.retain(Peer::opens);
-            p
+            let port = port_of(&k.schema, &params).filter(|(path, entered)| {
+                // no other device is opened, whatever is typed
+                *entered && serial_path_ok(path)
+            });
+            (p, port.map(|(path, _)| path))
         }
         // such a connection does not run
-        Err(_) => Vec::new(),
+        Err(_) => Default::default(),
     }
 }
 
 /// The params of a connection in which an address is a grant, in words.
-pub(super) fn marks(kinds: &[Kind]) -> Vec<String> {
-    let of = |k: &Kind| -> Vec<String> {
-        let marked = k.schema.iter().filter_map(|s| Some((s.name, s.reach?)));
-        marked
-            .map(|(name, r)| {
-                // the defaults too: other ones in a new version are asked for
-                let default = |name: &str| {
-                    let s = k.schema.iter().find(|s| s.name == name)?;
-                    let d = s.default.as_ref()?;
-                    let text = d.as_f64().map(|n| n.to_string());
-                    text.or_else(|| field::string(&[(name.into(), d.clone())].into(), name).ok())
-                        .filter(|t| !t.is_empty())
-                };
-                let or = |name| default(name).map_or(String::new(), |d| format!(", default {d}"));
-                let port = match r.port {
-                    ReachPort::Param(p) => format!("the port in {p}{}", or(p)),
-                    ReachPort::Default(p) => format!("its port or {p}"),
-                };
-                let at = |name| {
-                    default(name).map_or(String::new(), |d| format!("; {name} is {d} at first"))
-                };
-                let of = match k.id {
-                    "" => String::new(),
-                    id => format!(" of {id}"),
-                };
-                format!("{name}{of} ({} to {port}{})", r.over.name(), at(name))
-            })
-            .collect()
-    };
-    kinds.iter().flat_map(of).collect()
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Marked {
+    /// Of a host that datagrams go to, each with its transport and port.
+    pub hosts: Vec<String>,
+    /// Of a serial port.
+    pub ports: Vec<String>,
+}
+
+pub(super) fn marks(kinds: &[Kind]) -> Marked {
+    let mut out = Marked::default();
+    for k in kinds {
+        // the defaults too: other ones in a new version are asked for
+        let default = |name: &str| {
+            let s = k.schema.iter().find(|s| s.name == name)?;
+            let d = s.default.as_ref()?;
+            let text = d.as_f64().map(|n| n.to_string());
+            text.or_else(|| field::string(&[(name.into(), d.clone())].into(), name).ok())
+                .filter(|t| !t.is_empty())
+        };
+        let or = |name| default(name).map_or(String::new(), |d| format!(", default {d}"));
+        let of = match k.id {
+            "" => String::new(),
+            id => format!(" of {id}"),
+        };
+        for (name, r) in k.schema.iter().filter_map(|s| Some((s.name, s.reach?))) {
+            let port = match r {
+                Reach::Udp(ReachPort::Param(p)) => format!("the port in {p}{}", or(p)),
+                Reach::Udp(ReachPort::Default(p)) => format!("its port or {p}"),
+                Reach::Serial => {
+                    let at =
+                        default(name).map_or(String::new(), |d| format!(" (it is {d} at first)"));
+                    out.ports.push(format!("{name}{of}{at}"));
+                    continue;
+                }
+            };
+            let at = default(name).map_or(String::new(), |d| format!("; {name} is {d} at first"));
+            out.hosts
+                .push(format!("{name}{of} ({} to {port}{at})", r.over().name()));
+        }
+    }
+    out
 }
 
 fn port(v: &Value) -> Option<u16> {
@@ -142,17 +186,44 @@ fn host_port(text: &str) -> Option<(&str, u16)> {
     Some((host, port.parse().ok()?))
 }
 
-/// The sockets of one open connection.
+/// What a connection may reach beside the link's `net` list.
+#[derive(Debug, Clone, Default)]
+pub struct Grants {
+    pub peers: Vec<Peer>,
+    /// The path of its serial port.
+    pub port: Option<String>,
+}
+
+/// The sockets and the serial port of one open connection.
 pub struct Sockets {
     io: IoTable,
     handles: Arc<AtomicU32>,
+    /// The one device it may open, by its path.
+    granted: Option<String>,
+    opener: SerialOpener,
+    port: Option<(PortId, DirectPort)>,
 }
 
 impl Sockets {
-    pub fn new(setup: IoSetup, handles: Arc<AtomicU32>) -> Self {
+    pub fn new(
+        setup: IoSetup,
+        port: Option<String>,
+        opener: SerialOpener,
+        handles: Arc<AtomicU32>,
+    ) -> Self {
         Self {
             io: IoTable::new(setup),
             handles,
+            granted: port,
+            opener,
+            port: None,
+        }
+    }
+
+    fn port(&mut self, p: PortId) -> Answer<&mut DirectPort> {
+        match &mut self.port {
+            Some((id, port)) if *id == p => Ok(port),
+            _ => Err(AppError::new(Status::NotFound, "no such serial port")),
         }
     }
 }
@@ -161,7 +232,7 @@ type Answer<T> = Result<T, AppError>;
 
 impl DriverIo for Sockets {
     fn udp_bind(&mut self, o: &UdpOptions) -> Answer<SockId> {
-        let s = self.io.udp_bind(o, 0);
+        let s = self.io.udp_bind(o, usize::from(self.port.is_some()));
         self.handles.store(self.io.last(), Ordering::Relaxed);
         s
     }
@@ -202,7 +273,163 @@ impl DriverIo for Sockets {
         self.io.udp_close(s);
     }
 
+    fn serial_names(&self) -> Vec<String> {
+        self.granted.iter().cloned().collect()
+    }
+
+    fn serial_open(&mut self, name: &str, s: &SerialSettings, pause: Pause<'_>) -> Answer<PortId> {
+        let Some(path) = self.granted.as_deref().filter(|p| *p == name) else {
+            return Err(AppError::new(
+                Status::PermissionDenied,
+                "this connection has no grant for the serial port: enter its path with edit",
+            ));
+        };
+        if self.port.is_some() {
+            return Err(AppError::new(
+                Status::ResourceExhausted,
+                "a connection has one serial port",
+            ));
+        }
+        self.io.room(0)?;
+        let port = DirectPort::open(&self.opener, path, s, pause).map_err(|e| {
+            tracing::warn!(port = path, error = %e, "serial port not opened");
+            refusal(e.status)
+        })?;
+        let id = PortId(self.io.next_id());
+        self.handles.store(id.0, Ordering::Relaxed);
+        self.port = Some((id, port));
+        Ok(id)
+    }
+
+    fn serial_configure(&mut self, p: PortId, s: &SerialSettings) -> Answer<()> {
+        self.port(p)?.configure(s)
+    }
+
+    fn serial_write(
+        &mut self,
+        p: PortId,
+        data: &[u8],
+        end: Instant,
+        pause: Pause<'_>,
+    ) -> Answer<()> {
+        self.port(p)?.write(data, end, pause)
+    }
+
+    fn serial_take(&mut self, p: PortId, max: u32, gap_us: u32) -> Answer<SerialGot> {
+        Ok(match self.port(p)?.take(max, gap_us)? {
+            Take::Bytes(b) => SerialGot::Bytes(b),
+            Take::Wait { begun, at_most } => SerialGot::Wait { begun, at_most },
+        })
+    }
+
+    fn serial_clear(&mut self, p: PortId, input: bool, output: bool) -> Answer<()> {
+        self.port(p)?.clear(input, output)
+    }
+
+    fn serial_set_lines(&mut self, p: PortId, rts: Option<bool>, dtr: Option<bool>) -> Answer<()> {
+        self.port(p)?.set_lines(rts, dtr)
+    }
+
+    fn serial_lines(&mut self, p: PortId) -> Answer<ModemLines> {
+        self.port(p)?.lines()
+    }
+
+    fn serial_break(&mut self, p: PortId, ms: u32, left: Duration, pause: Pause<'_>) -> Answer<()> {
+        self.port(p)?.send_break(ms, left, pause)
+    }
+
+    fn serial_close(&mut self, p: PortId) {
+        self.port.take_if(|(id, _)| *id == p);
+    }
+
     fn fd(&self, handle: u32) -> Option<BorrowedFd<'_>> {
-        self.io.fd(Handle(handle))
+        match &self.port {
+            Some((id, port)) if id.0 == handle => Some(port.fd()),
+            _ => self.io.fd(Handle(handle)),
+        }
+    }
+
+    fn holds(&self, handle: u32) -> bool {
+        self.port
+            .as_ref()
+            .is_some_and(|(id, port)| id.0 == handle && port.holds())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wyrm_core::TypeCode;
+    use wyrm_link_portable::services::MAX_CONNS;
+
+    fn kinds() -> [Kind; 1] {
+        let port = ParamSpec {
+            default: Some("/dev/ttyS7".into()),
+            reach: Some(Reach::Serial),
+            ..ParamSpec::new("port", TypeCode::String)
+        };
+        [Kind {
+            id: "",
+            display: "",
+            schema: vec![port],
+        }]
+    }
+
+    fn fields(of: &[(&str, Value)]) -> Value {
+        Value::Map(
+            of.iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        )
+    }
+
+    /// What a restore names is what a running link would open: no default, nothing that came with
+    /// an import, and no path that is refused.
+    #[test]
+    fn the_ports_that_connections_open() {
+        let port = |c: &[(&str, Value)]| typed_by(&kinds(), &fields(c)).1;
+        let own = ("port", Value::from("/dev/ttyUSB0"));
+        assert_eq!(
+            port(std::slice::from_ref(&own)),
+            Some("/dev/ttyUSB0".into())
+        );
+        assert_eq!(port(&[own, ("imported", true.into())]), None);
+        assert_eq!(port(&[("port", "/dev/ttyS7".into())]), None);
+        assert_eq!(port(&[]), None);
+        assert_eq!(port(&[("port", "/etc/passwd".into())]), None);
+    }
+
+    #[test]
+    fn a_connection_opens_one_port_at_a_time() {
+        let opener = SerialOpener::new(|_, _| {
+            let (_far, near) = serialport::TTYPort::pair().unwrap();
+            Ok(near)
+        });
+        let granted = Some("/dev/ttyUSB0".to_owned());
+        let mut s = Sockets::new(
+            IoSetup::of(Default::default()),
+            granted,
+            opener,
+            Default::default(),
+        );
+        let open = |s: &mut Sockets| {
+            s.serial_open("/dev/ttyUSB0", &SerialSettings::default(), &mut |_| true)
+        };
+        let first = open(&mut s).unwrap();
+        assert_eq!(open(&mut s).unwrap_err().status, Status::ResourceExhausted);
+        s.serial_close(first);
+        // a handle is never given again
+        assert!(open(&mut s).unwrap().0 > first.0);
+        assert!(s.serial_lines(first).is_err());
+        // the port is one of the handles of the connection, whichever comes last
+        let full = |s: &mut Sockets| {
+            let bound = std::iter::from_fn(|| s.udp_bind(&UdpOptions::default()).ok());
+            bound.take(100).count()
+        };
+        assert_eq!(full(&mut s), MAX_CONNS - 1);
+        let p = s.port.take().unwrap();
+        assert_eq!(full(&mut s), 1);
+        assert_eq!(open(&mut s).unwrap_err().status, Status::ResourceExhausted);
+        drop(p);
     }
 }

@@ -9,7 +9,6 @@ use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket};
 use std::os::fd::{AsFd, BorrowedFd};
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -24,8 +23,10 @@ use wyrm_link_api::io::{
     MAX_BREAK_MS, MAX_DATAGRAM, MAX_GROUPS, MAX_LINE_US,
 };
 use wyrm_link_api::net::NetPolicy;
-use wyrm_link_api::serial::{serial_path_ok, SerialPorts, MAX_SERIAL};
+use wyrm_link_api::serial::{device_of, serial_path_ok, SerialPorts, MAX_SERIAL};
 use wyrm_link_api::{no_serial, no_udp, AppError};
+
+pub mod direct;
 
 use crate::services::{lock, resolve_with, timed_out, MAX_CONNS};
 
@@ -447,26 +448,13 @@ impl Drop for Port {
     }
 }
 
-/// The device behind a granted path: the rule holds before and after links are followed, and the
-/// path that was checked last is the one to open.
-fn device_of(
-    path: &str,
-    follow: impl Fn(&Path) -> std::io::Result<PathBuf>,
-) -> Result<String, AppError> {
-    let denied = |p: &str| {
-        err(
-            Status::PermissionDenied,
-            format!("{p:?} is not a serial device path"),
-        )
-    };
-    if !serial_path_ok(path) {
-        return Err(denied(path));
-    }
-    let real = follow(Path::new(path)).map_err(|e| device_error(path, &e))?;
-    match real.to_str() {
-        Some(p) if serial_path_ok(p) => Ok(p.to_owned()),
-        _ => Err(denied(&format!("{path} -> {}", real.display()))),
-    }
+/// The serial devices of this host that a link may be given.
+pub fn serial_devices() -> Vec<String> {
+    let all = serialport::available_ports().unwrap_or_default();
+    all.into_iter()
+        .map(|p| p.port_name)
+        .filter(|p| serial_path_ok(p))
+        .collect()
 }
 
 fn device_error(path: &str, e: &std::io::Error) -> AppError {
@@ -480,7 +468,7 @@ fn device_error(path: &str, e: &std::io::Error) -> AppError {
 
 /// Opens a serial device of this host for one user.
 fn open_device(path: &str, s: &SerialSettings) -> Result<TTYPort, AppError> {
-    let dev = device_of(path, |p| p.canonicalize())?;
+    let dev = device_of(path).map_err(|e| device_error(path, &e))?;
     TTYPort::open(&builder(&dev, s)).map_err(|e| serial_error(&dev, &e))
 }
 
@@ -569,6 +557,84 @@ fn on_line(s: &SerialSettings, n: usize) -> Duration {
     Duration::from_nanos(nanos.saturating_mul(n as u64))
 }
 
+/// Give the device `s`; `old`: what it has, when that is known.
+fn set_all(
+    tty: &mut TTYPort,
+    old: Option<SerialSettings>,
+    s: &SerialSettings,
+) -> Result<(), AppError> {
+    let set = |r: serialport::Result<()>| r.map_err(|e| serial_error("settings", &e));
+    if old.map(|o| o.baud) != Some(s.baud) {
+        set(tty.set_baud_rate(s.baud))?;
+    }
+    if old.map(|o| o.data_bits) != Some(s.data_bits) {
+        set(tty.set_data_bits(data_bits(s.data_bits)))?;
+    }
+    if old.map(|o| o.parity) != Some(s.parity) {
+        set(tty.set_parity(parity(s.parity)))?;
+    }
+    if old.map(|o| o.stop_bits) != Some(s.stop_bits) {
+        set(tty.set_stop_bits(stop_bits(s.stop_bits)))?;
+    }
+    if old.map(|o| o.flow) != Some(s.flow) {
+        set(tty.set_flow_control(flow(s.flow)))?;
+    }
+    if let Some(level) = s.rs485.and_then(|r| r.rts_when_sending) {
+        tty.set_rts(!level)?;
+    }
+    Ok(())
+}
+
+fn clear_device(tty: &mut TTYPort, input: bool, output: bool) -> Result<(), AppError> {
+    let what = match (input, output) {
+        (true, true) => ClearBuffer::All,
+        (true, false) => ClearBuffer::Input,
+        (false, true) => ClearBuffer::Output,
+        (false, false) => return Ok(()),
+    };
+    tty.clear(what).map_err(|e| serial_error("clear", &e))
+}
+
+fn set_lines(tty: &mut TTYPort, rts: Option<bool>, dtr: Option<bool>) -> Result<(), AppError> {
+    if let Some(l) = rts {
+        tty.set_rts(l)?;
+    }
+    if let Some(l) = dtr {
+        tty.write_data_terminal_ready(l)
+            .map_err(|e| serial_error("DTR", &e))?;
+    }
+    Ok(())
+}
+
+fn lines(t: &mut TTYPort) -> Result<ModemLines, AppError> {
+    let get = |r: serialport::Result<bool>| r.map_err(|e| serial_error("lines", &e));
+    Ok(ModemLines {
+        cts: get(t.read_clear_to_send())?,
+        dsr: get(t.read_data_set_ready())?,
+        ri: get(t.read_ring_indicator())?,
+        cd: get(t.read_carrier_detect())?,
+    })
+}
+
+/// A break of `ms`, at most `left`; `pause` waits.
+fn break_for(
+    tty: &mut TTYPort,
+    ms: u32,
+    left: Duration,
+    pause: &mut dyn FnMut(Duration) -> bool,
+) -> Result<(), AppError> {
+    if ms > MAX_BREAK_MS {
+        return Err(invalid(format!("break: at most {MAX_BREAK_MS} ms")));
+    }
+    let hold = Duration::from_millis(ms.into());
+    if hold > left {
+        return Err(err(Status::Timeout, "break: longer than the call"));
+    }
+    tty.set_break().map_err(|e| serial_error("break", &e))?;
+    pause(hold);
+    tty.clear_break().map_err(|e| serial_error("break", &e))
+}
+
 /// What a write needs of a port; a test looks at the order.
 trait Line {
     fn set_rts(&mut self, level: bool) -> Result<(), AppError>;
@@ -577,6 +643,11 @@ trait Line {
     /// Bytes the driver has not sent.
     fn waiting(&self) -> usize;
     fn give_up(&mut self);
+    /// Wait on the line's own time; `false`: the write is to end now.
+    fn rest(&mut self, d: Duration) -> bool {
+        std::thread::sleep(d);
+        true
+    }
 }
 
 impl Line for TTYPort {
@@ -615,6 +686,11 @@ impl Line for TTYPort {
     }
 }
 
+/// A write that its caller left.
+fn over() -> AppError {
+    err(Status::Timeout, "serial write: the call is over")
+}
+
 /// One write: the line turned, the bytes out of the UART, the line turned back whatever happened.
 fn send_on(
     line: &mut impl Line,
@@ -625,14 +701,17 @@ fn send_on(
     let rs = s.rs485.unwrap_or_default();
     if let Some(level) = rs.rts_when_sending {
         line.set_rts(level)?;
-        std::thread::sleep(Duration::from_micros(rs.before_us.into()));
     }
-    let sent = send_all(line, s, data, end);
+    let go = rs.before_us == 0 || line.rest(Duration::from_micros(rs.before_us.into()));
+    let sent = match go {
+        true => send_all(line, s, data, end),
+        false => Err(over()),
+    };
     if sent.is_err() {
         line.give_up();
     }
     if let Some(level) = rs.rts_when_sending {
-        std::thread::sleep(Duration::from_micros(rs.after_us.into()));
+        line.rest(Duration::from_micros(rs.after_us.into()));
         let back = line.set_rts(!level);
         sent?;
         return back;
@@ -662,10 +741,12 @@ fn send_all(
             return Ok(());
         };
         if now + wait > end {
-            std::thread::sleep(end.saturating_duration_since(now));
+            line.rest(end.saturating_duration_since(now));
             return Err(late());
         }
-        std::thread::sleep(wait);
+        if !line.rest(wait) {
+            return Err(over());
+        }
     }
 }
 
@@ -779,13 +860,13 @@ impl IoTable {
     }
 
     /// Open sockets and ports; the caller adds its connections.
-    pub(crate) fn len(&self) -> usize {
+    pub fn count(&self) -> usize {
         self.socks.len() + self.ports.len()
     }
 
     /// A handle for a new connection, socket or port. A number is not used twice in the life of
     /// a link, so a late notice never meets another handle.
-    pub(crate) fn next_id(&mut self) -> u32 {
+    pub fn next_id(&mut self) -> u32 {
         self.next = self.next.wrapping_add(1);
         self.next
     }
@@ -802,8 +883,8 @@ impl IoTable {
     }
 
     /// Room for one more handle beside `conns` connections.
-    fn room(&self, conns: usize) -> Result<(), AppError> {
-        if conns + self.len() >= MAX_CONNS {
+    pub fn room(&self, conns: usize) -> Result<(), AppError> {
+        if conns + self.count() >= MAX_CONNS {
             return Err(err(
                 Status::ResourceExhausted,
                 format!("at most {MAX_CONNS} connections, sockets and ports"),
@@ -1292,26 +1373,7 @@ impl IoTable {
         check_settings(s)?;
         let known = std::mem::replace(&mut port.known, false);
         let old = known.then_some(port.settings);
-        let tty = &mut port.tty;
-        let set = |r: serialport::Result<()>| r.map_err(|e| serial_error("settings", &e));
-        if old.map(|o| o.baud) != Some(s.baud) {
-            set(tty.set_baud_rate(s.baud))?;
-        }
-        if old.map(|o| o.data_bits) != Some(s.data_bits) {
-            set(tty.set_data_bits(data_bits(s.data_bits)))?;
-        }
-        if old.map(|o| o.parity) != Some(s.parity) {
-            set(tty.set_parity(parity(s.parity)))?;
-        }
-        if old.map(|o| o.stop_bits) != Some(s.stop_bits) {
-            set(tty.set_stop_bits(stop_bits(s.stop_bits)))?;
-        }
-        if old.map(|o| o.flow) != Some(s.flow) {
-            set(tty.set_flow_control(flow(s.flow)))?;
-        }
-        if let Some(level) = s.rs485.and_then(|r| r.rts_when_sending) {
-            tty.set_rts(!level)?;
-        }
+        set_all(&mut port.tty, old, s)?;
         port.settings = *s;
         port.known = true;
         Ok(())
@@ -1426,15 +1488,7 @@ impl IoTable {
         output: bool,
     ) -> Result<(), AppError> {
         let port = self.port(p)?;
-        let what = match (input, output) {
-            (true, true) => ClearBuffer::All,
-            (true, false) => ClearBuffer::Input,
-            (false, true) => ClearBuffer::Output,
-            (false, false) => return Ok(()),
-        };
-        port.tty
-            .clear(what)
-            .map_err(|e| serial_error("clear", &e))?;
+        clear_device(&mut port.tty, input, output)?;
         if input {
             let mut r = lock(&port.rx.0);
             r.no_echo();
@@ -1449,27 +1503,11 @@ impl IoTable {
         rts: Option<bool>,
         dtr: Option<bool>,
     ) -> Result<(), AppError> {
-        let port = self.port(p)?;
-        if let Some(l) = rts {
-            port.tty.set_rts(l)?;
-        }
-        if let Some(l) = dtr {
-            port.tty
-                .write_data_terminal_ready(l)
-                .map_err(|e| serial_error("DTR", &e))?;
-        }
-        Ok(())
+        set_lines(&mut self.port(p)?.tty, rts, dtr)
     }
 
     pub(crate) fn serial_lines(&mut self, p: PortId) -> Result<ModemLines, AppError> {
-        let t = &mut self.port(p)?.tty;
-        let get = |r: serialport::Result<bool>| r.map_err(|e| serial_error("lines", &e));
-        Ok(ModemLines {
-            cts: get(t.read_clear_to_send())?,
-            dsr: get(t.read_data_set_ready())?,
-            ri: get(t.read_ring_indicator())?,
-            cd: get(t.read_carrier_detect())?,
-        })
+        lines(&mut self.port(p)?.tty)
     }
 
     pub(crate) fn serial_break(
@@ -1479,20 +1517,10 @@ impl IoTable {
         left: Duration,
     ) -> Result<(), AppError> {
         let port = self.port(p)?;
-        if ms > MAX_BREAK_MS {
-            return Err(invalid(format!("break: at most {MAX_BREAK_MS} ms")));
-        }
-        let hold = Duration::from_millis(ms.into());
-        if hold > left {
-            return Err(err(Status::Timeout, "break: longer than the call"));
-        }
-        port.tty
-            .set_break()
-            .map_err(|e| serial_error("break", &e))?;
-        std::thread::sleep(hold);
-        port.tty
-            .clear_break()
-            .map_err(|e| serial_error("break", &e))
+        break_for(&mut port.tty, ms, left, &mut |d| {
+            std::thread::sleep(d);
+            true
+        })
     }
 
     pub(crate) fn serial_close(&mut self, p: PortId) {

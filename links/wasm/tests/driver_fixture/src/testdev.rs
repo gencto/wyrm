@@ -60,6 +60,17 @@ pub struct Conn {
     #[cfg(feature = "later")]
     #[param(default = "192.0.2.28", reach = "udp", default_port = 9)]
     pub mode: String,
+    /// The serial port; the action `exchange` opens what its caller names.
+    #[cfg(feature = "serial")]
+    #[cfg_attr(
+        not(feature = "serial_later"),
+        param(default = "/dev/ttyS7", reach = "serial")
+    )]
+    #[cfg_attr(
+        feature = "serial_later",
+        param(default = "/dev/ttyS8", reach = "serial")
+    )]
+    pub port: String,
     #[cfg(feature = "kind")]
     #[param(default = "")]
     pub kind: String,
@@ -245,6 +256,13 @@ impl Driver for TestDev {
                     "say",
                     ActionMeta::new().param("to", ParamMeta::of(TypeCode::String).required(true)),
                 ),
+                #[cfg(feature = "serial")]
+                (
+                    "exchange",
+                    ActionMeta::new()
+                        .param("port", ParamMeta::of(TypeCode::String).required(true))
+                        .timeout_ms(60_000),
+                ),
             ],
             Level::Device => Vec::new(),
         }
@@ -279,6 +297,23 @@ impl Driver for TestDev {
                 Err(_) => Value::Null,
             });
         }
+        #[cfg(feature = "serial")]
+        if action == "exchange" {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let Value::Map(m) = args else {
+                return Err(LinkError::invalid_parameter("a map"));
+            };
+            let Some(Value::Str(path)) = m.get("port") else {
+                return Err(LinkError::invalid_parameter("port"));
+            };
+            let told = |e: std::io::Error| LinkError::internal(e.to_string());
+            let mut p = wyrm_link_io::SerialPort::open(path, &Default::default()).map_err(told)?;
+            p.write_all(b"hello").await.map_err(told)?;
+            // whoever answers, or nobody until the call is cut
+            let mut buf = [0; 64];
+            let n = p.read(&mut buf).await.map_err(told)?;
+            return Ok(Value::Bytes(buf[..n].to_vec()));
+        }
         if action == "broken" {
             return Err(LinkError::invalid_parameter("broken"));
         }
@@ -286,10 +321,13 @@ impl Driver for TestDev {
         Ok(Value::UInt(t.polls))
     }
 
-    /// `bring {host}`: a connection `brought` with that address, which the driver made up.
+    /// `bring {host}`: a connection `brought` with that address (or `port`), which the driver made up.
     fn root_imports() -> Vec<(&'static str, ActionMeta)> {
         let host = wyrm_core::meta::ParamMeta::of(TypeCode::String);
-        vec![("bring", ActionMeta::new().param("host", host))]
+        let bring = ActionMeta::new().param("host", host);
+        #[cfg(feature = "serial")]
+        let bring = bring.param("port", ParamMeta::of(TypeCode::String));
+        vec![("bring", bring)]
     }
 
     fn convert(_action: &str, args: &Value) -> Result<Converted, LinkError> {

@@ -353,7 +353,7 @@ pub fn folder(driver: &str, name: &str, rows: &[&Row], poll_s: f64) -> Value {
     Value::Map(BTreeMap::from([
         (
             "format".to_owned(),
-            Value::Str(wyrm_link_sdk::driver::branch::FORMAT.into()),
+            Value::Str(wyrm_driver_api::branch::FORMAT.into()),
         ),
         ("driver".to_owned(), Value::Str(driver.into())),
         ("kind".to_owned(), Value::Str("folder".into())),

@@ -15,7 +15,7 @@
 //!   removed. The link root carries `status` (`running | restarting | stuck`) and `error`.
 //! - The store is the link's own: sealed files in its data directory (see [`store`]).
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 pub mod engine;
 pub mod io;

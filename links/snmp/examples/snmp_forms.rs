@@ -644,6 +644,8 @@ async fn run(a: &Args, case: &Case, form: Form, name: &str) {
                     call_ms: 10_000,
                     // loopback needs an entry beside the typed address
                     net: NetPolicy::parse(&format!("udp:127.0.0.1:{port}")).unwrap(),
+                    serial: Default::default(),
+                    opener: Default::default(),
                     tree: Tree::from_params(&tree).unwrap(),
                 };
                 here.push(start::<DriverLink>(&session, i, cfg).await);

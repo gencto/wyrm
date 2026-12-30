@@ -1088,7 +1088,7 @@ pub(super) fn package_asks(p: &packages::Unpacked, marks: &params_reach::Marks) 
     let mut asks = rights_of(&p.def, p.app.as_ref());
     let host = crate::official::host_asked(&p.def);
     asks.together(&of, Ask::of_host(&host));
-    asks.each(&of, marks.ask());
+    asks.each(&of, marks.asks());
     asks
 }
 
@@ -1128,7 +1128,7 @@ fn asks_of(
     }
     match reach {
         Ok(r) => {
-            asks.each(&of, r.untold_ask(None));
+            asks.each(&of, r.untold_asks(None));
             asks.together(&of, r.network_asks());
             asks.together(&of, r.serial.into_iter().map(Ask::Serial));
         }
@@ -1202,9 +1202,16 @@ impl Control {
             Some(_) => Typed::Unknown,
             None => here(name, c),
         };
+        let root = self.packages_root();
+        let of_here = params_reach::ports_in(&reg, &root);
+        let ports = |name: &str| match brings.filter(|p| p.def.name == name) {
+            Some(p) => p.app.as_ref().is_some_and(|c| c.serial() > 0),
+            None => of_here(name),
+        };
         let known = params_reach::Known {
             drivers: &self.host.drivers(),
             typed: &typed,
+            ports: &ports,
         };
         asks_of(def, of_package, known, existing)
     }
@@ -1916,6 +1923,7 @@ mod tests {
     const NONE: params_reach::Known<'static> = params_reach::Known {
         drivers: &[],
         typed: &|_, _| Typed::Nothing,
+        ports: &|_| false,
     };
 
     /// ADR 0048 §1.3 with the security review of the restore point (commit
