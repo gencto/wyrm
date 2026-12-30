@@ -554,11 +554,21 @@ pub fn serial_asked(dir: &Path) -> u32 {
         .map_or(0, |c| c.serial())
 }
 
-/// What the installed package in `dir` asks for in its manifest (the defaults when it names
-/// nothing); `None` when the manifest cannot be read.
-pub fn capabilities_in(dir: &Path) -> Option<Capabilities> {
-    manifest_in(dir).map(|m| m.capabilities.unwrap_or_default())
+/// What the installed package of `kind` in `dir` asks for in its manifest. A component that names
+/// nothing has the defaults; a process has none then: it is no portable app, and reads no such
+/// params ([`link_params`]). `Err`: the manifest cannot be read.
+pub fn capabilities_in(dir: &Path, kind: PackageKind) -> Result<Option<Capabilities>, NoManifest> {
+    let named = manifest_in(dir).ok_or(NoManifest)?.capabilities;
+    Ok(match kind {
+        PackageKind::Wasm => Some(named.unwrap_or_default()),
+        PackageKind::Process => named,
+    })
 }
+
+/// The manifest of an installed package cannot be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("no manifest")]
+pub struct NoManifest;
 
 /// The bytes of the driver of the framework (ADR 0086) that the installed package in `dir` has as
 /// its `entry`; `None` when that is a component of another world.
