@@ -530,7 +530,7 @@ quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
   other one has a package that shares a link with it, so one health check at a time judges a link and one
   rollback puts its data back. An operation on several takes them together (`Control::claim_packages`).
 - An edit has the packages whose components it adds, and their asks are answered, before the params are
-  written. So the links of a package do not grow while its update is checked, and a rollback reads
+  written; the move of a stored link has the package that it goes onto. So the links of a package do not grow while its update is checked, and a rollback reads
   `links_of` again: the same links for the health check, and for a person also those that came later.
 - `links ▸ install` and `add_output` of a driver hold the packages from the versions that they ask for
   until an embedded link has started; for a process link, until its start is asked for (`Rebuild::Links`); its grants are in its first record. `upgrade_links` takes the links that the update asked for.

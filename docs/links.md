@@ -364,7 +364,9 @@ of the driver `wasm`. The broker reads the params that it has for the link
   connection of `wasm`, for example) is refused.
 - A package that the params of a link still name is not removed, also when its
   connection is gone from the link's own tree: take it out of the params (Update)
-  or remove the link.
+  or remove the link. CAUTION: new params replace the link's own tree. Connections,
+  devices and points that were added in it are lost, unless the new params have
+  them: export the tree first.
 
 `sys/packages/<name>` shows the version, kind, source and SHA-256 of each
 installed package, and what section 5a adds.

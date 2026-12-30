@@ -953,16 +953,22 @@ mod tests {
         }
         assert_eq!(written(), under("far"));
 
-        // `snmp-wasm` is what a link on `snmp` would move onto, were it the driver's package
-        let z = b.ctl.registry().links["z"].clone();
-        assert!(b.ctl.move_link(&z, "snmp-wasm").unwrap());
-        assert_eq!(written(), under("z"));
-        let held = b.ctl.claim_link("z").unwrap();
-        let z = b.ctl.registry().links["z"].clone();
-        let e = b.ctl.move_link(&z, "snmp-wasm").unwrap_err();
-        assert_eq!(e.status, Status::Busy);
-        assert!(written().is_empty());
-        drop(held);
+        // a link on a driver that this build does not have, onto the package of it
+        b.ctl.apply(Op::Install(def("s", "slow", 1))).unwrap();
+        written();
+        let s = b.ctl.registry().links["s"].clone();
+        for held in ["the package", "the link"] {
+            let (package, link) = match held {
+                "the package" => (Some(b.ctl.claim_package("snmp-wasm").unwrap()), None),
+                _ => (None, Some(b.ctl.claim_link("s").unwrap())),
+            };
+            let e = b.ctl.move_link(&s, "snmp-wasm").unwrap_err();
+            assert_eq!(e.status, Status::Busy, "{held}");
+            assert!(written().is_empty(), "{held}");
+            drop((package, link));
+        }
+        assert!(b.ctl.move_link(&s, "snmp-wasm").unwrap());
+        assert_eq!(written(), under("s"));
         b.at.stop().await;
         b.session.close().await.unwrap();
     }
