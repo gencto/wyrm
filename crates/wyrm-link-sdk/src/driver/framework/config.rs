@@ -283,10 +283,11 @@ impl Slot {
     pub(super) fn leave_defaults_out(&self, drv: Drv, m: &mut Map) {
         let texts = !drv.stores_defaults();
         for s in self.schema() {
-            // of any type: a choice is a text in the tree, and one version's choice may be
+            // a choice too: it is a text in the tree, and one version's choice may be
             // the next one's address
-            let text = matches!(s.default, Some(Value::Str(_)));
-            if text && (texts || s.reach.is_some()) && m.get(s.name) == s.default.as_ref() {
+            let text = matches!(s.ty, TypeCode::String | TypeCode::Enum);
+            let out = s.reach.is_some() || (texts && text);
+            if out && s.default.is_some() && m.get(s.name) == s.default.as_ref() {
                 m.remove(s.name);
             }
         }

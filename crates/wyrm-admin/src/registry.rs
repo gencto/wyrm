@@ -971,14 +971,15 @@ impl Registry {
         Ok(())
     }
 
-    /// `Op::SetLinkPackage`: the link `id` runs from the installed `package`.
+    /// `Op::SetLinkPackage`: the link `id` runs from the installed `package`, with more of the host
+    /// and with other params when they are given. All of it or nothing.
     fn set_link_package(
         &mut self,
         id: &str,
         package: &str,
         mode: Mode,
         token_hash: &str,
-        host: Option<&HostGrants>,
+        (host, params): (&Option<HostGrants>, &Option<Vec<u8>>),
     ) -> Result<(), String> {
         let p = self
             .packages
@@ -1003,6 +1004,10 @@ impl Registry {
         token_hash.clone_into(&mut def.token_hash);
         if let Some(more) = host {
             def.host = Some(def.host.take().unwrap_or_default().with(more));
+        }
+        // what would refuse them was checked above
+        if let Some(params) = params {
+            self.update_link(id, mode, params)?;
         }
         Ok(())
     }
@@ -1667,12 +1672,7 @@ impl wyrm_state::State for Registry {
                 token_hash,
                 host,
                 params,
-            } => {
-                self.set_link_package(id, package, *mode, token_hash, host.as_ref())?;
-                if let Some(params) = params {
-                    self.update_link(id, *mode, params)?;
-                }
-            }
+            } => self.set_link_package(id, package, *mode, token_hash, (host, params))?,
             Op::SetHostGrants { id, host } => self.set_host_grants(id, host)?,
             Op::SetLinkStopped { id, stopped } => self.set_link_stopped(id, *stopped)?,
             Op::SetLogLevel { link, level } => self.set_log_level(link.as_deref(), *level)?,
@@ -1945,6 +1945,30 @@ mod tests {
         assert_eq!(now.driver, "pkg:p");
         assert_eq!(now.params, [0xa1, 0x61, b'a', 1]);
         assert_eq!(r.history["l1"], [(before.rev, before.params)]);
+        // the broker's own move leaves them
+        let Op::SetLinkPackage {
+            id,
+            package,
+            mode,
+            token_hash,
+            host,
+            ..
+        } = to
+        else {
+            panic!("another op")
+        };
+        let to = Op::SetLinkPackage {
+            id,
+            package,
+            mode,
+            token_hash,
+            host,
+            params: None,
+        };
+        let to: Op = minicbor::decode(&minicbor::to_vec(&to).unwrap()).unwrap();
+        let now = r.links["l1"].clone();
+        r.apply(&to).unwrap();
+        assert_eq!(r.links["l1"], now);
     }
 
     /// The mark of a stopped link needs a link and goes with it: a new link of the same id

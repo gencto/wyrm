@@ -826,7 +826,7 @@ mod tests {
         let full = Limits::app(1, 20).time;
         assert_eq!(ctx(op(1, false), &s).go_on().unwrap(), full);
         let mut c = ctx(op(1, false), &s);
-        c.begin(Op::pure());
+        c.begin(Op::pure(), false);
         std::thread::sleep(Duration::from_millis(8));
         let left = c.go_on().unwrap();
         assert!(left <= full - Duration::from_millis(8), "{left:?}");
