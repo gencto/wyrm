@@ -2088,7 +2088,8 @@ mod tests {
             b
         };
         assert_eq!(decode_emits(&emits(2, 20_000)).unwrap().len(), 2);
-        for (k, n) in [(1, 60_000), (3, 20_000)] {
+        // one sample may be over it, or only all together; a value takes half as much on 32 bits
+        for (k, n) in [(2, 60_000), (6, 20_000)] {
             let e = decode_emits(&emits(k, n)).unwrap_err().to_string();
             assert!(e.contains("bytes when decoded"), "{e}");
         }

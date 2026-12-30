@@ -14,15 +14,21 @@
 //!   are devices, of a device or folder folders and points; a point has none.
 //! * Secrets are never exported: a secret with a value is `"<not exported>"`
 //!   ([`NOT_EXPORTED`]), and an import never takes a secret from the text.
-//! * The text is untrusted: at most [`MAX_BYTES`] and [`MAX_NODES`], every
-//!   key known, and the framework validates every node's params like `add_*`.
+//! * The text is untrusted: at most [`MAX_BYTES`] and [`MAX_NODES`], counted
+//!   while it is read, and what it takes in memory is charged against a
+//!   [`DecodeBudget`] ([`MAX_DECODED`], or that of [`parse_within`]). Every key
+//!   is known, and the framework validates every node's params like `add_*`.
 //!   A copy has the same node bound.
 
 use crate::error::{LinkError, Result};
+use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map as JsonMap, Number, Value as Json};
 use std::collections::BTreeMap;
+use std::fmt;
+use wyrm_core::budget::{Charge, MAX_DECODED_DEPTH};
+use wyrm_core::codec::CodecError;
 use wyrm_core::decode::{DecodeError, Record};
-use wyrm_core::Value;
+use wyrm_core::{DecodeBudget, Value};
 
 /// The `format` of this version.
 pub const FORMAT: &str = "wyrm-driver-branch/1";
@@ -30,6 +36,11 @@ pub const FORMAT: &str = "wyrm-driver-branch/1";
 pub const NOT_EXPORTED: &str = "<not exported>";
 /// Largest branch text (export and import).
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
+/// Most memory that a branch text may take once it is read, bytes: that of
+/// [`MAX_NODES`] nodes with 40 params each.
+pub const MAX_DECODED: usize = 64 << 20;
+/// Most items (values and names) of a branch text: one for each 4 bytes.
+const MAX_ITEMS: usize = MAX_BYTES / 4;
 /// Most nodes in one branch (export, import and copy), its top node
 /// included. Declaring is quadratic in the children of one parent (each new
 /// child publishes its parent's `~meta` with the list of children): 4000
@@ -123,6 +134,10 @@ impl Node {
     }
 }
 
+fn too_many() -> String {
+    format!("more than {MAX_NODES} nodes")
+}
+
 fn too_large() -> LinkError {
     LinkError::new(
         wyrm_core::Status::OutOfRange,
@@ -162,19 +177,48 @@ pub fn to_text(driver: &str, node: &Node) -> Result<String> {
 /// Parse branch text of `driver` whose top node is one of `top`.
 /// `folders`: the driver has folders ([`crate::Driver::FOLDERS`]).
 pub fn parse(text: &str, driver: &str, folders: bool, top: &[Level]) -> Result<Node> {
+    let mut budget = DecodeBudget::new(MAX_DECODED, MAX_ITEMS, MAX_DECODED_DEPTH);
+    parse_within(text, driver, folders, top, &mut budget)
+}
+
+/// [`parse`], charged against `budget`: texts that come together share one.
+pub fn parse_within(
+    text: &str,
+    driver: &str,
+    folders: bool,
+    top: &[Level],
+    budget: &mut DecodeBudget,
+) -> Result<Node> {
+    let bad = |e: String| LinkError::invalid_parameter(format!("json: {e}"));
     if text.len() > MAX_BYTES {
-        return Err(LinkError::invalid_parameter(format!(
-            "json: more than {MAX_BYTES} bytes"
-        )));
+        return Err(bad(format!("more than {MAX_BYTES} bytes")));
     }
-    let j: Json = serde_json::from_str(text)
-        .map_err(|e| LinkError::invalid_parameter(format!("json: {e}")))?;
-    from_value(&from_json(&j), driver, folders, top)
+    let v = budget
+        .charged(|budget| {
+            let mut de = serde_json::Deserializer::from_str(text);
+            let mut nodes = 0;
+            let v = Read {
+                budget,
+                nodes: &mut nodes,
+                place: Place::Node,
+            }
+            .deserialize(&mut de)?;
+            de.end().map(|()| v)
+        })
+        .map_err(|e| match e {
+            CodecError::Budget(spent) => bad(spent.to_string()),
+            CodecError::Decode(e) | CodecError::Encode(e) => bad(e),
+        })?;
+    top_node(v, driver, folders, top)
 }
 
 /// A branch already decoded (an import built by a driver, Task 7).
 pub fn from_value(v: &Value, driver: &str, folders: bool, top: &[Level]) -> Result<Node> {
-    let mut r = Record::new(v.clone())
+    top_node(v.clone(), driver, folders, top)
+}
+
+fn top_node(v: Value, driver: &str, folders: bool, top: &[Level]) -> Result<Node> {
+    let mut r = Record::new(v)
         .map_err(|_not_a_map| LinkError::invalid_parameter("json: expected a branch object"))?;
     let field = |e: DecodeError| LinkError::invalid_parameter(e.to_string());
     if r.opt::<String>("format").map_err(field)?.as_deref() != Some(FORMAT) {
@@ -211,7 +255,8 @@ fn node(
     *nodes += 1;
     if *nodes > MAX_NODES {
         return Err(LinkError::invalid_parameter(format!(
-            "json: more than {MAX_NODES} nodes"
+            "json: {}",
+            too_many()
         )));
     }
     let name: String = r.req("name").map_err(|e| {
@@ -292,19 +337,132 @@ fn to_json(v: &Value) -> Json {
     }
 }
 
-fn from_json(j: &Json) -> Value {
-    match j {
-        Json::Null => Value::Null,
-        Json::Bool(b) => Value::Bool(*b),
-        Json::Number(n) => match (n.as_u64(), n.as_i64(), n.as_f64()) {
-            (Some(u), _, _) => Value::UInt(u),
-            (_, Some(i), _) => Value::Int(i),
-            (_, _, Some(f)) => Value::Float(f),
-            _ => Value::Null,
-        },
-        Json::String(s) => Value::Str(s.clone()),
-        Json::Array(a) => Value::Array(a.iter().map(from_json).collect()),
-        Json::Object(m) => Value::Map(m.iter().map(|(k, v)| (k.clone(), from_json(v))).collect()),
+/// Where a JSON value stands in a branch.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Node,
+    Children,
+    Other,
+}
+
+/// Reads one JSON value. It asks the budget before it makes anything, and
+/// counts the nodes. serde_json bounds the nesting (128).
+struct Read<'a> {
+    budget: &'a mut DecodeBudget,
+    nodes: &'a mut usize,
+    place: Place,
+}
+
+impl Read<'_> {
+    /// The reader of what is in this value.
+    fn inner(&mut self, place: Place) -> Read<'_> {
+        Read {
+            budget: self.budget,
+            nodes: self.nodes,
+            place,
+        }
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for Read<'_> {
+    type Value = Value;
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> std::result::Result<Value, D::Error> {
+        self.budget.count().map_err(D::Error::custom)?;
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Read<'_> {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_unit<E>(self) -> std::result::Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_bool<E>(self, b: bool) -> std::result::Result<Value, E> {
+        Ok(Value::Bool(b))
+    }
+
+    fn visit_u64<E>(self, u: u64) -> std::result::Result<Value, E> {
+        Ok(Value::UInt(u))
+    }
+
+    fn visit_i64<E>(self, i: i64) -> std::result::Result<Value, E> {
+        Ok(Value::Int(i))
+    }
+
+    fn visit_f64<E>(self, f: f64) -> std::result::Result<Value, E> {
+        Ok(Value::Float(f))
+    }
+
+    fn visit_str<E: serde::de::Error>(self, s: &str) -> std::result::Result<Value, E> {
+        Name(self.budget).visit_str(s).map(Value::Str)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(mut self, mut a: A) -> std::result::Result<Value, A::Error> {
+        let place = match self.place {
+            Place::Children => Place::Node,
+            Place::Node | Place::Other => Place::Other,
+        };
+        let mut all = Vec::new();
+        while let Some(v) = a.next_element_seed(self.inner(place))? {
+            self.budget.room(&mut all).map_err(A::Error::custom)?;
+            all.push(v);
+        }
+        Ok(Value::Array(all))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(mut self, mut a: A) -> std::result::Result<Value, A::Error> {
+        let is_node = self.place == Place::Node;
+        if is_node {
+            *self.nodes += 1;
+            if *self.nodes > MAX_NODES {
+                return Err(A::Error::custom(too_many()));
+            }
+        }
+        let mut all = BTreeMap::new();
+        while let Some(k) = a.next_key_seed(Name(self.budget))? {
+            let place = match is_node && k == "children" {
+                true => Place::Children,
+                false => Place::Other,
+            };
+            let v = a.next_value_seed(self.inner(place))?;
+            self.budget
+                .entry::<String, Value>(all.len())
+                .map_err(A::Error::custom)?;
+            all.insert(k, v);
+        }
+        Ok(Value::Map(all))
+    }
+}
+
+/// Reads one text, charged before it is copied.
+struct Name<'a>(&'a mut DecodeBudget);
+
+impl<'de> DeserializeSeed<'de> for Name<'_> {
+    type Value = String;
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> std::result::Result<String, D::Error> {
+        self.0.count().map_err(D::Error::custom)?;
+        d.deserialize_str(self)
+    }
+}
+
+impl Visitor<'_> for Name<'_> {
+    type Value = String;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a text")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, s: &str) -> std::result::Result<String, E> {
+        self.0.text(s.len()).map_err(E::custom)?;
+        Ok(s.to_owned())
     }
 }
 
@@ -355,6 +513,49 @@ mod tests {
             "{}",
             e.message
         );
+    }
+
+    #[test]
+    fn values_read_as_json_says() {
+        let read = |params: &str| {
+            let text = format!(
+                r#"{{"format":"{FORMAT}","driver":"x","kind":"device","name":"d","params":{params}}}"#
+            );
+            parse(&text, "x", true, &[Level::Device]).map(|n| n.params)
+        };
+        let all = r#"{"a":[null,true,7,-7,18446744073709551615,-0,1.5,1e3,"\u0041\n"],"b":{"c":{}},
+            "d":1,"d":2,"children":[{},{}]}"#;
+        let none = || Value::Map(BTreeMap::new());
+        let want = BTreeMap::from([
+            (
+                "a".into(),
+                Value::Array(vec![
+                    Value::Null,
+                    Value::Bool(true),
+                    Value::UInt(7),
+                    Value::Int(-7),
+                    Value::UInt(u64::MAX),
+                    Value::Float(-0.0),
+                    Value::Float(1.5),
+                    Value::Float(1000.0),
+                    Value::Str("A\n".into()),
+                ]),
+            ),
+            ("b".into(), Value::Map([("c".into(), none())].into())),
+            // the last one counts
+            ("d".into(), Value::UInt(2)),
+            ("children".into(), Value::Array(vec![none(), none()])),
+        ]);
+        assert_eq!(read(all).unwrap(), want);
+        // only what stands for a node is counted as one
+        let many = |n: usize| vec!["{}"; n].join(",");
+        assert!(read(&format!(r#"{{"children":[{}]}}"#, many(MAX_NODES + 1))).is_ok());
+        for bad in ["{} {}", "{\"a\":1e999}", "{1:2}", "[[1]"] {
+            let e = read(bad).unwrap_err().message;
+            assert!(e.starts_with("json: "), "{bad}: {e}");
+        }
+        let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+        assert!(read(&deep).is_err());
     }
 
     #[test]

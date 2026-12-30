@@ -892,12 +892,14 @@ read and a call over its bound are transport errors: the connection opens again 
 the other connections do not notice.
 
 **Amendment 2026-12-30: one budget for what a component sends.** An answer is also charged for the memory it
-takes once it is read (`wyrm_core::DecodeBudget`): at most 32 MiB, the bound that the commands of one event of
-an app have, with 524 288 items and 40 levels. What `check` says of one point, its meta and its table of
-actions, has 512 KiB each. The same budget holds for the other worlds: an answer of an app, the arguments of
-its host calls in one call together, the readings of one poll of a `wyrm:link` component together, and the
-emits of one call of a flow node. Host calls over it fail the event with `resource_exhausted`, as too many
-commands do. Two tables of 5 000 rows and 12 columns fit one event.
+takes once it is read (`wyrm_core::DecodeBudget`): at most 32 MiB, the bound that the commands of one event
+of an app have, with 524 288 items and 40 levels. What `check` says of one point, its meta and its table of
+actions, has 512 KiB each, and so has each table of actions in `describe`. The branch texts of one `convert`
+share one budget of 32 MiB; a branch file that a person imports has 64 MiB. The same budget holds for the
+other worlds: an answer of an app, the arguments of its host calls in one call together, the readings of one
+poll of a `wyrm:link` component together, and the emits of one call of a flow node. Host calls over it fail
+the event with `resource_exhausted`, as too many commands do. Two tables of 5 000 rows and 12 columns fit
+one event.
 
 **Where the calls run.** No call of a component runs on an async worker of the broker. A connection has its
 thread. The config instance is called where the framework loads or changes the tree, in `block_in_place`,

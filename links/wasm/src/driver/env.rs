@@ -8,14 +8,14 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use wyrm_core::meta::Editor;
-use wyrm_core::{ActionMeta, NodeMeta, TypeCode, Value};
+use wyrm_core::{ActionMeta, DecodeBudget, NodeMeta, TypeCode, Value};
 use wyrm_driver_api::wire::{self, Checked, Config, Tier};
 use wyrm_link_api::buffer::check_action_name;
 use wyrm_link_api::Level as LogLevel;
 use wyrm_link_portable::io::{IoSetup, Peer};
 use wyrm_link_sdk::driver::erased::Refused;
 use wyrm_link_sdk::driver::params::{Kind, ParamSpec, Reach, ReachPort, Transport};
-use wyrm_link_sdk::driver::{Converted, FolderImport, Level};
+use wyrm_link_sdk::driver::{branch, Converted, FolderImport, Level};
 use wyrm_link_sdk::{LinkError, Result};
 use wyrm_wasm_host::{
     DriverHost, DriverRunner, Error, FrameworkArtifact, Limits, NetPolicy, Signal,
@@ -344,12 +344,8 @@ fn check_kinds(tier: Tier, all: &mut [wire::KindDef]) -> Result<()> {
 /// One table: each node of its kind has a copy.
 fn check_actions(all: &[wire::ActionDef]) -> Result<()> {
     at_most("actions", all, wire::MAX_ACTIONS)?;
-    if wire::encode(&all).len() > wire::MAX_POINT_META {
-        return Err(refuse(format!(
-            "actions: more than {} bytes in one table",
-            wire::MAX_POINT_META
-        )));
-    }
+    // the bounds of a point's table: each node keeps its own copy
+    wire::decode_of_point::<wire::Actions>("actions", &wire::encode(&all))?;
     all.iter()
         .try_for_each(|a| check_action_name(&a.name).map_err(|e| refuse(e.msg)))
 }
@@ -974,35 +970,26 @@ impl Env {
         }
     }
 
+    fn branches(&self, texts: &[String], top: branch::Level) -> Result<Vec<branch::Node>> {
+        read_branches(texts, self.table.name, self.table.folders, top)
+    }
+
     pub fn convert(&self, action: &str, args: &Value) -> Result<Converted> {
-        use wyrm_link_sdk::driver::branch;
         let b = self.build(action, args, false)?;
-        let parse = |t: &String| {
-            branch::parse(
-                t,
-                self.table.name,
-                self.table.folders,
-                &[branch::Level::Connection],
-            )
-        };
         Ok(Converted {
-            connections: b.branches.iter().map(parse).collect::<Result<_>>()?,
+            connections: self.branches(&b.branches, branch::Level::Connection)?,
             report: Self::report(b.report),
         })
     }
 
     pub fn convert_folder(&self, action: &str, args: &Value) -> Result<FolderImport> {
-        use wyrm_link_sdk::driver::branch;
         let b = self.build(action, args, true)?;
-        let [text] = b.branches.as_slice() else {
-            return Err(LinkError::internal("component: convert: one folder"));
-        };
-        let folder = branch::parse(
-            text,
-            self.table.name,
-            self.table.folders,
-            &[branch::Level::Folder],
-        )?;
+        let one = || LinkError::internal("component: convert: one folder");
+        if b.branches.len() != 1 {
+            return Err(one());
+        }
+        let mut all = self.branches(&b.branches, branch::Level::Folder)?;
+        let folder = all.pop().ok_or_else(one)?;
         Ok(FolderImport {
             folder,
             overwrite: b.overwrite,
@@ -1010,6 +997,20 @@ impl Env {
             report: Self::report(b.report),
         })
     }
+}
+
+/// The branches of one `convert`: together within the budget of one answer.
+fn read_branches(
+    texts: &[String],
+    driver: &str,
+    folders: bool,
+    top: branch::Level,
+) -> Result<Vec<branch::Node>> {
+    let mut budget = DecodeBudget::answer();
+    texts
+        .iter()
+        .map(|t| branch::parse_within(t, driver, folders, &[top], &mut budget))
+        .collect()
 }
 
 /// A config of the tree as it goes to the component.
@@ -1297,6 +1298,40 @@ mod tests {
         assert!(ask(500, 100).is_ok());
         assert!(ask(1000, 1).is_err());
         assert!(ask(1, 2000).is_err());
+    }
+
+    /// A table of `describe` has the bounds of a point's, and the branches of one `convert` share
+    /// one budget.
+    #[test]
+    fn tables_and_branches_are_read_within_a_budget() {
+        let table = |params: usize| {
+            let a = (0..params).fold(ActionMeta::new(), |a, i| {
+                a.param(format!("{i}"), Default::default())
+            });
+            let table = wire::PointFacts::new(
+                Duration::from_secs(1),
+                &NodeMeta::number(),
+                [("a", a)].into(),
+            )
+            .actions;
+            assert!(table.len() <= wire::MAX_POINT_META);
+            wire::decode_own::<wire::Actions>("actions", &table)
+                .unwrap()
+                .0
+        };
+        assert!(check_actions(&table(100)).is_ok());
+        let e = check_actions(&table(2000)).unwrap_err().message;
+        assert!(e.contains("bytes when decoded"), "{e}");
+
+        // each takes a good part of an answer
+        let maps = vec![r#"{"":0}"#; 20_000].join(",");
+        let text = format!(
+            r#"{{"format":"wyrm-driver-branch/1","driver":"x","kind":"connection","name":"c","params":{{"a":[{maps}]}}}}"#
+        );
+        let read = |n| read_branches(&vec![text.clone(); n], "x", true, branch::Level::Connection);
+        assert_eq!(read(2).unwrap().len(), 2);
+        let e = read(6).unwrap_err().message;
+        assert!(e.contains("bytes when decoded"), "{e}");
     }
 
     /// Security: the time of all calls together is bounded by the number of configs, also when each

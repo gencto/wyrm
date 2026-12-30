@@ -20,6 +20,7 @@
 use crate::codec::{CodecError, Result};
 use minicbor::data::Type;
 use minicbor::{decode, Decode, Decoder};
+use std::fmt;
 use std::mem::size_of;
 
 /// Most memory that one decoded answer may take, bytes.
@@ -36,6 +37,8 @@ const BLOCK: usize = 16;
 const NODE_ROOM: usize = 11;
 /// Entries that a node of a `BTreeMap` holds at least, but for the root.
 const NODE_LEAST: usize = 5;
+
+const STRAY_BREAK: &str = "a break in the place of an item";
 
 /// Which part of a [`DecodeBudget`] an input was over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -95,15 +98,26 @@ impl DecodeBudget {
         input: &'b [u8],
         f: impl FnOnce(&mut Decoder<'b>, &mut Self) -> core::result::Result<T, decode::Error>,
     ) -> Result<T> {
+        self.charged(|budget| {
+            let depth = budget.depth;
+            budget.item(&mut Decoder::new(input), depth)?;
+            f(&mut Decoder::new(input), budget)
+        })
+    }
+
+    /// Read with `f`, which charges what it makes: data that is not CBOR, with
+    /// [`count`](Self::count), [`text`](Self::text) and [`Charge`]. When it fails, the budget
+    /// gets back what `f` took, and the error says so if the budget was the reason.
+    pub fn charged<T, E: fmt::Display>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> core::result::Result<T, E>,
+    ) -> Result<T> {
         let before = self.clone();
-        let read = self.walk(input).and_then(|()| {
-            let read = f(&mut Decoder::new(input), self);
-            read.map_err(|e| self.why(&e))
-        });
-        if read.is_err() {
+        f(self).map_err(|e| {
+            let e = self.why(&e);
             *self = before;
-        }
-        read
+            e
+        })
     }
 
     /// Charge the items and the texts of the first item of `input`, and check its nesting.
@@ -114,7 +128,7 @@ impl DecodeBudget {
             .map_err(|e| self.why(&e))
     }
 
-    fn why(&mut self, e: &decode::Error) -> CodecError {
+    fn why(&mut self, e: &impl fmt::Display) -> CodecError {
         match self.spent.take() {
             Some(s) => CodecError::Budget(s),
             None => CodecError::Decode(e.to_string()),
@@ -136,7 +150,13 @@ impl DecodeBudget {
         }
     }
 
-    fn count(&mut self) -> core::result::Result<(), decode::Error> {
+    /// Charge a text or byte string of `len` bytes.
+    pub fn text(&mut self, len: usize) -> core::result::Result<(), decode::Error> {
+        self.take(len.saturating_add(BLOCK))
+    }
+
+    /// Charge one item.
+    pub fn count(&mut self) -> core::result::Result<(), decode::Error> {
         match self.items.checked_sub(1) {
             Some(left) => {
                 self.items = left;
@@ -174,10 +194,12 @@ impl DecodeBudget {
                 self.item(d, inner)
             }
             Type::StringIndef | Type::BytesIndef => self.parts(d, kind),
+            // not CBOR, and `skip` would end such an item at another place than this walk
+            Type::Break => Err(decode::Error::message(STRAY_BREAK)),
             Type::String | Type::Bytes => {
                 let start = d.position();
                 d.skip()?;
-                self.take((d.position() - start).saturating_add(BLOCK))
+                self.text(d.position() - start)
             }
             _ => d.skip(),
         }
@@ -405,7 +427,7 @@ mod tests {
             self.0 ^= self.0 << 13;
             self.0 ^= self.0 >> 7;
             self.0 ^= self.0 << 17;
-            (self.0 >> 11) as usize % n
+            ((self.0 >> 11) % n as u64) as usize
         }
     }
 
@@ -466,13 +488,43 @@ mod tests {
             (Ok(a), Ok(b)) => assert_eq!(to_vec(&a).unwrap(), to_vec(&b).unwrap()),
             (Err(CodecError::Budget(_)), _) => {}
             (Err(_), Err(_)) => return false,
+            // minicbor skips over it
+            (Err(CodecError::Decode(e)), Ok(_)) if e.ends_with(STRAY_BREAK) => return false,
             (a, b) => panic!("{input:02x?}: {:?}, {:?}", a.err(), b.err()),
         }
         true
     }
 
+    /// minicbor ends the skipped item one byte before its end here: what the walk charged and
+    /// what the decoder reads would be two different things.
+    #[test]
+    fn a_break_in_the_place_of_an_item_is_refused() {
+        let mut d = Decoder::new(&[0x9f, 0x82, 0x01, 0xff, 0xff]);
+        d.skip().unwrap();
+        assert_eq!(d.position(), 4);
+        // under a key that no `NodeMeta` has
+        for item in [
+            &[0x9f, 0x82, 0x01, 0xff, 0xff][..],
+            &[0x82, 0x01, 0xff],
+            &[0xa1, 0x01, 0xff],
+            &[0xff],
+        ] {
+            let b = [&[0xa1, 0x18, 99][..], item].concat();
+            let e = DecodeBudget::answer().decode::<NodeMeta>(&b).unwrap_err();
+            assert!(
+                matches!(&e, CodecError::Decode(e) if e.ends_with(STRAY_BREAK)),
+                "{e}"
+            );
+            for budget in [DecodeBudget::answer(), DecodeBudget::new(900, 12, 3)] {
+                agree::<NodeMeta>(&b, &budget);
+                agree::<Sample>(&b, &budget);
+                agree::<MetaPatch>(&b, &budget);
+            }
+        }
+    }
+
     /// What the budget admits reads as without one, and what it refuses for another reason than
-    /// itself is refused without it.
+    /// itself is refused without it, but for a break that minicbor skips over.
     #[test]
     fn with_and_without_a_budget_the_same_is_read() {
         let mut r = Rng(0x9e37_79b9_7f4a_7c15);

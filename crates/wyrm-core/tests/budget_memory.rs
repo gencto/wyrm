@@ -8,7 +8,7 @@
 
 use minicbor::Decode;
 use wyrm_bench::Allocs;
-use wyrm_core::budget::{Spent, MAX_DECODED_BYTES};
+use wyrm_core::budget::{Spent, MAX_DECODED_BYTES, MAX_DECODED_ITEMS};
 use wyrm_core::codec::{from_slice, CodecError};
 use wyrm_core::meta::MetaPatch;
 use wyrm_core::{DecodeBudget, NodeMeta, Value};
@@ -50,7 +50,8 @@ fn charged<T: for<'b> Decode<'b, DecodeBudget>>(what: &str, input: &[u8]) {
     assert!(held > 0 && held <= charged, "{what}: {held} of {charged}");
 }
 
-/// `input` holds more than the budget when it is read without one, and is refused with it.
+/// `input` holds more than the budget when it is read without one, and is refused with it. The
+/// counts are for 32-bit boards too, where a value takes half as much.
 fn refused<T>(what: &str, input: &[u8])
 where
     T: for<'b> Decode<'b, ()> + for<'b> Decode<'b, DecodeBudget>,
@@ -65,9 +66,12 @@ where
     let before = Allocs::read();
     let r = DecodeBudget::answer().decode::<T>(input);
     let took = Allocs::read().since(before);
-    let spent = Spent::Bytes(MAX_DECODED_BYTES);
+    let spent = [
+        Spent::Bytes(MAX_DECODED_BYTES),
+        Spent::Items(MAX_DECODED_ITEMS),
+    ];
     assert!(
-        matches!(r, Err(CodecError::Budget(s)) if s == spent),
+        matches!(r, Err(CodecError::Budget(s)) if spent.contains(&s)),
         "{what}"
     );
     assert!(took.live() < 4096, "{what}: {took:?}");
@@ -114,9 +118,9 @@ fn a_budget_bounds_the_heap() {
         charged::<NodeMeta>("choices", &meta(3, list(n, |_| vec![0x61, b'a'])));
     }
 
-    refused::<Value>("maps of one", &list(100_000, |_| vec![0xa1, 0x60, 0xf6]));
-    refused::<Value>("lists of one", &list(230_000, |_| vec![0x81, 0xf6]));
-    refused::<NodeMeta>("params of one", &meta(8, map(20_000, 1, &action(true))));
+    refused::<Value>("maps of one", &list(115_000, |_| vec![0xa1, 0x60, 0xf6]));
+    refused::<Value>("lists of one", &list(450_000, |_| vec![0x81, 0xf6]));
+    refused::<NodeMeta>("params of one", &meta(8, map(40_000, 1, &action(true))));
 
     // the nesting of what is skipped takes nothing at all
     let mut deep = vec![0xa1, 0x18, 99];
