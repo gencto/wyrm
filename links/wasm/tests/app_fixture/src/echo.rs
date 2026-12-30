@@ -23,7 +23,8 @@
 //! thing that happened, and the actions `udp {port}` (sends `hello` to `127.0.0.1:<port>`, answers
 //! what came back), `watch {port}` (sends, watches, and `on_ready` writes what came to `log`),
 //! `ask {}` (a request and its answer on the serial port `bus`), `other {}` (a port that was not
-//! given). A check of `udp` tries to bind and refuses with what the host said.
+//! given). With `maps: true` it has the action `maps {n, publish?}`: `n` maps of one entry, as its
+//! answer or as two values of `reply`. A check of `udp` tries to bind and refuses with what the host said.
 
 use wyrm_core::meta::{ParamMeta, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Quality, Sample, Status, TypeCode, Value};
@@ -158,6 +159,16 @@ impl App for Echo {
             for a in ["ask", "other"] {
                 host.declare_action("", a, ActionMeta::new().level(Perm::Write));
             }
+        }
+        if matches!(&config, Value::Map(m) if m.get("maps") == Some(&Value::Bool(true))) {
+            host.declare_action(
+                "",
+                "maps",
+                ActionMeta::new()
+                    .level(Perm::Write)
+                    .param("n", ParamMeta::of(TypeCode::Number))
+                    .param("publish", ParamMeta::of(TypeCode::Bool)),
+            );
         }
         let extra = matches!(&config, Value::Map(m) if m.get("extra") == Some(&Value::Bool(true)));
         let gate = match &config {
@@ -298,6 +309,20 @@ impl App for Echo {
                     .and_then(|()| host.serial_recv(p, 64, 2_000, 20_000));
                 host.serial_close(p);
                 Ok(Value::Str(String::from_utf8_lossy(&r?).into_owned()))
+            }
+            "maps" => {
+                let Value::Map(m) = &args else {
+                    return Err(AppError::new(Status::InvalidParameter, "args"));
+                };
+                let n = m.get("n").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
+                let one = Value::Map([(String::new(), Value::Null)].into());
+                let maps = Value::Array(vec![one; n]);
+                if m.get("publish") != Some(&Value::Bool(true)) {
+                    return Ok(maps);
+                }
+                host.update("reply", sample(maps.clone()));
+                host.update("reply", sample(maps));
+                Ok(Value::Null)
             }
             "random" => {
                 let n = match &args {

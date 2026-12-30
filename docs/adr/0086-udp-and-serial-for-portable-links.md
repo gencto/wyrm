@@ -891,6 +891,14 @@ writable, choices, attributes, profile and display name are taken. A trap, an an
 read and a call over its bound are transport errors: the connection opens again on a new instance, and
 the other connections do not notice.
 
+**Amendment 2026-12-30: one budget for what a component sends.** An answer is also charged for the memory it
+takes once it is read (`wyrm_core::DecodeBudget`): at most 32 MiB, the bound that the commands of one event of
+an app have, with 524 288 items and 40 levels. What `check` says of one point, its meta and its table of
+actions, has 512 KiB each. The same budget holds for the other worlds: an answer of an app, the arguments of
+its host calls in one call together, the readings of one poll of a `wyrm:link` component together, and the
+emits of one call of a flow node. A list of maps is what costs most: 32 MiB are about 47 000 maps of up to
+five plain entries.
+
 **Where the calls run.** No call of a component runs on an async worker of the broker. A connection has its
 thread. The config instance is called where the framework loads or changes the tree, in `block_in_place`,
 and for a device that came on the thread of its connection. So the framework's `Lvl` and `convert` stay

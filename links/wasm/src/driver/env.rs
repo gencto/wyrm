@@ -515,7 +515,7 @@ pub type Verdict = std::result::Result<Arc<Facts>, Refused>;
 /// The meta of a point as a driver may give it: what the framework and the broker write of a node
 /// is theirs.
 fn point_meta(bytes: &[u8]) -> Result<Vec<u8>> {
-    let m: NodeMeta = wire::decode("meta", bytes, wire::MAX_POINT_META)?;
+    let m: NodeMeta = wire::decode_of_point("meta", bytes)?;
     if m.ty.is_none() {
         return Err(refuse("a point without a type"));
     }
@@ -555,7 +555,7 @@ fn facts(names: &Names, tier: Tier, c: Checked) -> Verdict {
                 true => Vec::new(),
                 false => actions(
                     names,
-                    wire::decode("actions", &p.actions, wire::MAX_POINT_META)?,
+                    wire::decode_of_point::<wire::Actions>("actions", &p.actions)?.0,
                 )?,
             },
         },

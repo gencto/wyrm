@@ -38,9 +38,9 @@ mod raw {
         #[cfg(feature = "fickle")]
         fn describe() -> Vec<u8> {
             use world::wyrm::io::{clock, random};
-            use wyrm_driver_api::wire::{decode, encode, Describe};
+            use wyrm_driver_api::wire::{decode_own, encode, Describe};
             let mut d: Describe =
-                decode("describe", &real::describe::<TestDev>(), usize::MAX).unwrap();
+                decode_own("describe", &real::describe::<TestDev>()).unwrap();
             let bytes = random::bytes(8).unwrap();
             let seen = [clock::now_us(), clock::monotonic_us()];
             let host = d.conn[0].params.iter_mut().find(|p| p.name == "spare");
@@ -56,8 +56,8 @@ mod raw {
         #[cfg(feature = "slow")]
         fn check(level: u8, configs: Vec<u8>) -> Answer {
             use wyrm_core::Value;
-            use wyrm_driver_api::wire::{decode, Config};
-            let asked: Vec<Config> = decode("configs", &configs, usize::MAX).unwrap();
+            use wyrm_driver_api::wire::{decode_own, Config};
+            let asked: Vec<Config> = decode_own("configs", &configs).unwrap();
             for c in &asked {
                 let Value::Map(m) = &c.params else { continue };
                 if m.get("does") == Some(&Value::from("panic")) {
@@ -82,10 +82,10 @@ mod raw {
         #[cfg(feature = "wild")]
         fn check(level: u8, configs: Vec<u8>) -> Answer {
             use wyrm_core::{ActionMeta, NodeMeta, Value};
-            use wyrm_driver_api::wire::{decode, encode, Checked, Config, DevFacts};
-            let asked: Vec<Config> = decode("configs", &configs, usize::MAX).unwrap();
+            use wyrm_driver_api::wire::{decode_own, encode, Checked, Config, DevFacts};
+            let asked: Vec<Config> = decode_own("configs", &configs).unwrap();
             let honest = real::check::<TestDev>(level, &configs)?;
-            let mut all: Vec<Checked> = decode("checked", &honest, usize::MAX).unwrap();
+            let mut all: Vec<Checked> = decode_own("checked", &honest).unwrap();
             for (c, a) in asked.iter().zip(&mut all) {
                 if let Some(c) = &mut a.conn {
                     c.io_timeout_us = u64::MAX;
@@ -131,7 +131,7 @@ mod raw {
             #[cfg(feature = "slow")]
             {
                 let c: wyrm_driver_api::wire::Config =
-                    wyrm_driver_api::wire::decode("conn", &conn, usize::MAX).unwrap();
+                    wyrm_driver_api::wire::decode_own("conn", &conn).unwrap();
                 if let wyrm_core::Value::Map(m) = &c.params {
                     CAME.set(m.get("came_ms").and_then(|v| v.as_f64()).unwrap_or(0.0) as u32);
                 }

@@ -453,7 +453,7 @@ impl Told {
         r: std::result::Result<wyrm_wasm_host::Answer, Error>,
     ) -> DriverResult<Reply<T>>
     where
-        T: for<'b> minicbor::Decode<'b, ()>,
+        T: for<'b> minicbor::Decode<'b, wyrm_core::DecodeBudget>,
     {
         let bytes = r
             .map_err(trapped)?
@@ -534,7 +534,7 @@ impl HostPort {
             + 'static,
     ) -> DriverResult<Reply<T>>
     where
-        T: for<'b> minicbor::Decode<'b, ()> + Send + 'static,
+        T: for<'b> minicbor::Decode<'b, wyrm_core::DecodeBudget> + Send + 'static,
     {
         let (tasks, outcomes) = (self.tasks.clone(), self.outcomes.clone());
         self.worker
