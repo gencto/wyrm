@@ -905,6 +905,39 @@ fn a_cut_ends_each_wait_of_a_direct_port() {
     assert!(begun.elapsed() < Duration::from_secs(10));
 }
 
+/// A device that takes nothing, with an error or without one, is asked again after a pause, and a
+/// cut ends it.
+#[test]
+fn a_write_that_takes_nothing_pauses() {
+    let long = Instant::now() + Duration::from_secs(600);
+    for full in [
+        || Ok(0),
+        || Err(std::io::Error::from(std::io::ErrorKind::TimedOut)),
+    ] {
+        // (writes, pauses); after two pauses there is room for one byte at a time
+        let write = |n: &mut (u32, u32), part: &[u8], _: Duration| {
+            assert!(!part.is_empty());
+            n.0 += 1;
+            match n.1 < 2 {
+                true => full(),
+                false => Ok(1),
+            }
+        };
+        let pause = |goes_on: u32| {
+            move |n: &mut (u32, u32)| {
+                n.1 += 1;
+                n.1 <= goes_on
+            }
+        };
+        let mut n = (0, 0);
+        super::direct::put_all(&mut n, b"abc", long, write, pause(9)).unwrap();
+        assert_eq!(n, (5, 2));
+        let mut n = (0, 0);
+        let cut = super::direct::put_all(&mut n, b"abc", long, write, pause(0));
+        assert_eq!((status(cut), n), (Status::Timeout, (1, 1)));
+    }
+}
+
 /// An echo longer than what the caller takes at a time is awaited whole.
 #[test]
 fn a_direct_port_drops_an_echo_longer_than_one_read() {

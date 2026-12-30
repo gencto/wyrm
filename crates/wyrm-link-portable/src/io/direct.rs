@@ -271,32 +271,45 @@ struct Sending<'a, 'b> {
     pause: Pause<'b>,
 }
 
+/// Give all of `data` to `write`. After each time that it took nothing `rest` waits; its `false`
+/// ends the write.
+pub(super) fn put_all<L>(
+    line: &mut L,
+    data: &[u8],
+    end: Instant,
+    write: impl Fn(&mut L, &[u8], Duration) -> std::io::Result<usize>,
+    rest: impl Fn(&mut L) -> bool,
+) -> Result<(), AppError> {
+    let mut todo = data;
+    while !todo.is_empty() {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(err(Status::Timeout, "serial write: timeout"));
+        }
+        let took = match write(line, todo, left.min(PUT_STEP)) {
+            Ok(n) => n,
+            Err(e) if timed_out(&e) || e.kind() == std::io::ErrorKind::Interrupted => 0,
+            Err(e) => return Err(err(Status::Disconnected, format!("serial write: {e}"))),
+        };
+        todo = todo.get(took..).unwrap_or_default();
+        if took == 0 && !rest(line) {
+            return Err(over());
+        }
+    }
+    Ok(())
+}
+
 impl Line for Sending<'_, '_> {
     fn set_rts(&mut self, level: bool) -> Result<(), AppError> {
         self.port.tty.set_rts(level)
     }
 
     fn put(&mut self, data: &[u8], end: Instant) -> Result<(), AppError> {
-        let mut rest = data;
-        while !rest.is_empty() {
-            let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(err(Status::Timeout, "serial write: timeout"));
-            }
-            let tty = &mut self.port.tty;
-            SerialPort::set_timeout(tty, left.min(PUT_STEP))
-                .map_err(|e| serial_error("serial write", &e))?;
-            match tty.write(rest) {
-                Ok(n) => rest = rest.get(n..).unwrap_or_default(),
-                Err(e) if timed_out(&e) || e.kind() == std::io::ErrorKind::Interrupted => {
-                    if !self.rest(FULL_STEP) {
-                        return Err(over());
-                    }
-                }
-                Err(e) => return Err(err(Status::Disconnected, format!("serial write: {e}"))),
-            }
-        }
-        Ok(())
+        let write = |s: &mut Self, part: &[u8], wait: Duration| {
+            SerialPort::set_timeout(&mut s.port.tty, wait)?;
+            s.port.tty.write(part)
+        };
+        put_all(self, data, end, write, |s| s.rest(FULL_STEP))
     }
 
     fn waiting(&self) -> usize {

@@ -387,6 +387,13 @@ impl DriverCtx {
         Ok((io, move |d| signal.pause(&op, d), op))
     }
 
+    /// `serial.write`. Its time is never longer than the call's.
+    fn serial_write(&mut self, p: PortId, data: &[u8], ms: u32) -> Result<(), AppError> {
+        let (io, mut pause, op) = self.io_and_pause()?;
+        let end = (Instant::now() + Duration::from_millis(ms.into())).min(op.end);
+        io.serial_write(p, data, end, &mut pause)
+    }
+
     /// `serial.recv`. A cut ends it; what came of a frame that has not ended stays.
     fn serial_recv(
         &mut self,
@@ -614,11 +621,7 @@ fn link_serial(l: &mut Linker<Ctx>) -> wasmtime::Result<()> {
         io(cx, |d| d.io()?.0.serial_configure(PortId(p), &settings(&s)))
     })?;
     i.func_wrap("write", |cx, (p, data, ms): (u32, Vec<u8>, u32)| {
-        io(cx, |d| {
-            let (io, mut pause, op) = d.io_and_pause()?;
-            let end = (Instant::now() + Duration::from_millis(ms.into())).min(op.end);
-            io.serial_write(PortId(p), &data, end, &mut pause)
-        })
+        io(cx, |d| d.serial_write(PortId(p), &data, ms))
     })?;
     i.func_wrap("recv", |cx, (p, max, ms, gap_us): (u32, u32, u32, u32)| {
         io(cx, |d| d.serial_recv(PortId(p), max, ms, gap_us))
@@ -1030,6 +1033,8 @@ mod tests {
     struct Silent {
         far: std::os::unix::net::UnixStream,
         begun: bool,
+        /// A write that may last longer is refused.
+        latest: Instant,
     }
 
     type Answer<T> = Result<T, AppError>;
@@ -1076,8 +1081,11 @@ mod tests {
         fn serial_configure(&mut self, _: PortId, _: &SerialSettings) -> Answer<()> {
             Err(none())
         }
-        fn serial_write(&mut self, _: PortId, _: &[u8], _: Instant, _: Pause<'_>) -> Answer<()> {
-            Err(none())
+        fn serial_write(&mut self, _: PortId, _: &[u8], end: Instant, _: Pause<'_>) -> Answer<()> {
+            match end <= self.latest {
+                true => Ok(()),
+                false => Err(none()),
+            }
         }
         fn serial_take(&mut self, _: PortId, _: u32, _: u32) -> Answer<SerialGot> {
             Ok(SerialGot::Wait {
@@ -1115,7 +1123,8 @@ mod tests {
         let read = |op: Op, begun: bool, ms: u32| {
             let mut c = ctx(op, &s);
             let far = far.try_clone().unwrap();
-            c.io = Some(Box::new(Silent { far, begun }));
+            let latest = op.end;
+            c.io = Some(Box::new(Silent { far, begun, latest }));
             let from = Instant::now();
             let got = c.serial_recv(PortId(1), 10, ms, 0);
             (got.map_err(|e| e.status), from.elapsed())
@@ -1143,6 +1152,33 @@ mod tests {
             assert!(empty || got == Err(Status::Timeout), "{got:?}");
             assert!(took < quick, "{took:?}");
         }
+    }
+
+    /// A write has the time that the guest gave, and never more than its call has.
+    #[test]
+    fn a_serial_write_has_the_time_of_its_call_at_most() {
+        let (far, _near) = std::os::unix::net::UnixStream::pair().unwrap();
+        let s = Signal::default();
+        let write = |of_call: u64, ms: u32, latest: u64| {
+            let now = Instant::now();
+            let [end, latest] = [of_call, latest].map(|s| now + Duration::from_secs(s));
+            let mut c = ctx(
+                Op {
+                    end,
+                    ..op(3, false)
+                },
+                &s,
+            );
+            c.io = Some(Box::new(Silent {
+                far: far.try_clone().unwrap(),
+                begun: false,
+                latest,
+            }));
+            c.serial_write(PortId(1), b"x", ms)
+        };
+        assert_eq!(write(60, 600_000, 60), Ok(()));
+        assert_eq!(write(600, 1_000, 60), Ok(()));
+        assert_eq!(write(600, 600_000, 60), Err(none()));
     }
 
     /// Security: a loop of host calls does not outlive its call.
