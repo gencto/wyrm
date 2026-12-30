@@ -1,0 +1,548 @@
+subscribe inputs=[] events=[] kind=binding triggerable=false reader=false reads=[("key", "key_scope")] needs=none target=None
+subscribe fixed: in.key:any -> out:any error:any
+subscribe ports: refused: key: required (or key_scope, with in.key wired)
+subscribe script: ok; of `1 +`: ok; node: ok
+timer inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+timer fixed: in.period_ms:number -> out:number
+timer ports: refused: period_ms: required
+timer script: ok; of `1 +`: ok; node: ok
+const inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+const fixed:  -> out:any
+const ports: refused: value: required
+const script: ok; of `1 +`: ok; node: ok
+liveliness inputs=[] events=[] kind=binding triggerable=false reader=false reads=[("key", "key_scope")] needs=none target=None
+liveliness fixed: in.key:any -> out:bool error:any
+liveliness ports: refused: key: required (or key_scope, with in.key wired)
+liveliness script: ok; of `1 +`: ok; node: ok
+expression inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+expression fixed:  -> out:any
+expression ports: refused: expr: required
+expression script: refused: inputs: required non-empty array; of `1 +`: refused: inputs: required non-empty array; node: refused: inputs: required non-empty array
+filter inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+filter fixed: in:any -> out:any
+filter ports: refused: expr: required
+filter script: refused: expr: required; of `1 +`: refused: expr: Script is incomplete (line 1, position 4); node: refused: expr: required
+latch inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+latch fixed: in:bool reset:bool -> out:bool
+latch ports: in:bool reset:bool -> out:bool
+latch script: ok; of `1 +`: ok; node: ok
+delay inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+delay fixed: in:any in.ms:number -> out:any
+delay ports: refused: ms: required
+delay script: ok; of `1 +`: ok; node: ok
+scale inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+scale fixed: in:number in.k:number in.b:number in.input_min:number in.input_max:number in.output_min:number in.output_max:number -> out:number input_out_of_range:bool
+scale ports: in:number in.k:number in.b:number in.input_min:number in.input_max:number in.output_min:number in.output_max:number -> out:number input_out_of_range:bool
+scale script: ok; of `1 +`: ok; node: ok
+deadband inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+deadband fixed: in:number in.abs:number in.pct:number -> out:number
+deadband ports: refused: abs or pct: required
+deadband script: ok; of `1 +`: ok; node: ok
+window inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+window fixed: in:number in.size_s:number -> out:number
+window ports: refused: size_s: required
+window script: ok; of `1 +`: ok; node: ok
+publish inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+publish fixed: in:any -> 
+publish ports: refused: node: required
+publish script: ok; of `1 +`: ok; node: refused: node: required
+set inputs=["trigger"] events=["sent", "ok", "error"] kind=mixed triggerable=true reader=false reads=[] needs=write target=Some("downstream/m/p/~set")
+set fixed: in:any trigger:any in.interval_ms:number in.auto_run:bool in.enabled:bool -> sent:map ok:map error:map running:bool last_run:number
+set ports: refused: path: required
+set script: ok; of `1 +`: ok; node: refused: path: required
+invoke inputs=["trigger"] events=["sent", "ok", "error"] kind=mixed triggerable=true reader=false reads=[] needs=write target=Some("downstream/m/p/~act/go")
+invoke fixed: in:any trigger:any in.interval_ms:number in.auto_run:bool in.enabled:bool -> out:any result:any sent:map ok:map error:map running:bool last_run:number
+invoke ports: refused: path: required
+invoke script: ok; of `1 +`: ok; node: refused: path: required
+wasm inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+wasm fixed:  -> 
+wasm ports: refused: artifact: required
+wasm script: ok; of `1 +`: ok; node: refused: wasm: no artifact store
+number inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+number fixed: in:any -> out:number
+number ports: in:any -> out:number
+number script: ok; of `1 +`: ok; node: ok
+string inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+string fixed: in:any -> out:any
+string ports: in:any -> out:any
+string script: ok; of `1 +`: ok; node: ok
+bool inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+bool fixed: in:any -> out:bool
+bool ports: in:any -> out:bool
+bool script: ok; of `1 +`: ok; node: ok
+add inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+add fixed:  -> out:number
+add ports: in.0:any in.1:any -> out:number
+add script: ok; of `1 +`: ok; node: ok
+subtract inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+subtract fixed:  -> out:number
+subtract ports: in.0:any in.1:any -> out:number
+subtract script: ok; of `1 +`: ok; node: ok
+multiply inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+multiply fixed:  -> out:number
+multiply ports: in.0:any in.1:any -> out:number
+multiply script: ok; of `1 +`: ok; node: ok
+divide inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+divide fixed:  -> out:number
+divide ports: in.0:any in.1:any -> out:number
+divide script: ok; of `1 +`: ok; node: ok
+max inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+max fixed:  -> out:number
+max ports: in.0:any in.1:any -> out:number
+max script: ok; of `1 +`: ok; node: ok
+min inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+min fixed:  -> out:number
+min ports: in.0:any in.1:any -> out:number
+min script: ok; of `1 +`: ok; node: ok
+abs inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+abs fixed: in:any -> out:number
+abs ports: in:any -> out:number
+abs script: ok; of `1 +`: ok; node: ok
+round inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+round fixed: in:any in.precision:any in.min_precision:any -> out:number text:any
+round ports: in:any in.precision:any in.min_precision:any -> out:number text:any
+round script: ok; of `1 +`: ok; node: ok
+modulo inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+modulo fixed: in:any in.modulo:any -> quotient:number remainder:number
+modulo ports: in:any in.modulo:any -> quotient:number remainder:number
+modulo script: ok; of `1 +`: ok; node: ok
+not inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+not fixed: in:any -> out:bool
+not ports: in:any -> out:bool
+not script: ok; of `1 +`: ok; node: ok
+if inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+if fixed: in.op:any in.then:any in.else:any -> out:any
+if ports: in.op:any in.then:any in.else:any in.0:any in.1:any -> out:any
+if script: ok; of `1 +`: ok; node: ok
+hub inputs=[] events=["on_change"] kind=mixed triggerable=false reader=false reads=[] needs=none target=None
+hub fixed: in.ignore_null:any -> out:any index:number on_change:map
+hub ports: in.ignore_null:any in.0:any in.1:any -> out:any index:number on_change:map
+hub script: ok; of `1 +`: ok; node: ok
+stopwatch inputs=["reset"] events=["on_loop"] kind=mixed triggerable=false reader=false reads=[] needs=none target=None
+stopwatch fixed: reset:any in.enabled:any in.interval:any in.step:any in.modulo:any in.loop:any in.reset_value:any -> out:number on_loop:map
+stopwatch ports: reset:any in.enabled:any in.interval:any in.step:any in.modulo:any in.loop:any in.reset_value:any -> out:number on_loop:map
+stopwatch script: ok; of `1 +`: ok; node: ok
+trace inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+trace fixed: in.tracing:any in.msg:any -> 
+trace ports: in.tracing:any in.msg:any in.0:any in.1:any -> 
+trace script: ok; of `1 +`: ok; node: ok
+concat inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+concat fixed: in.strict:any -> out:any
+concat ports: in.strict:any in.0:any in.1:any -> out:any
+concat script: ok; of `1 +`: ok; node: ok
+length inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+length fixed: in:any -> out:number
+length ports: in:any -> out:number
+length script: ok; of `1 +`: ok; node: ok
+case inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+case fixed: in:any in.op:any in.else:any -> out:any
+case ports: in:any in.op:any in.else:any in.0:any in.1:any -> out:any
+case script: ok; of `1 +`: ok; node: ok
+substring inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+substring fixed: in:any in.start:any in.length:any in.end:any -> out:any
+substring ports: in:any in.start:any in.length:any in.end:any -> out:any
+substring script: ok; of `1 +`: ok; node: ok
+replace inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+replace fixed: in:any in.from:any in.to:any in.regexp:any -> out:any
+replace ports: in:any in.from:any in.to:any in.regexp:any -> out:any
+replace script: ok; of `1 +`: ok; node: ok
+split inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+split fixed: in:any in.separator:any -> out:any
+split ports: in:any in.separator:any -> out:any
+split script: ok; of `1 +`: ok; node: ok
+join inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+join fixed: in:any in.separator:any -> out:any
+join ports: in:any in.separator:any -> out:any
+join script: ok; of `1 +`: ok; node: ok
+make_object inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+make_object fixed:  -> out:map
+make_object ports: in.0:any in.1:any -> out:map
+make_object script: ok; of `1 +`: ok; node: ok
+make_array inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+make_array fixed:  -> out:any
+make_array ports: in.0:any in.1:any -> out:any
+make_array script: ok; of `1 +`: ok; node: ok
+get inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+get fixed: in:any in.path:any -> out:any
+get ports: in:any in.path:any -> out:any
+get script: ok; of `1 +`: ok; node: ok
+stats inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+stats fixed: in:any -> min:number max:number avg:number sum:number count:number
+stats ports: in:any -> min:number max:number avg:number sum:number count:number
+stats script: ok; of `1 +`: ok; node: ok
+changed inputs=[] events=["on_change"] kind=mixed triggerable=false reader=false reads=[] needs=none target=None
+changed fixed: in:any -> on_change:map
+changed ports: in:any -> on_change:map
+changed script: ok; of `1 +`: ok; node: ok
+rising_edge inputs=[] events=["on_edge"] kind=mixed triggerable=false reader=false reads=[] needs=none target=None
+rising_edge fixed: in:any -> on_edge:map
+rising_edge ports: in:any -> on_edge:map
+rising_edge script: ok; of `1 +`: ok; node: ok
+falling_edge inputs=[] events=["on_edge"] kind=mixed triggerable=false reader=false reads=[] needs=none target=None
+falling_edge fixed: in:any -> on_edge:map
+falling_edge ports: in:any -> on_edge:map
+falling_edge script: ok; of `1 +`: ok; node: ok
+counter inputs=["reset"] events=[] kind=mixed triggerable=false reader=false reads=[] needs=none target=None
+counter fixed: in:any reset:any in.step:any in.initial:any -> out:number
+counter ports: in:any reset:any in.step:any in.initial:any -> out:number
+counter script: ok; of `1 +`: ok; node: ok
+toggle inputs=["reset"] events=[] kind=mixed triggerable=false reader=false reads=[] needs=none target=None
+toggle fixed: in:any reset:any in.initial:any -> out:bool
+toggle ports: in:any reset:any in.initial:any -> out:bool
+toggle script: ok; of `1 +`: ok; node: ok
+sample_and_hold inputs=["trigger"] events=[] kind=trigger triggerable=false reader=false reads=[] needs=none target=None
+sample_and_hold fixed: in:any trigger:any -> out:any
+sample_and_hold ports: in:any trigger:any -> out:any
+sample_and_hold script: ok; of `1 +`: ok; node: ok
+select inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+select fixed: in.index:any -> out:any
+select ports: in.index:any in.0:any in.1:any -> out:any
+select script: ok; of `1 +`: ok; node: ok
+debounce inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+debounce fixed: in:any in.ms:any -> out:any
+debounce ports: in:any in.ms:any -> out:any
+debounce script: ok; of `1 +`: ok; node: ok
+throttle inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+throttle fixed: in:any in.ms:any -> out:any
+throttle ports: in:any in.ms:any -> out:any
+throttle script: ok; of `1 +`: ok; node: ok
+load_value inputs=["trigger"] events=["ok", "error"] kind=mixed triggerable=true reader=true reads=[("key", "key_scope")] needs=none target=None
+load_value fixed: trigger:any in.key:any in.interval_ms:number in.auto_run:bool in.enabled:bool -> out:any ok:map error:map running:bool last_run:number
+load_value ports: refused: key: required (or key_scope, with in.key wired)
+load_value script: ok; of `1 +`: ok; node: refused: key: required (or key_scope, with in.key wired)
+list_children inputs=["trigger"] events=["ok", "error"] kind=mixed triggerable=true reader=true reads=[("path", "path_scope")] needs=none target=None
+list_children fixed: trigger:any in.path:any in.interval_ms:number in.auto_run:bool in.enabled:bool -> out:any ok:map error:map running:bool last_run:number
+list_children ports: refused: path: required (or path_scope, with in.path wired)
+list_children script: ok; of `1 +`: ok; node: refused: path: required (or path_scope, with in.path wired)
+constant inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+constant fixed: in.name:any -> out:number
+constant ports: in.name:any -> out:number
+constant script: ok; of `1 +`: ok; node: ok
+factorial inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+factorial fixed: in:any -> out:number
+factorial ports: in:any -> out:number
+factorial script: ok; of `1 +`: ok; node: ok
+log inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+log fixed: in:any in.base:any -> out:number
+log ports: in:any in.base:any -> out:number
+log script: ok; of `1 +`: ok; node: ok
+power inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+power fixed: in:any in.exponent:any -> out:number
+power ports: in:any in.exponent:any -> out:number
+power script: ok; of `1 +`: ok; node: ok
+root inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+root fixed: in:any in.degree:any -> out:number
+root ports: in:any in.degree:any -> out:number
+root script: ok; of `1 +`: ok; node: ok
+bound inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+bound fixed: in:any in.min:any in.max:any -> out:number input_out_of_range:bool
+bound ports: in:any in.min:any in.max:any -> out:number input_out_of_range:bool
+bound script: ok; of `1 +`: ok; node: ok
+round_up inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+round_up fixed: in:any in.precision:any -> out:number text:any
+round_up ports: in:any in.precision:any -> out:number text:any
+round_up script: ok; of `1 +`: ok; node: ok
+round_down inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+round_down fixed: in:any in.precision:any -> out:number text:any
+round_down ports: in:any in.precision:any -> out:number text:any
+round_down script: ok; of `1 +`: ok; node: ok
+format_number inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+format_number fixed: in:any in.format:any in.decimal_separator:any in.group_separator:any -> out:any
+format_number ports: in:any in.format:any in.decimal_separator:any in.group_separator:any -> out:any
+format_number script: ok; of `1 +`: ok; node: ok
+parse_number inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+parse_number fixed: in:any -> out:number
+parse_number ports: in:any -> out:number
+parse_number script: ok; of `1 +`: ok; node: ok
+sin inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+sin fixed: in:any -> out:number
+sin ports: in:any -> out:number
+sin script: ok; of `1 +`: ok; node: ok
+cos inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+cos fixed: in:any -> out:number
+cos ports: in:any -> out:number
+cos script: ok; of `1 +`: ok; node: ok
+tan inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+tan fixed: in:any -> out:number
+tan ports: in:any -> out:number
+tan script: ok; of `1 +`: ok; node: ok
+cot inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+cot fixed: in:any -> out:number
+cot ports: in:any -> out:number
+cot script: ok; of `1 +`: ok; node: ok
+asin inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+asin fixed: in:any -> out:number
+asin ports: in:any -> out:number
+asin script: ok; of `1 +`: ok; node: ok
+acos inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+acos fixed: in:any -> out:number
+acos ports: in:any -> out:number
+acos script: ok; of `1 +`: ok; node: ok
+atan inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+atan fixed: in:any in.x:any -> out:number
+atan ports: in:any in.x:any -> out:number
+atan script: ok; of `1 +`: ok; node: ok
+to_degrees inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+to_degrees fixed: in:any -> out:number
+to_degrees ports: in:any -> out:number
+to_degrees script: ok; of `1 +`: ok; node: ok
+to_radians inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+to_radians fixed: in:any -> out:number
+to_radians ports: in:any -> out:number
+to_radians script: ok; of `1 +`: ok; node: ok
+average inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+average fixed:  -> out:any
+average ports: in.0:any in.1:any -> out:any
+average script: ok; of `1 +`: ok; node: ok
+median inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+median fixed:  -> out:any
+median ports: in.0:any in.1:any -> out:any
+median script: ok; of `1 +`: ok; node: ok
+mode inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+mode fixed:  -> out:any
+mode ports: in.0:any in.1:any -> out:any
+mode script: ok; of `1 +`: ok; node: ok
+std_deviation inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+std_deviation fixed:  -> out:any
+std_deviation ports: in.0:any in.1:any -> out:any
+std_deviation script: ok; of `1 +`: ok; node: ok
+variance inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+variance fixed:  -> out:any
+variance ports: in.0:any in.1:any -> out:any
+variance script: ok; of `1 +`: ok; node: ok
+left inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+left fixed: in:any in.length:any -> out:any
+left ports: in:any in.length:any -> out:any
+left script: ok; of `1 +`: ok; node: ok
+right inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+right fixed: in:any in.length:any -> out:any
+right ports: in:any in.length:any -> out:any
+right script: ok; of `1 +`: ok; node: ok
+trim inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+trim fixed: in:any -> out:any
+trim ports: in:any -> out:any
+trim script: ok; of `1 +`: ok; node: ok
+base64_encode inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+base64_encode fixed: in:any -> out:any
+base64_encode ports: in:any -> out:any
+base64_encode script: ok; of `1 +`: ok; node: ok
+base64_decode inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+base64_decode fixed: in:any -> out:any bytes:any
+base64_decode ports: in:any -> out:any bytes:any
+base64_decode script: ok; of `1 +`: ok; node: ok
+url_encode inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+url_encode fixed: in:any -> out:any
+url_encode ports: in:any -> out:any
+url_encode script: ok; of `1 +`: ok; node: ok
+url_decode inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+url_decode fixed: in:any -> out:any
+url_decode ports: in:any -> out:any
+url_decode script: ok; of `1 +`: ok; node: ok
+to_camel_case inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+to_camel_case fixed: in:any -> out:any
+to_camel_case ports: in:any -> out:any
+to_camel_case script: ok; of `1 +`: ok; node: ok
+from_camel_case inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+from_camel_case fixed: in:any -> out:any
+from_camel_case ports: in:any -> out:any
+from_camel_case script: ok; of `1 +`: ok; node: ok
+hash inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+hash fixed: in:any in.algorithm:any -> out:any
+hash ports: in:any in.algorithm:any -> out:any
+hash script: ok; of `1 +`: ok; node: ok
+json_parse inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+json_parse fixed: in:any -> out:any parse_error:bool
+json_parse ports: in:any -> out:any parse_error:bool
+json_parse script: ok; of `1 +`: ok; node: ok
+json_stringify inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+json_stringify fixed: in:any in.pretty:any -> out:any
+json_stringify ports: in:any in.pretty:any -> out:any
+json_stringify script: ok; of `1 +`: ok; node: ok
+now inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+now fixed: in:any in.interval_ms:any -> out:number
+now ports: in:any in.interval_ms:any -> out:number
+now script: ok; of `1 +`: ok; node: ok
+date_time inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+date_time fixed: in.year:any in.month:any in.day:any in.hour:any in.minute:any in.second:any in.millisecond:any in.time_zone:any -> out:number
+date_time ports: in.year:any in.month:any in.day:any in.hour:any in.minute:any in.second:any in.millisecond:any in.time_zone:any -> out:number
+date_time script: ok; of `1 +`: ok; node: ok
+date_format inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+date_format fixed: in:any in.format:any in.time_zone:any -> out:any
+date_format ports: in:any in.format:any in.time_zone:any -> out:any
+date_format script: ok; of `1 +`: ok; node: ok
+date_parse inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+date_parse fixed: in:any in.time_zone:any -> time:number year:number month:number day:number hour:number minute:number second:number millisecond:number weekday:number
+date_parse ports: in:any in.time_zone:any -> time:number year:number month:number day:number hour:number minute:number second:number millisecond:number weekday:number
+date_parse script: ok; of `1 +`: ok; node: ok
+date_math inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+date_math fixed: in:any in.op:any in.year:any in.month:any in.day:any in.hour:any in.minute:any in.second:any in.millisecond:any in.time_zone:any -> out:number
+date_math ports: in:any in.op:any in.year:any in.month:any in.day:any in.hour:any in.minute:any in.second:any in.millisecond:any in.time_zone:any -> out:number
+date_math script: ok; of `1 +`: ok; node: ok
+date_range inputs=["next", "previous"] events=[] kind=mixed triggerable=false reader=false reads=[] needs=none target=None
+date_range fixed: in:any next:any previous:any in.format:any in.range_delimiter:any in.keep_special:any in.week_start:any in.time_zone:any -> start:number end:number this_range:any next_range:any previous_range:any formatted:any duration:number
+date_range ports: in:any next:any previous:any in.format:any in.range_delimiter:any in.keep_special:any in.week_start:any in.time_zone:any -> start:number end:number this_range:any next_range:any previous_range:any formatted:any duration:number
+date_range script: ok; of `1 +`: ok; node: ok
+router inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+router fixed: in:any condition:any in.op:any in.single_output:any -> else:any
+router ports: in:any condition:any in.op:any in.single_output:any in.0:any in.1:any -> out.0:any out.1:any else:any
+router script: ok; of `1 +`: ok; node: ok
+event_gate inputs=["reset"] events=["on_finish"] kind=mixed triggerable=false reader=false reads=[] needs=none target=None
+event_gate fixed: reset:any in.log_order:any -> on_finish:map order:any
+event_gate ports: reset:any in.log_order:any in.0:any in.1:any -> on_finish:map order:any
+event_gate script: ok; of `1 +`: ok; node: ok
+catch_error inputs=[] events=["on_error"] kind=mixed triggerable=false reader=false reads=[] needs=none target=None
+catch_error fixed:  -> out:any code:number source:any on_error:map
+catch_error ports: in.0:any in.1:any -> out:any code:number source:any on_error:map
+catch_error script: ok; of `1 +`: ok; node: ok
+load_history inputs=["trigger"] events=["ok", "error"] kind=mixed triggerable=true reader=true reads=[("key", "key_scope")] needs=none target=None
+load_history fixed: trigger:any in.key:any in.interval_ms:number in.auto_run:bool in.enabled:bool in.time_range:any in.rollup:any in.window:any in.limit:number in.time_zone:any -> out:any ok:map error:map running:bool last_run:number
+load_history ports: refused: key: required (or key_scope, with in.key wired)
+load_history script: ok; of `1 +`: ok; node: refused: key: required (or key_scope, with in.key wired)
+get_node inputs=["trigger"] events=["ok", "error"] kind=mixed triggerable=true reader=true reads=[("key", "key_scope")] needs=none target=None
+get_node fixed: trigger:any in.key:any in.interval_ms:number in.auto_run:bool in.enabled:bool -> out:any actions:any ok:map error:map running:bool last_run:number
+get_node ports: refused: key: required (or key_scope, with in.key wired)
+get_node script: ok; of `1 +`: ok; node: refused: key: required (or key_scope, with in.key wired)
+table inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table fixed: in:any -> out:any
+table ports: in:any -> out:any
+table script: ok; of `1 +`: ok; node: ok
+table_recorder inputs=["reset"] events=[] kind=mixed triggerable=false reader=false reads=[] needs=none target=None
+table_recorder fixed: reset:any in.enabled:any in.buffer_size:any in.time_window_s:any in.ignore_null:any -> out:any
+table_recorder ports: reset:any in.enabled:any in.buffer_size:any in.time_window_s:any in.ignore_null:any in.0:any in.1:any -> out:any
+table_recorder script: ok; of `1 +`: ok; node: ok
+table_from_csv inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_from_csv fixed: in:any in.with_header:any in.delimiter:any -> out:any parse_error:bool
+table_from_csv ports: in:any in.with_header:any in.delimiter:any -> out:any parse_error:bool
+table_from_csv script: ok; of `1 +`: ok; node: ok
+table_to_csv inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_to_csv fixed: in:any in.with_header:any in.delimiter:any -> out:any
+table_to_csv ports: in:any in.with_header:any in.delimiter:any -> out:any
+table_to_csv script: ok; of `1 +`: ok; node: ok
+table_from_json inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_from_json fixed: in:any in.selector:any -> out:any parse_error:bool
+table_from_json ports: in:any in.selector:any -> out:any parse_error:bool
+table_from_json script: ok; of `1 +`: ok; node: ok
+table_to_json inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_to_json fixed: in:any in.pretty:any -> out:any
+table_to_json ports: in:any in.pretty:any -> out:any
+table_to_json script: ok; of `1 +`: ok; node: ok
+table_map_columns inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_map_columns fixed: in:any in.retain_columns:any -> out:any error:any
+table_map_columns ports: in:any in.retain_columns:any -> out:any error:any
+table_map_columns script: ok; of `1 +`: ok; node: ok
+table_sort inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_sort fixed: in:any in.column:any in.method:any in.order:any -> out:any error:any
+table_sort ports: in:any in.column:any in.method:any in.order:any -> out:any error:any
+table_sort script: ok; of `1 +`: ok; node: ok
+table_filter inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_filter fixed: in:any in.match:any in.mode:any -> out:any rest:any count:number total:number error:any
+table_filter ports: in:any in.match:any in.mode:any -> out:any rest:any count:number total:number error:any
+table_filter script: ok; of `1 +`: refused: expr: Script is incomplete (line 1, position 4); node: ok
+table_group_by inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_group_by fixed: in:any in.column:any in.include_blank:any in.nested:any -> out:any error:any
+table_group_by ports: in:any in.column:any in.include_blank:any in.nested:any -> out:any error:any
+table_group_by script: ok; of `1 +`: ok; node: ok
+table_join inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_join fixed: left:any right:any in.left_column:any in.right_column:any in.join:any -> out:any error:any
+table_join ports: left:any right:any in.left_column:any in.right_column:any in.join:any -> out:any error:any
+table_join script: ok; of `1 +`: ok; node: ok
+table_append inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_append fixed:  -> out:any
+table_append ports: in.0:any in.1:any -> out:any
+table_append script: ok; of `1 +`: ok; node: ok
+table_page inputs=["next", "previous", "first", "last"] events=[] kind=mixed triggerable=false reader=false reads=[] needs=none target=None
+table_page fixed: in:any next:any previous:any first:any last:any in.page_size:any in.page:any -> out:any current_page:number total_pages:number
+table_page ports: in:any next:any previous:any first:any last:any in.page_size:any in.page:any -> out:any current_page:number total_pages:number
+table_page script: ok; of `1 +`: ok; node: ok
+table_rollup inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_rollup fixed: in:any in.time_column:any in.interval:any in.round_time:any in.method:any in.week_start:any in.time_zone:any -> out:any
+table_rollup ports: in:any in.time_column:any in.interval:any in.round_time:any in.method:any in.week_start:any in.time_zone:any -> out:any
+table_rollup script: ok; of `1 +`: ok; node: ok
+table_aggregate inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_aggregate fixed: in:any in.column:any in.method:any -> out:any error:any
+table_aggregate ports: in:any in.column:any in.method:any -> out:any error:any
+table_aggregate script: ok; of `1 +`: ok; node: ok
+table_select_rows inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_select_rows fixed: in:any in.indexes:any -> out:any
+table_select_rows ports: in:any in.indexes:any -> out:any
+table_select_rows script: ok; of `1 +`: ok; node: ok
+table_select_columns inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_select_columns fixed: in:any in.columns:any -> out:any
+table_select_columns ports: in:any in.columns:any -> out:any
+table_select_columns script: ok; of `1 +`: ok; node: ok
+table_columns inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_columns fixed: in:any -> out:any
+table_columns ports: in:any -> out:any
+table_columns script: ok; of `1 +`: ok; node: ok
+table_row_cells inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_row_cells fixed: in:any in.row:any -> out:map count:number
+table_row_cells ports: in:any in.row:any -> out:map count:number
+table_row_cells script: ok; of `1 +`: ok; node: ok
+table_transpose inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_transpose fixed: in:any in.header_column:any in.include_headers:any in.header_prefix:any in.ignore_columns:any -> out:any
+table_transpose ports: in:any in.header_column:any in.include_headers:any in.header_prefix:any in.ignore_columns:any -> out:any
+table_transpose script: ok; of `1 +`: ok; node: ok
+table_from_map inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_from_map fixed: in:any -> out:any
+table_from_map ports: in:any -> out:any
+table_from_map script: ok; of `1 +`: ok; node: ok
+table_add_row inputs=["trigger"] events=["ok", "error"] kind=trigger triggerable=true reader=false reads=[] needs=none target=None
+table_add_row fixed: trigger:any in.row:map in.enabled:bool -> ok:map error:map
+table_add_row ports: refused: table: required
+table_add_row script: ok; of `1 +`: ok; node: refused: table: required
+table_edit_rows inputs=["trigger"] events=["ok", "error"] kind=trigger triggerable=true reader=false reads=[] needs=none target=None
+table_edit_rows fixed: trigger:any in.match:any in.enabled:bool -> ok:map error:map
+table_edit_rows ports: refused: table: required
+table_edit_rows script: ok; of `1 +`: refused: expr: Script is incomplete (line 1, position 4); node: refused: table: required
+table_remove_rows inputs=["trigger"] events=["ok", "error"] kind=trigger triggerable=true reader=false reads=[] needs=none target=None
+table_remove_rows fixed: trigger:any in.match:any in.enabled:bool -> ok:map error:map
+table_remove_rows ports: refused: table: required
+table_remove_rows script: ok; of `1 +`: refused: expr: Script is incomplete (line 1, position 4); node: refused: table: required
+step inputs=[] events=["changed"] kind=mixed triggerable=false reader=false reads=[] needs=none target=None
+step fixed: running:any done:any failed:any cancelled:any message:any -> state:any changed:map
+step ports: refused: id: required
+step script: ok; of `1 +`: ok; node: refused: id: required
+step_report inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+step_report fixed: running:any done:any failed:any cancelled:any message:any -> 
+step_report ports: refused: step: required
+step_report script: ok; of `1 +`: ok; node: refused: step: required
+run inputs=["start"] events=["done", "failed"] kind=trigger triggerable=false reader=false reads=[] needs=none target=None
+run fixed: start:any -> state:any done:map failed:map
+run ports: start:any -> state:any done:map failed:map
+run script: ok; of `1 +`: ok; node: ok
+repeat inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+repeat fixed: in:any -> out:map count:number
+repeat ports: refused: block: required
+repeat script: ok; of `1 +`: ok; node: refused: block: required
+map inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+map fixed:  -> row:map index:number label:any
+map ports:  -> row:map index:number label:any
+map script: ok; of `1 +`: ok; node: ok
+nope inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+nope fixed: none
+nope ports: refused: type: unknown node type nope
+nope script: ok; of `1 +`: ok; node: refused: n: unknown node type nope
+Invoke inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+Invoke fixed: none
+Invoke ports: refused: type: unknown node type Invoke
+Invoke script: ok; of `1 +`: ok; node: refused: n: unknown node type Invoke
+SET inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+SET fixed: none
+SET ports: refused: type: unknown node type SET
+SET script: ok; of `1 +`: ok; node: refused: n: unknown node type SET
+block:x inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+block:x fixed: none
+block:x ports: refused: type: unknown node type block:x
+block:x script: ok; of `1 +`: ok; node: refused: n: unknown node type block:x
+load inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+load fixed: none
+load ports: refused: type: unknown node type load
+load script: ok; of `1 +`: ok; node: refused: n: unknown node type load
+table_ inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+table_ fixed: none
+table_ ports: refused: type: unknown node type table_
+table_ script: ok; of `1 +`: ok; node: refused: n: unknown node type table_
+ inputs=[] events=[] kind=binding triggerable=false reader=false reads=[] needs=none target=None
+ fixed: none
+ ports: refused: type: unknown node type 
+ script: ok; of `1 +`: ok; node: refused: n: unknown node type 
