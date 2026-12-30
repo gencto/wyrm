@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use wasmtime::Config;
 
-const SECRET: &[u8] = b"what only the broker knows";
+const SECRET: &[u8] = b"what only the broker knows, and nobody else";
 
 /// A `data_dir` of its own, removed at the end.
 struct Data(PathBuf);
@@ -506,10 +506,10 @@ fn a_close_that_leaves_the_directory_says_so() {
     let data = Data::new();
     let cache = data.open();
     put(&cache, &Engine::default(), 1);
-    mode(&data.dir(), 0o500);
+    mode(&data.0, 0o500);
     assert!(cache.close().is_err());
     assert!(cache.close().is_err(), "each time");
-    mode(&data.dir(), 0o700);
+    mode(&data.0, 0o700);
     cache.close().unwrap();
 }
 
@@ -541,9 +541,9 @@ fn no_close_is_over_before_the_files_are_gone() {
 #[test]
 fn a_file_made_without_the_secret_is_refused() {
     let engine = Engine::default();
-    for by in [&b"another"[..], b""] {
+    for by in [[0; 32], [1; 32]] {
         let data = Data::new();
-        let sha = put(&CodeCache::open(&data.0, roomy(), by).unwrap(), &engine, 3);
+        let sha = put(&CodeCache::open(&data.0, roomy(), &by).unwrap(), &engine, 3);
         refused_and_replaced(&data, &data.open(), &engine, &sha, 3);
     }
 }
@@ -599,4 +599,45 @@ fn many_writers_and_readers_of_one_entry() {
     caches.iter().for_each(CodeCache::settle);
     assert_eq!(data.files(|_| true).len(), 1, "one entry");
     assert!(caches[0].load(&engine, &sha).is_some());
+}
+
+#[test]
+fn a_short_secret_is_refused() {
+    let data = Data::new();
+    for len in [0, CodeCache::MIN_SECRET - 1] {
+        let e = CodeCache::open(&data.0, roomy(), &vec![7; len])
+            .err()
+            .unwrap();
+        assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput);
+    }
+    assert!(!data.dir().exists());
+    assert!(CodeCache::open(&data.0, roomy(), &[7; CodeCache::MIN_SECRET]).is_ok());
+}
+
+/// The file would say that `engine` compiled it.
+#[test]
+fn a_component_of_another_engine_is_not_kept() {
+    let data = Data::new();
+    let cache = data.open();
+    let (one, two) = (Engine::default(), Engine::default());
+    let component = Component::new(&one, wat::parse_str("(component)").unwrap()).unwrap();
+    cache.store(&two, &"a".repeat(64), &component);
+    cache.settle();
+    assert!(data.entries().is_empty());
+    cache.store(&one, &"a".repeat(64), &component);
+    cache.settle();
+    assert_eq!(data.entries().len(), 1);
+}
+
+/// A mode that keeps its own user out does not keep the directory.
+#[test]
+fn a_directory_that_its_user_cannot_open_is_removed() {
+    let data = Data::new();
+    for mode in [0, 0o500] {
+        drop(data.open());
+        std::fs::write(data.dir().join("x"), "").unwrap();
+        std::fs::set_permissions(data.dir(), std::fs::Permissions::from_mode(mode)).unwrap();
+        crate::remove(&data.0).unwrap();
+        assert!(!data.dir().exists(), "{mode:o}");
+    }
 }

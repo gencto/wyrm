@@ -34,7 +34,7 @@ impl Data {
             keep_free: 0,
             ..Limits::default()
         };
-        Arc::new(CodeCache::open(&self.0, limits, b"s").unwrap())
+        Arc::new(CodeCache::open(&self.0, limits, &[7; 32]).unwrap())
     }
 
     /// How many files there are.

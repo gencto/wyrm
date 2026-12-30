@@ -773,7 +773,7 @@ fn store(file: &str) -> PathBuf {
 fn cache(root: &str) -> Arc<CodeCache> {
     let data = Path::new(root).join("data");
     std::fs::create_dir_all(&data).unwrap();
-    let cache = Arc::new(CodeCache::open(&data, Limits::default(), b"bench").unwrap());
+    let cache = Arc::new(CodeCache::open(&data, Limits::default(), &[7; 32]).unwrap());
     wyrm_link_wasm::set_code_cache(Some(cache.clone()));
     cache
 }

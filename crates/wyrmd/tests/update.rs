@@ -786,13 +786,21 @@ async fn a_broker_updates_itself_and_is_confirmed() {
         .await
         .unwrap_err();
     assert!(e.message.contains("confirm_site"), "{}", e.message);
-    c.invoke_one(
-        &node,
-        "rollback_update",
-        args(&[("confirm_site", SITE.into())]),
-    )
-    .await
-    .unwrap();
+    let go = args(&[("confirm_site", SITE.into())]);
+    // the old version would not start with a section that it does not know
+    let config = site.root.join("wyrmd.json5");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text.replacen('{', "{ of_a_later_version: {},", 1)).unwrap();
+    let e = c.invoke_one(&node, "rollback_update", go.clone()).await;
+    let e = e.unwrap_err();
+    assert!(
+        e.message.contains("does not take") && e.message.contains("of_a_later_version"),
+        "{}",
+        e.message
+    );
+    assert!(site.update_file().rollback.is_empty(), "nothing was asked");
+    std::fs::write(&config, text).unwrap();
+    c.invoke_one(&node, "rollback_update", go).await.unwrap();
     drop(c);
     site.wait_version(cur()).await;
     site.wait_state("rolled_back").await;

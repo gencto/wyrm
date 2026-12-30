@@ -1318,8 +1318,8 @@ service manager opens and gives to the broker as its standard input.**
 
 | Step | Rule |
 |---|---|
-| The file | A plain file, of another user than the broker's, with no bit for group or others (an ACL entry shows there), 32 to 4096 bytes. A broker that runs as root has no such file and no cache |
-| The read | After the broker closed its memory to its user (`PR_SET_DUMPABLE`), once, before it starts any process. The secret is in memory only. A plain file on the standard input is let go of at each start, before any process is started and also when `key_on_stdin` is off: its place takes `/dev/null`. If that fails, the broker does not start |
+| The file | A plain file of root, with no bit for group or others (an ACL entry shows there). Its first line is `wyrm-wasm-cache-key/1`, so another secret of root is not taken for it; 32 to 4096 bytes follow. A broker that runs as root has no such file and no cache |
+| The read | After the broker closed its memory to its user (`PR_SET_DUMPABLE`), once, before it starts any process. The secret is in memory only. A plain file on the standard input is let go of at each start, before any process is started and also when `key_on_stdin` is off: its place takes `/dev/null`. If that fails, the broker does not start. The guard of an update has the same standard input and lets go of it first |
 | The tag | Each file of the cache starts with an HMAC-SHA-256 over the format, the SHA-256 of the component, the target and all of the code, each with its length. The key is made from the secret for this use alone. The file is read once into memory, the tag is checked, and those same bytes go to wasmtime: there is no moment between check and use |
 
 Who can write to the directory can then remove a file, cut it or put an old one back under its own name, and gets a compile or
@@ -1332,15 +1332,16 @@ Two more walls stand before it. They are not what the proof rests on:
 - **Isolation.** The cache is there only while every process link is held (`Isolation::unheld`: the level of the
   host, and that of each link in `link_isolation.extra`). A link that comes out as `none` later ends the cache before
   its process starts (`EmbeddedHost::unheld_link`): the directory is removed and the removal is synced. If that fails, the link does
-  not start. A second link that starts at the same moment waits for the removal.
+  not start; in a run without the key nothing in the directory is read, so there it is logged and the link starts. A second link that starts at the same moment waits for the removal.
 
 **Which hosts have it.** Linux with Landlock, with the key. macOS, the BSDs, Windows and a kernel without Landlock cannot hold a process link, so there
 is no cache there. Embedded links are not "held" in this sense: they are code of the broker itself, or components in the sandbox of
 wasmtime, which has no file. One of them reads files for people: `localfs`, with the directories that the administrator lists; it
 does not come to the secret either.
 
-**Outside this model:** root, which can replace the broker, and a process that outlives the broker it was started
-by and is there when the next one starts. The service manager must end all processes of the unit (systemd does, `KillMode=control-group`).
+**What the operator answers for**, since the broker cannot check it: only root may write to the directory of the key and to those
+above it; and no other process runs as the user of the broker when it starts, neither one of the last run (systemd
+ends them, `KillMode=control-group`) nor one of another unit, of cron or started by hand. Root itself is outside this model: it can replace the broker.
 
 A backup, a restore and the copy to a standby name what they take (`place_of`, `is_file_name`), and the
 cache is not there.
@@ -1393,11 +1394,13 @@ for the compile would only move the question of who may hand the broker its code
 wasm_cache: { key_on_stdin: true, max_mb: 128 },   // max_mb: 1 to 4096
 ```
 
-and in the unit `StandardInput=file:/etc/wyrm/wasm-cache.key` ([operations.md](../operations.md)).
+and in the unit `StandardInput=file:/etc/wyrm-keys/wasm-cache.key` ([operations.md](../operations.md)).
 
 **It is off by default**, since a default installation has no such file and the broker cannot make one: what it can
 make, its user can open. Without `key_on_stdin` the directory is removed at the start and each start compiles as before.
-A broker before this change refuses a `wyrmd.json5` with this section.
+A broker before this change refuses a `wyrmd.json5` with this section, and so does its guard. After an update one restart comes
+before the section, and a rollback comes after it is taken out: `rollback_update` lets the older version check the file first and is
+refused when that version does not take it.
 
 Within one run the cache adds nothing: the host keeps compiled code in memory, so a restarted link or a rebuilt
 router never compiled again. The gain is the start of the broker.
@@ -1409,6 +1412,10 @@ is not counted; medians of three). First value after the start of the link, ms:
 
 | Case | Embedded | Process | Component, compiled (no key: the default) | Component, code kept |
 |---|---|---|---|---|
+| Raspberry Pi 4B, SNMP, 50 points | 29 | 51 | 3926 | 76 |
+| Raspberry Pi 4B, SNMPv3, 50 points | 60 | 84 | 3949 | 118 |
+| Raspberry Pi 4B, SNMP, 10 000 points | 4658 | 4908 | 9276 | 5488 |
+| Raspberry Pi 4B, `mockdev`, 50 points | 20 | - | 1793 | 49 |
 | MacBook, SNMP, 50 points | 9.5 | 18.8 | 449 | 12.7 |
 | MacBook, SNMPv3, 50 points | 12.1 | 20.8 | 473 | 19.7 |
 | MacBook, SNMP, 10 000 points | 404 | 394 | 952 | 502 |
@@ -1418,10 +1425,10 @@ is not counted; medians of three). First value after the start of the link, ms:
 | Container, SNMP, 10 000 points | 401 | 446 | 969 | 553 |
 | Container, `mockdev`, 50 points | 9.4 | - | 260 | 32.4 |
 
-The peak of the resident memory falls too, since the compiler does not run: 57 to 21 MiB (MacBook) and 36 to 17 MiB (container) for
-SNMP with 50 points. The benches open the cache themselves, so the MacBook figures say what the reading costs, not
-that a broker there has a cache. A board was not measured with the cache; its processor has no instructions for SHA-256, which
-the tag needs over the whole file.
+The peak of the resident memory falls too, since the compiler does not run: 38 to 19 MiB (Pi), 57 to 21 MiB (MacBook) and 36 to 17 MiB (container) for
+SNMP with 50 points; 24 to 15 MiB (Pi) for `mockdev`. The benches open the cache themselves, so the MacBook figures say what the reading costs, not
+that a broker there has a cache. The Pi (aarch64) ran the same benches with its broker stopped. **The first start after an install, and after an
+update of the broker, still compiles**: 3.9 s for SNMP on the Pi, with the cache as without it.
 
 ### Not done
 

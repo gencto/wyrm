@@ -9,6 +9,8 @@ use wasmtime::Engine;
 pub struct CodeCache(());
 
 impl CodeCache {
+    pub const MIN_SECRET: usize = 32;
+
     pub fn open(_data_dir: &Path, _limits: Limits, _secret: &[u8]) -> std::io::Result<Self> {
         Err(std::io::ErrorKind::Unsupported.into())
     }

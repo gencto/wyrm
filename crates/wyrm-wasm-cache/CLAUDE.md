@@ -7,5 +7,5 @@ Detail for this directory; the root `CLAUDE.md` holds the rules of the whole rep
 - Owner, mode and the isolation gate are a second wall, not the proof.
 - `key.rs`: everything that changes the code is in `Target`. `WASMTIME` is the exact version; a test compares it with `Cargo.lock`, so an upgrade of wasmtime changes both.
 - Never use `Component::deserialize_file`: the file could change between the check and the use.
-- No failure of `load` or `store` leaves the crate. An error of `close` means that no process link that is not held may start. `settle` waits for the writing threads (tests, benches).
+- No failure of `load` or `store` leaves the crate. An error of `close` means that no process link that is not held may start (`wyrmd` waives it only in a run without the key). `settle` waits for the writing threads (tests, benches).
 - `none.rs`: not on Unix there is no cache.

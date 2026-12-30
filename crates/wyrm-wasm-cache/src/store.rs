@@ -384,6 +384,9 @@ impl Inner {
 }
 
 impl CodeCache {
+    /// The shortest secret, bytes.
+    pub const MIN_SECRET: usize = 32;
+
     /// The cache of `data_dir`, made when it is not there. The caller answers for this: no
     /// other process of its user can come to know `secret`, now or in an earlier run.
     pub fn open(data_dir: &Path, limits: Limits, secret: &[u8]) -> std::io::Result<Self> {
@@ -397,6 +400,10 @@ impl CodeCache {
         owner: Owner,
         secret: &[u8],
     ) -> std::io::Result<Self> {
+        if secret.len() < Self::MIN_SECRET {
+            let why = format!("the secret has {} bytes", secret.len());
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, why));
+        }
         let open = Open::establish(data_dir, owner)?;
         Ok(Self(Arc::new(Inner {
             data_dir: data_dir.to_owned(),
@@ -428,6 +435,14 @@ impl CodeCache {
     /// Keep `component`, which `engine` compiled from the bytes with SHA-256 `sha`. A thread of
     /// its own writes it, so a start does not wait for the disk.
     pub fn store(&self, engine: &Engine, sha: &str, component: &Component) {
+        // the name and the tag say what `engine` is
+        if !Engine::same(component.engine(), engine) {
+            tracing::error!(
+                component = sha,
+                "compiled code of another engine is not kept"
+            );
+            return;
+        }
         let Some(name) = Inner::name(engine, sha) else {
             return;
         };

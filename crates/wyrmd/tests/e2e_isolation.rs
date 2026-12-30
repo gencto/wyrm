@@ -363,22 +363,23 @@ async fn a_daemon_holds_its_links() {
 }
 
 /// The key of the compiled code comes on the standard input, from a file of root (ADR 0086). Only
-/// root can make one, so this runs in a container; the daemon runs as another user.
+/// root can make one; the daemon runs as another user. CI runs it with `sudo`.
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs root and Landlock: sudo <this binary> --ignored --exact the_key_comes_from_a_file_of_root"]
 async fn the_key_comes_from_a_file_of_root() {
     use std::os::unix::fs::{chown, PermissionsExt};
     use std::os::unix::process::CommandExt;
-    const USER: u32 = 1000;
-    let level = host_level();
+    let id = |name| std::env::var(name).map_or(1000, |v| v.parse().unwrap());
+    // who can come to the binary that cargo built
+    let (user, group): (u32, u32) = (id("SUDO_UID"), id("SUDO_GID"));
     let root = std::process::Command::new("id").arg("-u").output().unwrap();
-    if root.stdout != b"0\n" || level == Level::None {
-        println!("SKIPPED: needs root and Landlock");
-        return;
-    }
+    assert_eq!(root.stdout, b"0\n", "run it as root");
+    assert_ne!(user, 0, "SUDO_UID is root");
+    assert_ne!(host_level(), Level::None, "the kernel has no Landlock");
     let key = temp_dir("isolation-key");
-    std::fs::write(&key, [b'k'; 32]).unwrap();
+    std::fs::write(&key, format!("wyrm-wasm-cache-key/1\n{}", "k".repeat(32))).unwrap();
     // the owner of the file, the section, and whether there is a cache
-    for (owner, section, kept) in [(0, CACHE, true), (USER, CACHE, false), (0, "", false)] {
+    for (owner, section, kept) in [(0, CACHE, true), (user, CACHE, false), (0, "", false)] {
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
         chown(&key, Some(owner), None).unwrap();
         let base = temp_dir(&format!("isolation-key-{owner}"));
@@ -392,13 +393,13 @@ async fn the_key_comes_from_a_file_of_root() {
         );
         let config = base.join("wyrmd.json5");
         std::fs::write(&config, text).unwrap();
-        chown(&base, Some(USER), Some(USER)).unwrap();
+        chown(&base, Some(user), Some(group)).unwrap();
         let daemon = std::process::Command::new(env!("CARGO_BIN_EXE_wyrmd"))
             .arg("-c")
             .arg(&config)
             .stdin(std::fs::File::open(&key).unwrap())
-            .uid(USER)
-            .gid(USER)
+            .uid(user)
+            .gid(group)
             .spawn()
             .map(Running)
             .unwrap();
@@ -414,17 +415,11 @@ async fn the_key_comes_from_a_file_of_root() {
         );
         // the broker has it no more, so nobody comes to it through the broker
         let fds = PathBuf::from(format!("/proc/{}/fd", daemon.0.id()));
-        match std::fs::read_link(fds.join("0")) {
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                println!("SKIPPED: what the daemon has open, needs CAP_SYS_PTRACE");
-            }
-            stdin => {
-                assert_eq!(stdin.unwrap(), Path::new("/dev/null"));
-                let mut open = std::fs::read_dir(&fds).unwrap().flatten();
-                let left = open.any(|e| std::fs::read_link(e.path()).is_ok_and(|p| p == key));
-                assert!(!left, "the file is still open");
-            }
-        }
+        let stdin = std::fs::read_link(fds.join("0")).expect("needs CAP_SYS_PTRACE");
+        assert_eq!(stdin, Path::new("/dev/null"));
+        let mut open = std::fs::read_dir(&fds).unwrap().flatten();
+        let left = open.any(|e| std::fs::read_link(e.path()).is_ok_and(|p| p == key));
+        assert!(!left, "the file is still open");
         drop(daemon);
         let _ = std::fs::remove_dir_all(&base);
     }

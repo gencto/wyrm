@@ -106,6 +106,17 @@ fn sync_dir(_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn own_mode(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+
+#[cfg(not(unix))]
+fn own_mode(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// Remove the cache of `data_dir`: it is switched off, or it must not be used. A cache that is
 /// not there is removed.
 pub fn remove(data_dir: &Path) -> std::io::Result<()> {
@@ -114,7 +125,11 @@ pub fn remove(data_dir: &Path) -> std::io::Result<()> {
         Err(e) => return wyrm_core::files::gone_ok(e),
         // by its own name, never what it leads to
         Ok(m) if !m.is_dir() => std::fs::remove_file(&dir),
-        Ok(_) => std::fs::remove_dir_all(&dir),
+        Ok(_) => {
+            // its mode may be one that keeps its own user out
+            own_mode(&dir)?;
+            std::fs::remove_dir_all(&dir)
+        }
     }?;
     // a power cut does not bring it back
     sync_dir(data_dir)
