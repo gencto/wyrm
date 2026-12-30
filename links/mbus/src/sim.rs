@@ -340,7 +340,7 @@ pub async fn spawn(addr: &str) -> std::io::Result<Sim> {
     spawn_with(addr, demo()).await
 }
 
-/// How fast the answers of a serial line come.
+/// How fast a serial line is: a request takes its time on it, and so does the answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pace {
     /// Characters of 11 bits at this rate; 0: at once.
@@ -475,6 +475,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             },
             () = kick.notified() => return,
         };
+        let came = tokio::time::Instant::now();
         buf.extend_from_slice(tmp.get(..n).unwrap_or_default());
         loop {
             match frame::parse(&buf) {
@@ -485,6 +486,9 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
                         answer(&mut l, &f)
                     };
                     if let Some(bytes) = reply {
+                        // a pseudo-terminal has the request at once, a meter after its last
+                        // character
+                        tokio::time::sleep_until(came + pace.line(used)).await;
                         if pace.send(&mut stream, &bytes).await.is_err() {
                             return;
                         }

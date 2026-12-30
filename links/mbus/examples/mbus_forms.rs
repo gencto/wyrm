@@ -94,7 +94,7 @@ struct Shape {
     meters: usize,
     points: usize,
     poll_ms: u32,
-    /// 0: at once.
+    /// Of the line and of the connection.
     baud: u32,
     /// The adapter hands over what came in this time; 0: each character.
     every_ms: u64,
@@ -148,6 +148,7 @@ impl Shape {
             map(vec![
                 ("kind".into(), "serial_connection".into()),
                 ("port".into(), device.as_str().into()),
+                ("baud".into(), Value::UInt(self.baud.into())),
                 ("timeout_ms".into(), Value::UInt(3000)),
                 ("devices".into(), meters.clone()),
             ])
@@ -221,8 +222,9 @@ fn cases() -> Vec<Case> {
         of(What::Cpu, 1, 4, 8, 38, 10_000, 2400, 16),
         of(What::Cpu, 1, 1, 8, 38, 5_000, 9600, 16),
         of(What::Watched, 1, 1, 8, 38, 10_000, 2400, 16),
-        // the driver alone, without the time of a line
-        of(What::Action, 1, 1, 1, 20, 10_000, 0, 0),
+        // the usual line, and the fastest one: there the line hides the least of the driver
+        of(What::Action, 1, 1, 1, 20, 10_000, 2400, 16),
+        of(What::Action, 1, 1, 1, 20, 10_000, 38_400, 0),
         // no link: what the host has by itself
         of(What::Memory, 0, 0, 0, 0, 10_000, 2400, 16),
         of(What::Memory, 1, 1, 4, 20, 10_000, 2400, 16),
@@ -752,7 +754,7 @@ async fn run(a: &Args, case: &Case, form: Form, name: &str) {
         What::Action => {
             let path = key(0, "c0/d0/~act/read_register_book");
             let mut lat = Lat::new();
-            for i in 0..300u32 {
+            for i in 0..100u32 {
                 tokio::time::sleep(Duration::from_millis(23)).await;
                 let t = Instant::now();
                 read_book(&session, &path, i).await;
