@@ -82,19 +82,10 @@ impl Marks {
     }
 }
 
-impl Control {
-    async fn marks(
-        self: &Arc<Self>,
-        name: String,
-        bytes: std::io::Result<Vec<u8>>,
-        serial: bool,
-    ) -> Marks {
-        let read = async {
-            let bytes = bytes.map_err(|e| LinkError::internal(e.to_string()))?;
-            self.looks(move |ctl| ctl.host.marked_params(&name, &bytes))
-                .await?
-        };
-        match read.await {
+impl Marks {
+    /// `read`: what the component marks. `serial`: its package asks for serial ports.
+    fn of(read: Result<Reach, LinkError>, serial: bool) -> Self {
+        match read {
             Ok(all) => Marks {
                 hosts: all.net.into_iter().collect(),
                 ports: all.serial.into_iter().collect(),
@@ -109,10 +100,44 @@ impl Control {
         }
     }
 
+    /// Those of a package that is not in place, as `host` reads its component. It blocks:
+    /// [`Control::marks_of`] is for a caller that must not.
+    pub fn read(host: &dyn EmbeddedHost, unpacked: &packages::Unpacked) -> Self {
+        let Some(bytes) = unpacked.framework_component() else {
+            return Self::default();
+        };
+        let bytes = bytes.map_err(|e| LinkError::internal(e.to_string()));
+        let read = bytes.and_then(|b| host.marked_params(&unpacked.def.name, &b));
+        Self::of(read, asks_ports(unpacked))
+    }
+}
+
+/// The package asks for serial ports in its manifest.
+fn asks_ports(unpacked: &packages::Unpacked) -> bool {
+    unpacked.app.as_ref().is_some_and(|c| c.serial() > 0)
+}
+
+impl Control {
+    async fn marks(
+        self: &Arc<Self>,
+        name: String,
+        bytes: std::io::Result<Vec<u8>>,
+        serial: bool,
+    ) -> Marks {
+        let read = async {
+            let bytes = bytes.map_err(|e| LinkError::internal(e.to_string()))?;
+            self.looks(move |ctl| ctl.host.marked_params(&name, &bytes))
+                .await?
+        };
+        Marks::of(read.await, serial)
+    }
+
     pub(super) async fn marks_of(self: &Arc<Self>, unpacked: &packages::Unpacked) -> Marks {
-        let serial = unpacked.app.as_ref().is_some_and(|c| c.serial() > 0);
         match unpacked.framework_component() {
-            Some(bytes) => self.marks(unpacked.def.name.clone(), bytes, serial).await,
+            Some(bytes) => {
+                let name = unpacked.def.name.clone();
+                self.marks(name, bytes, asks_ports(unpacked)).await
+            }
             None => Marks::default(),
         }
     }
@@ -274,6 +299,21 @@ impl ParamsReach {
         }
     }
 
+    /// The components that the params name.
+    pub fn components(&self) -> BTreeSet<&str> {
+        let all = self.own.iter().chain(&self.code);
+        all.map(String::as_str).filter(|c| !c.is_empty()).collect()
+    }
+
+    /// What a link on `driver` runs, in words.
+    pub fn code_words(&self, driver: &str) -> String {
+        let parts: Vec<&str> = self.components().into_iter().collect();
+        match parts.is_empty() {
+            true => format!("driver {driver}"),
+            false => format!("driver {driver} with {}", parts.join(", ")),
+        }
+    }
+
     /// The asks for the connections in `untold` that `had` does not hold as they are.
     pub fn untold_asks(&self, had: Option<&BTreeMap<String, Value>>) -> Vec<Ask> {
         let new = |(name, c): &(&String, &Value)| had.and_then(|h| h.get(*name)) != Some(*c);
@@ -406,18 +446,7 @@ impl<'a> Replaced<'a> {
             && self
                 .reach_here(old)
                 .is_ok_and(|o| o.own == reach.own && o.code == reach.code);
-        (!same).then(|| {
-            let parts = reach
-                .own
-                .iter()
-                .chain(&reach.code)
-                .filter(|c| !c.is_empty());
-            let parts: Vec<&str> = parts.map(String::as_str).collect();
-            match parts.is_empty() {
-                true => format!("driver {driver}"),
-                false => format!("driver {driver} with {}", parts.join(", ")),
-            }
-        })
+        (!same).then(|| reach.code_words(&driver))
     }
 
     /// What the links of the backup may do that the links here with the same id may not:

@@ -428,6 +428,9 @@ pub enum Op {
         #[n(1)]
         host: HostGrants,
     },
+    /// The earlier params of the link go: `rollback {rev}` has none to go back to.
+    #[n(44)]
+    ForgetParams(#[n(0)] String),
 }
 
 /// At most this many signing sites per upstream site, and keys per site.
@@ -947,6 +950,11 @@ impl Registry {
             self.retired.insert(id.to_owned());
         }
         Ok(())
+    }
+
+    /// `Op::ForgetParams`: the replaced params of a link; a link without them is no error.
+    fn forget_params(&mut self, id: &str) {
+        self.history.remove(id);
     }
 
     /// `Op::Update`: new mode and params; the replaced params go to the
@@ -1587,8 +1595,9 @@ impl wyrm_state::State for Registry {
     // 21: `PeerDef::allow_flow_config`, `flow_config_signers` (ADR 0075);
     // 22: `stopped`; 23: `SetLinkPackage` (ADR 0083): an older build does not have the
     // package's driver name of such a link, so an update back restores its own registry;
-    // 24: `LinkDef::host`, `PackageDef::{host, official}` (ADR 0085)
-    const SCHEMA: u32 = 24;
+    // 24: `LinkDef::host`, `PackageDef::{host, official}` (ADR 0085);
+    // 25: `ForgetParams`
+    const SCHEMA: u32 = 25;
     type Op = Op;
 
     fn apply(&mut self, op: &Op) -> Result<(), String> {
@@ -1674,6 +1683,7 @@ impl wyrm_state::State for Registry {
                 params,
             } => self.set_link_package(id, package, *mode, token_hash, (host, params))?,
             Op::SetHostGrants { id, host } => self.set_host_grants(id, host)?,
+            Op::ForgetParams(id) => self.forget_params(id),
             Op::SetLinkStopped { id, stopped } => self.set_link_stopped(id, *stopped)?,
             Op::SetLogLevel { link, level } => self.set_log_level(link.as_deref(), *level)?,
             Op::PutPackage(def) => {

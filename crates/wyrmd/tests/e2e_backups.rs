@@ -760,6 +760,20 @@ async fn backup_restores_into_a_fresh_data_dir() {
         ]);
         ca.invoke_one(&storage, "publish", publish).await.unwrap();
     }
+    // a link with an earlier revision of its params
+    let links = format!("wy/{SITE}/sys/links");
+    let connections = |all: &[(&str, Value)]| args_map(&[("connections", args_map(all))]);
+    let install = args_map(&[
+        ("id", "dev1".into()),
+        ("driver", "mockdev".into()),
+        ("mode", "embedded".into()),
+        ("params", connections(&[])),
+    ]);
+    ca.invoke_one(&links, "install", install).await.unwrap();
+    let dev1 = format!("{links}/dev1");
+    let edit = args_map(&[("params", connections(&[("c1", args_map(&[]))]))]);
+    ca.invoke_one(&dev1, "update", edit).await.unwrap();
+    assert_eq!(a.ctl.registry().history["dev1"].len(), 1);
     let backups = format!("wy/{SITE}/sys/backups");
     let id = backup_id(
         ca.invoke_one(
@@ -923,6 +937,9 @@ async fn backup_restores_into_a_fresh_data_dir() {
         std::fs::read(dir_a.join("state.key")).unwrap()
     );
     assert!(b.ctl.registry().links.contains_key("mock"));
+    // `dev1` comes with the params it had, and with no earlier ones
+    assert_eq!(b.ctl.registry().links["dev1"].rev, 2);
+    assert!(b.ctl.registry().history.is_empty());
     let audit = b.ctl.audit_tail(50);
     assert!(
         audit.iter().any(|r| r.op.name() == "restore_applied"),
@@ -937,6 +954,9 @@ async fn backup_restores_into_a_fresh_data_dir() {
         .await;
         assert_eq!(v, Value::UInt(i));
     }
+    let back = args_map(&[("rev", Value::UInt(1))]);
+    let e = cb.invoke_one(&dev1, "rollback", back).await.unwrap_err();
+    assert!(e.message.contains("dev1 rev 1"), "{e}");
     // the link of the backup runs again
     eventually("mock is up", 20, || async {
         cb.meta(&format!("wy/{SITE}/downstream/mock")).await.ok()

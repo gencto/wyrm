@@ -25,7 +25,7 @@ impl RunningLink for Runs {
 
 impl EmbeddedHost for Components {
     fn drivers(&self) -> Vec<&'static str> {
-        Vec::new()
+        vec!["wasm"]
     }
     fn validate(&self, _: &str, _: &Value) -> Result<(), LinkError> {
         Ok(())
@@ -568,6 +568,74 @@ async fn the_addresses_in_the_connections_of_a_backup() {
     );
 }
 
+/// The backup of a link names another component than the link here, under its own id or another
+/// one: the row says what runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn other_code_in_the_backup_of_a_link() {
+    let here = Here::new("asks-other-code");
+    let p = here.package(&probe("1.0.0", "host"));
+    here.link("p", &p, &map(&[]), Vec::new());
+    let of = here.ctl.registry().links["p"].clone();
+    let runs = |code: &str| {
+        let connection = map(&[("component", code.into())]);
+        encode_params(&map(&[("connections", map(&[("a", connection)]))])).unwrap()
+    };
+    for (id, code) in [("w", "second"), ("x", "first"), ("y", "second")] {
+        let def = LinkDef {
+            id: id.into(),
+            driver: "wasm".into(),
+            params: runs(code),
+            ..of.clone()
+        };
+        here.ctl.apply(Op::Install(def)).unwrap();
+    }
+    let b = here.start().await;
+    let Value::Map(file) = b.link_backup("w") else {
+        panic!("a map")
+    };
+    let to = |id: &str| {
+        let mut args = file.clone();
+        args.insert("id".into(), id.into());
+        Value::Map(args)
+    };
+    let (id, mode, params) = ("w".into(), Mode::Embedded, runs("first"));
+    b.ctl.apply(Op::Update { id, mode, params }).unwrap();
+    let other = restores_link("w", &["runs other code: driver wasm with second"]);
+    for id in ["w", "x"] {
+        assert_eq!(b.asks("links", "install_backup", to(id)).await, other);
+    }
+    // the same component asks for nothing
+    b.act("links", "install_backup", to("y")).await.unwrap();
+}
+
+/// The marked params of a package that a backup brings, and that they are not known.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_marks_of_a_package_in_a_backup() {
+    let host = "it may send to the address that a person enters in host";
+    for (n, (marks, ask)) in [("host", host), ("unread", UNREAD)].into_iter().enumerate() {
+        let here = Here::new(&format!("asks-backup-marks-{n}"));
+        let p = here.package(&probe("1.0.0", marks));
+        here.link("p", &p, &map(&[]), Vec::new());
+        let b = here.start().await;
+        let link = b.link_backup("p");
+        let packages = [SectionName::Packages];
+        let broker = b.backup(&packages).await;
+        b.ctl.apply(Op::Remove("p".into())).unwrap();
+        b.ctl.apply(Op::RemovePackage("probe".into())).unwrap();
+        std::fs::remove_dir_all(b.ctl.packages_root().join("probe")).unwrap();
+        let ask = format!("package probe: {ask}");
+        assert_eq!(
+            b.asks("links", "install_backup", link).await,
+            restores_link("p", &[&ask])
+        );
+        let replace = restore(&broker, "replace", &packages);
+        assert_eq!(
+            b.asks("backups", "restore_apply", replace).await,
+            restores_broker(&[&ask])
+        );
+    }
+}
+
 /// The params of a link cannot be read, so nobody knows what they open.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn params_that_cannot_be_read() {
@@ -895,16 +963,19 @@ async fn the_serial_ports_of_a_component_that_comes_with_a_backup() {
         b.ctl.apply(Op::RemovePackage(package.into())).unwrap();
         std::fs::remove_dir_all(b.ctl.packages_root().join(package)).unwrap();
     }
+    let own =
+        "package meter: 1 serial port; package meter: each connection may open the serial port \
+               that a person enters in port; ";
     let ports = "serial ports: those that its connections name, which are not listed here: a";
     let said = b.asks("links", "install_backup", link).await;
-    assert!(said.contains("package meter: 1 serial port; "), "{said}");
+    assert!(said.contains(own), "{said}");
     assert!(said.contains(ports), "{said}");
     let said = b.asks("links", "install_backup", without).await;
     assert!(said.contains("network: the addresses"), "{said}");
     assert!(!said.contains("serial"), "{said}");
     let replace = restore(&broker, "replace", &all);
     let said = b.asks("backups", "restore_apply", replace).await;
-    assert!(said.contains("package meter: 1 serial port; "), "{said}");
+    assert!(said.contains(own), "{said}");
     assert!(said.contains(&format!("link m: {ports}")), "{said}");
     assert!(said.contains("link p: network: the addresses"), "{said}");
     assert!(!said.contains("link p: serial"), "{said}");

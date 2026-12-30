@@ -46,6 +46,10 @@ Undeclaring is dear: `Resource::clean` goes through the matches of every wildcar
 
 ## What the params of a link open
 
+`restore::package_asks` takes the marks of the component, so no restore can leave them out. A
+`replace` drops the earlier params of every link (`Op::ForgetParams`, in `without_claims`): the
+revisions that `links/<id>` ▸ `rollback {rev}` goes back to are entered on this broker.
+
 `control/params_reach.rs` (ADR 0086) is the one reader of the network lists and serial ports in `LinkDef::params`, for `sys/links/<id>`, `install_backup` and the broker restore. A new place where a runtime reads such a list goes there. `Control::new_reach_of` is what a broker restore shows: `Replaced::opened` (other code, grants, network, serial ports) and the host grants of `host_grants::new_reach` (ADR 0085), over the registry of the backup when the files of its packages are checked, before its claims are taken out. It reads the registry only, not `links/<id>/data/framework.tree`, where a driver keeps its connections: a restore that brings files of a link asks with `DATA_ASK`. What a package record of a backup says comes from its files (`Staging::records`), never from the backup's registry.
 
 An address in a connection of a driver component is a grant too when the component marks the param. `EmbeddedHost::typed_addresses` says which (`links/wasm` reads them as the running link does). `Typed::Unknown` (the component was not loaded by this process, or comes with the backup) makes every changed connection an ask by name. The path of a serial port is one in the same way: `Reach` has `net` and `serial`, each with asks of its own (`MarkedPorts`, `UntoldPorts`, `PortMarksUnknown`). What nobody can tell of ports is asked only when the package asks for serial ports in its manifest (`Known::ports`), and also when that manifest cannot be read. An install says the marked params (`Marks`), an update asks when the new version marks others, and so does a rollback (`Control::marks_back`). The rollback of a health check has nobody to ask: `PendingRollback::unasked` holds a link whose data does not come back.
