@@ -762,8 +762,11 @@ impl Admin {
             .map_err(InstallError::Claimed)?;
         let reg = self.ctl.registry();
         let driver = format!("{}{}", packages::DRIVER_PREFIX, def.name);
+        let old = reg.packages.get(&def.name);
         if let Some(l) = reg.links.get(link) {
-            if l.driver != driver {
+            // one that runs the installed version as a component is updated by its name too
+            let runs = old.is_some() && params_reach::packages_of(l).contains(&def.name);
+            if l.driver != driver && !runs {
                 return Err(InstallError::OtherDriver {
                     link: link.to_owned(),
                     driver: l.driver.clone(),
@@ -771,7 +774,6 @@ impl Admin {
             }
         }
         // another version is installed: its links go onto this one (ADR 0048)
-        let old = reg.packages.get(&def.name);
         let change = match old.filter(|p| p.version != def.version) {
             Some(old) => Some(self.change_to(old, &unpacked, marks.clone()).await?),
             None => None,

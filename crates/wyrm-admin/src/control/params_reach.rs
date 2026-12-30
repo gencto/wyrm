@@ -190,8 +190,9 @@ pub(super) fn is_one_component(driver: &str) -> bool {
 }
 
 /// The packages whose code a link on `driver` with `params` runs: the one that it is on, the one of
-/// its `component`, and those of its connections. An external link's code runs elsewhere, and a
-/// process runs its package alone.
+/// its `component`, and those of its connections. An external link's code runs elsewhere. A
+/// process runs its package alone, or a driver of the build, which has no components there: only
+/// the broker knows their store.
 pub(super) fn packages_in(driver: &str, mode: Mode, params: &Value) -> BTreeSet<String> {
     let on = driver.strip_prefix(packages::DRIVER_PREFIX);
     let mut out: BTreeSet<String> = on.map(str::to_owned).into_iter().collect();

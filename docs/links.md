@@ -349,7 +349,7 @@ written.
 
 A link runs a package when it is on it, or when its params name the package as a
 component: `component` of the drivers `app` and `driver`, and of each connection
-of the driver `wasm`. Such a link asks for what each of its packages asks for,
+of the driver `wasm`. A new one asks for what each of its packages asks for,
 an update of one of them restarts it, and it is `busy` while an operation has one
 of them. A new link on `app` or `driver` with an installed package as its
 component is made on `pkg:<name>`.

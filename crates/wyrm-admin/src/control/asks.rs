@@ -716,22 +716,40 @@ async fn an_update_of_one_of_two_components() {
     let had = vec![grant("meter", Perm::Read), grant("plc", Perm::Read)];
     here.link("w", &p, &map(&[("connections", two)]), had);
     let b = here.start().await;
+    // "v" is on a driver of the build: the update is asked for by its name, as `packages/ears ▸ update` names it
+    let Value::Map(all) = decode_params(&b.state().0["w"].params) else {
+        panic!("a map")
+    };
+    let args = map(&[
+        ("id", "v".into()),
+        ("driver", "wasm".into()),
+        ("params", Value::Map(all)),
+        ("accept", true.into()),
+    ]);
+    b.act("links", "install", args).await.unwrap();
     let new = |accept: bool| {
-        let Value::Map(mut args) = as_link("e", sense("ears", "pump", "2.0.0")) else {
+        let Value::Map(mut args) = as_link("v", sense("ears", "pump", "2.0.0")) else {
             panic!("a map")
         };
         args.insert("accept".into(), accept.into());
         Value::Map(args)
     };
     let said = b.asks("links", "install_zip", new(false)).await;
-    let asked = "link w: read on wy/{site}/downstream/pump";
-    assert!(said.contains(asked), "{said}");
+    let asked = "read on wy/{site}/downstream/pump";
+    assert_eq!(said, updates("ears 2.0.0", &[asked]));
     b.act("links", "install_zip", new(true)).await.unwrap();
-    let mut grants = b.state().0["w"].grants.clone();
-    grants.sort();
     let mut all = ["meter", "plc", "pump"].map(|p| grant(p, Perm::Read));
     all.sort();
-    assert_eq!(grants, all);
+    for id in ["v", "w"] {
+        let mut grants = b.state().0[id].grants.clone();
+        grants.sort();
+        assert_eq!(grants, all, "{id}");
+    }
+    assert_eq!(b.state().1["ears"].version, "2.0.0");
+    // a package that is not here comes with a link of its own
+    let other = as_link("v", sense("nose", "x", "1.0.0"));
+    let said = b.asks("links", "install_zip", other).await;
+    assert!(!b.state().1.contains_key("nose"), "{said}");
 }
 
 /// `upstream ▸ add_output` of a driver on a package: the same asks, also when it is not known
