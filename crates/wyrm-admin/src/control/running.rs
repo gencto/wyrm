@@ -687,10 +687,10 @@ mod tests {
         let asked = moves(&b, "snmp").await;
         let narrow = || Value::Map([("net".to_owned(), "udp:10.0.0.1:161".into())].into());
         let edit = b.admin();
-        let e = edit
-            .update_params("z", narrow(), "t", AuditOp::Update)
-            .await;
-        assert_eq!(e.unwrap_err().status, Status::Busy);
+        // one that is let through waits for the link to stop
+        let edit = edit.update_params("z", narrow(), "t", AuditOp::Update);
+        let e = tokio::time::timeout(Duration::from_secs(5), edit).await;
+        assert_eq!(e.expect("refused").unwrap_err().status, Status::Busy);
         for package in ["snmp", "snmp-wasm"] {
             assert!(b.ctl.claim_package(package).is_err(), "{package}");
         }
