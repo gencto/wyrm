@@ -52,7 +52,9 @@ An address in a connection of a driver component is a grant too when the compone
 
 `control/use_package.rs`: `sys/links/<id> ▸ use_package` puts a link on the other form of its driver, process or component, and back. Two packages are one driver only when `links/official.json` names both for one link. What a config link's file says of the package wins, so such a link is refused. The claims (`Claims`: the router, the link, both packages) come before the read of the definition, and everything from the stop on is one task (`Move`), because the SDK drops the handler of an action at its timeout. `Op::SetLinkPackage` takes the params with the package. Whether a process reads `net`, `memory_mb` and `call_ms` is told by `capabilities` in its manifest, as at an install: a portable app does and keeps them, a driver of the framework does not and loses them.
 
-`control/asks.rs` (tests only) pins the exact text of the asks by path. Steps 4 and 5 of ADR 0087 leave it as it is.
+What links are asked for to run another package or version is `Control::asks_of_change`: an update and `use_package` share it.
+
+`control/asks.rs` (tests only) pins the exact text of the asks by path. A change of a row is a change of what a person reads: the commit says which.
 
 `control/consent.rs` (ADR 0087 §1): an `Ask` is one thing that code may do and a person must have seen, `Asks` are those of one operation, in rows, each of a package, a link or nobody. A builder makes rows, never text; asks that are read as one are one row (`Asks::together`), the others one each (`Asks::each`). The words of an ask are `Ask::words`. A link backup and a broker restore put the package or the link before a row (`in_words` of each module), the other operations use `Asks::words`. A new kind of ask is a variant and its words.
 

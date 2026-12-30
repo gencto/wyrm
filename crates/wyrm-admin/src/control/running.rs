@@ -641,7 +641,9 @@ mod tests {
                 m["capabilities"] = serde_json::json!({ "call_ms": ms });
             }
             std::fs::write(dir.join(packages::MANIFEST), m.to_string()).unwrap();
-            std::fs::write(dir.join("run"), "").unwrap();
+            // of a world that marks no params
+            let run = super::super::tests::driver_component("");
+            std::fs::write(dir.join("run"), run).unwrap();
             ctl.apply(Op::PutPackage(p)).unwrap();
         }
         let mut z = def("z", driver, 1);
