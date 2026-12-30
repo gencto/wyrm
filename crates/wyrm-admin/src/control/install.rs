@@ -414,8 +414,9 @@ impl Admin {
     /// each. On a package it gets what a link gets that comes with an install of the package;
     /// params that the person gives are theirs. What the build has asks for nothing. A long step,
     /// as every install: a rebuild of the router waits for it. The packages are this install's
-    /// from the versions that are read and asked for until the link has started: `busy` while
-    /// another operation has one.
+    /// from the versions that are read and asked for until the start of the link: an embedded
+    /// link has started by then, the start of a process is asked for ([`Rebuild::Links`]).
+    /// `busy` while another operation has one.
     pub(super) async fn install_by_driver(
         &self,
         id: String,

@@ -241,12 +241,31 @@ impl Claims {
         id: &str,
         packages_of: impl Fn(&str) -> BTreeSet<String>,
     ) -> Result<Edit, LinkError> {
+        self.edit_unless(id, packages_of, Self::package_busy)
+    }
+
+    /// [`Self::edit`] that the health check of an update lets through: for a change that gives no
+    /// right and restarts nothing.
+    pub fn edit_in_check(
+        self: &Arc<Self>,
+        id: &str,
+        packages_of: impl Fn(&str) -> BTreeSet<String>,
+    ) -> Result<Edit, LinkError> {
+        self.edit_unless(id, packages_of, Self::package_working)
+    }
+
+    fn edit_unless(
+        self: &Arc<Self>,
+        id: &str,
+        packages_of: impl Fn(&str) -> BTreeSet<String>,
+        held: impl Fn(&Self, &str) -> Option<LinkError>,
+    ) -> Result<Edit, LinkError> {
         *lock(&self.edits).entry(id.to_owned()).or_default() += 1;
         let edit = Edit {
             claims: self.clone(),
             id: id.to_owned(),
         };
-        let package = || self.any_package_busy(&packages_of(id));
+        let package = || packages_of(id).iter().find_map(|name| held(self, name));
         match self.link_busy(id).or_else(package) {
             Some(e) => Err(e),
             None => Ok(edit),
@@ -381,6 +400,13 @@ impl Claims {
         held.get(name).map(|phase| busy_package(name, phase))
     }
 
+    /// The `busy` of package `name` while an operation changes it: not in its health check.
+    fn package_working(&self, name: &str) -> Option<LinkError> {
+        let held = lock(&self.packages);
+        let phase = held.get(name).filter(|p| **p == Phase::Working)?;
+        Some(busy_package(name, phase))
+    }
+
     /// [`Self::package_busy`] of the first of `names` that an operation holds.
     fn any_package_busy(&self, names: &BTreeSet<String>) -> Option<LinkError> {
         names.iter().find_map(|name| self.package_busy(name))
@@ -461,6 +487,11 @@ impl Control {
     /// [`Claims::edit`].
     pub(super) fn claim_edit(&self, id: &str) -> Result<Edit, LinkError> {
         self.claims.edit(id, |id| packages_of(self, id))
+    }
+
+    /// [`Claims::edit_in_check`].
+    pub(super) fn claim_edit_in_check(&self, id: &str) -> Result<Edit, LinkError> {
+        self.claims.edit_in_check(id, |id| packages_of(self, id))
     }
 
     /// [`Claims::edit`] of a link that was read as `def`; `busy` too when it is another one now.

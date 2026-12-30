@@ -699,7 +699,8 @@ impl Admin {
     }
 
     /// `links/<id>/log_level`: an embedded link's span directive in the
-    /// broker filter; a process link's `RUST_LOG`, applied by a restart.
+    /// broker filter; a process link's `RUST_LOG`, applied by a restart, which the health check of
+    /// an update would take for a fault: `busy` until it ends.
     pub(super) async fn set_link_log_level(
         &self,
         id: &str,
@@ -707,7 +708,10 @@ impl Admin {
         sub: &str,
     ) -> wyrm_link_sdk::Result<()> {
         let def = self.def(id)?;
-        let edit = self.ctl.claim_edit(id)?;
+        let edit = match def.mode {
+            Mode::Process => self.ctl.claim_edit(id)?,
+            Mode::Embedded | Mode::External => self.ctl.claim_edit_in_check(id)?,
+        };
         self.ctl
             .apply(Op::SetLogLevel {
                 link: Some(id.to_owned()),

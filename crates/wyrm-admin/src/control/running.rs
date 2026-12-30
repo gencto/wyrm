@@ -967,6 +967,39 @@ mod tests {
         b.session.close().await.unwrap();
     }
 
+    /// The log level of a link that runs in the broker changes also while the update of its package
+    /// is checked; that of a process, which starts again for it, does not.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_log_level_during_the_check_of_an_update() {
+        let (b, _asks) = two_forms("level-checked", "pkg:snmp-wasm", "").await;
+        b.gate.go.add_permits(5);
+        b.until("it runs", |b| b.up() == 1).await;
+        let mut far = def("far", "pkg:snmp", 1);
+        far.mode = Mode::Process;
+        far.token_hash = "h".into();
+        b.ctl.apply(Op::Install(far)).unwrap();
+        let admin = b.admin();
+        let level = |id: &'static str| admin.set_link_log_level(id, Some(LogLevel::Debug), "t");
+        let has = |id: &str| b.ctl.registry().links[id].log_level;
+        let package = b.ctl.claim_package("snmp-wasm").unwrap();
+        assert_eq!(level("z").await.unwrap_err().status, Status::Busy);
+        assert_eq!(has("z"), None);
+        package.checking();
+        level("z").await.unwrap();
+        assert_eq!(has("z"), Some(LogLevel::Debug));
+        // a right waits for the end of the check
+        let path = "wy/{site}/downstream/x";
+        let e = admin.grant("z", path, Perm::Read, "t").await.unwrap_err();
+        assert_eq!(e.status, Status::Busy);
+        let process = b.ctl.claim_package("snmp").unwrap();
+        process.checking();
+        assert_eq!(level("far").await.unwrap_err().status, Status::Busy);
+        assert_eq!(has("far"), None);
+        drop((package, process));
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
     /// A link's grants are those of the operation that holds the link or its package.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_grant_during_an_operation_is_busy() {

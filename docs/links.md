@@ -490,8 +490,11 @@ What the broker does, in this order:
 While the check runs, the package and its links are the check's: another
 install of the package, a new link on it (`links ▸ install` too),
 `sys/packages/<name>` ▸ Remove and a link's Start, Stop, Remove, Update,
-Grant, Accept grants and `log_level` answer `busy`. A new link by the name of a driver
-holds its package in the same way until it has started, and is `busy` while a
+Grant and Accept grants answer `busy`. `log_level` of a process link does too, since the
+process restarts for it; that of any other link can be changed during the check (steps 1–6
+refuse it). A new link by the name of a driver
+holds its packages in the same way until a link in the broker has started, or until the
+start of a process link is asked for, and is `busy` while a
 backup copies the data of another link of the package. A rebuild of the router (another link was
 installed, a grant changed) does not wait for the check and is not held up
 by it: the check steps aside and goes on with the new router, with the time
