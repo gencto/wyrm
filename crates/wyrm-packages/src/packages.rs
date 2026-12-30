@@ -419,6 +419,30 @@ fn params_with(name: &str, kind: PackageKind, app: Option<&Capabilities>, store:
     }
 }
 
+/// The params of a new link on the installed package `def` in `dir` with the capabilities `caps`, as
+/// [`Unpacked::link_params`] has them; none for a component of a world that takes no capabilities.
+pub fn link_params_in(
+    dir: &Path,
+    def: &PackageDef,
+    caps: &Capabilities,
+) -> std::io::Result<BTreeMap<String, Value>> {
+    let store = match def.kind {
+        PackageKind::Process => true,
+        PackageKind::Wasm => {
+            let bytes = std::fs::read(dir.join(&def.entry))?;
+            match wyrm_wasm_host::component_world(&bytes).map_err(std::io::Error::other)? {
+                ComponentWorld::App => true,
+                ComponentWorld::FrameworkDriver => false,
+                ComponentWorld::Driver | ComponentWorld::Point => return Ok(BTreeMap::new()),
+            }
+        }
+    };
+    match params_with(&def.name, def.kind, Some(caps), store) {
+        Value::Map(params) => Ok(params),
+        _ => Ok(BTreeMap::new()),
+    }
+}
+
 impl Unpacked {
     /// The bytes of its driver of the framework (ADR 0086); `None` when it is anything else.
     pub fn framework_component(&self) -> Option<std::io::Result<Vec<u8>>> {

@@ -38,6 +38,8 @@ impl Link for Admin {
                 // The drivers this broker hosts, so a UI can list them
                 // (WYRM Studio's Add a link, docs/studio.md §7.3).
                 .shown("driver", |p| p.choices(cfg.ctl.host.drivers()))
+                // the component of a package is read for its marks
+                .timeout_ms(INSTALL_TIMEOUT_MS)
                 .result(ActionResult::Type(TypeCode::Map))
                 .level(Perm::Config),
         )

@@ -39,14 +39,6 @@ impl PackageSource {
     }
 }
 
-/// What a new link gets of the host.
-pub(super) enum HostAsk {
-    /// A person installs it on what is here, with `accept` or without: asked again.
-    Person { accept: bool },
-    /// Shown and accepted before.
-    Given(consent::GivenHost),
-}
-
 /// The words for a refused install or an audit record, `None` for nothing.
 pub(super) fn words(host: &HostGrants) -> Option<String> {
     (!host.is_empty()).then(|| host.in_words().join("; "))
@@ -142,41 +134,10 @@ fn by_name(d: &LinkDef) -> HostGrants {
 
 /// What a link on `driver` without a package gets as a process: a driver of the build is the
 /// project's.
-fn of_build(driver: &str, mode: Mode) -> HostGrants {
+pub(super) fn of_build(driver: &str, mode: Mode) -> HostGrants {
     match mode {
         Mode::Process => host_of_driver(driver),
         Mode::Embedded | Mode::External => HostGrants::default(),
-    }
-}
-
-impl HostAsk {
-    /// What a link on `driver` gets, `package` its package when it has one; the refusal lists
-    /// what was not accepted.
-    pub fn decide(
-        self,
-        driver: &str,
-        mode: Mode,
-        package: Option<&PackageDef>,
-    ) -> Result<HostGrants, LinkError> {
-        match (self, package) {
-            (HostAsk::Given(h), _) => Ok(h.into_grants()),
-            (HostAsk::Person { .. }, None) => Ok(of_build(driver, mode)),
-            (HostAsk::Person { accept }, Some(p)) => {
-                let asked = host_asked(p);
-                let mut asks = Asks::default();
-                let more = Ask::of_host(&asked.beyond(&host_unasked(p)));
-                asks.each(&Owner::Package(p.name.clone()), more);
-                match asks.answer(Owner::Package(p.name.clone()), accept) {
-                    Ok(_) => Ok(asked),
-                    Err(asks) => Err(LinkError::invalid_parameter(format!(
-                        "package {} asks for: {}. Nothing is installed: read it, then \
-                         install again with Accept Requested Rights",
-                        p.name,
-                        asks.words().join("; ")
-                    ))),
-                }
-            }
-        }
     }
 }
 
@@ -384,7 +345,8 @@ impl Control {
 
 impl Admin {
     /// `links/<id> ▸ accept_grants`: the link gets what its package asks of the host and
-    /// waits for, and starts again with it. Replies what it got, in words.
+    /// waits for, and starts again with it. Replies what it got, in words. `busy` when the link
+    /// or what it waits for is another one after the look at the host's directories.
     pub(super) async fn accept_grants(
         &self,
         id: &str,
@@ -395,8 +357,14 @@ impl Admin {
         let of = def.clone();
         let got = self.ctl.looks(move |ctl| ctl.waiting_words(&of)).await?;
         if !waiting.is_empty() {
+            let edit = self.ctl.edit_of(&def)?;
+            // the package is another record than the link
+            if self.ctl.waiting_grants(&def) != waiting {
+                return Err(claims::changed_meanwhile(id));
+            }
             let host = self.ctl.host_of(&def).with(&waiting);
             self.ctl.set_host(id, def.host.as_ref(), &host, sub)?;
+            drop(edit);
             self.restart_for_grants(id, sub).await?;
         }
         let got = got.into_iter().map(Value::Str).collect();
@@ -579,43 +547,12 @@ mod tests {
         );
     }
 
-    /// `install {driver}` on a package that is here: a package that is only called `modbus`
-    /// asks, the project's does not, and nothing beyond the list is given unseen.
+    /// A driver of the build is the project's: a link on it has the list as a process.
     #[test]
-    fn a_name_alone_gives_nothing() {
-        let ctl = control("host-name");
-        let named = package(&ctl, &zip("modbus", "1.0.0", None), false);
-        let official = package(&ctl, &zip("modbus", "1.0.0", None), true);
-        let asks = HostGrants {
-            paths_param: Some("dirs".into()),
-            ..serial_and_listen()
-        };
-        let more = package(&ctl, &zip("modbus", "1.0.0", Some(&asks)), true);
-        let plain = package(&ctl, &zip("acme", "1.0.0", None), false);
-        let decide = |p: &PackageDef, accept| {
-            HostAsk::Person { accept }
-                .decide("pkg:x", Mode::Process, Some(p))
-                .map_err(|e| e.message)
-        };
-        let refused = decide(&named, false).unwrap_err();
-        assert!(
-            refused.contains("serial ports of this host; binding a TCP port"),
-            "{refused}"
-        );
-        assert_eq!(decide(&named, true), Ok(serial_and_listen()));
-        assert_eq!(decide(&official, false), Ok(serial_and_listen()));
-        let refused = decide(&more, false).unwrap_err();
-        assert!(refused.contains("dirs") && !refused.contains("serial"));
-        assert_eq!(decide(&more, true), Ok(asks));
-        assert_eq!(decide(&plain, false), Ok(HostGrants::default()));
-        // a driver of the build is the project's
-        let own = |mode| {
-            HostAsk::Person { accept: false }
-                .decide("modbus", mode, None)
-                .map_err(|e| e.message)
-        };
-        assert_eq!(own(Mode::Process), Ok(serial_and_listen()));
-        assert_eq!(own(Mode::Embedded), Ok(HostGrants::default()));
+    fn a_driver_of_the_build_has_the_list() {
+        let own = |mode| of_build("modbus", mode);
+        assert_eq!(own(Mode::Process), serial_and_listen());
+        assert_eq!(own(Mode::Embedded), HostGrants::default());
     }
 
     /// A link of `wyrmd.json5` on an official package has the grants at its first start.

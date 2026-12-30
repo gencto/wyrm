@@ -19,7 +19,7 @@ pub(super) struct ParamsReach {
     pub own: Option<String>,
     /// `component` of each connection.
     pub code: BTreeSet<String>,
-    /// The same by the name of the connection, where it has one.
+    /// The same by the name of the connection.
     pub on: BTreeMap<String, String>,
     /// The connections of a driver component whose addresses nobody here can tell
     /// ([`Typed::Unknown`]). Known ones are in `net` and `nets`: a typed address is a grant as an
@@ -281,9 +281,7 @@ impl ParamsReach {
                 let code = c.opt::<String>("component").unwrap_or_default();
                 let code = code.unwrap_or_default();
                 out.add_net(Some(&code), net);
-                if !code.is_empty() {
-                    out.on.insert(name, code.clone());
-                }
+                out.on.insert(name, code.clone());
                 out.code.insert(code);
             }
         }
@@ -310,11 +308,17 @@ impl ParamsReach {
         all.map(String::as_str).filter(|c| !c.is_empty()).collect()
     }
 
-    /// A component runs here that does not run in `old`, or runs in a connection that has
-    /// another one in `old`.
+    /// A component runs here that does not run in `old`; or the link's own code, or a connection
+    /// that `old` has, runs a component that is not the one it runs there.
     pub fn runs_other_than(&self, old: &Self) -> bool {
-        let other = |(name, code): (&String, &String)| old.on.get(name).is_some_and(|o| o != code);
-        !self.components().is_subset(&old.components()) || self.on.iter().any(other)
+        let some = |code: &&String| !code.is_empty();
+        let own = self.own.as_ref().filter(some);
+        let other = |(name, code): (&String, &String)| {
+            !code.is_empty() && old.on.get(name).is_some_and(|o| o != code)
+        };
+        !self.components().is_subset(&old.components())
+            || own.is_some_and(|c| old.own.as_ref() != Some(c))
+            || self.on.iter().any(other)
     }
 
     /// Each entry of `net` in its order, with the component that gets it when that is not the

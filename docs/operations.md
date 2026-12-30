@@ -1971,8 +1971,8 @@ access, mirror one release on a host that the broker reaches:
    or over HTTP on the broker host itself (plain HTTP only to loopback).
 6. Set `packages: { repository: "https://<mirror>/index.json" }` and restart
    the broker.
-7. A mirror is not the official index: an install of a link that needs serial
-   ports, a TCP listener or directories asks for *Accept Requested Rights*. A
+7. An install of a link that needs serial ports, a TCP listener or directories
+   asks for *Accept Requested Rights*. A mirror is not the official index, so a
    link that the broker brought by itself waits for `sys/links/<id> ▸ Accept
    host grants` (ADR 0085).
 

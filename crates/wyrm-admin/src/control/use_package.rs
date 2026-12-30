@@ -59,23 +59,21 @@ struct Move {
     more: More,
     accepted: Accepted,
     sub: String,
-    _claims: Claims,
+    _claims: Held,
 }
 
 /// The router stays, and nothing else stops, starts or edits the link, or updates one of its
 /// packages.
-struct Claims {
-    _router: BusyOwned,
-    _link: updates::LinkClaim,
-    _packages: Vec<updates::PackageClaim>,
+struct Held {
+    _router: claims::LongStep,
+    _link: claims::LinkClaim,
+    _packages: Vec<claims::PackageClaim>,
 }
 
-impl Claims {
+impl Held {
     /// For the move of link `id` to `package`.
     fn of(ctl: &Arc<Control>, id: &str, package: &str) -> Result<Self, LinkError> {
-        let router = ctl
-            .busy_owned()
-            .ok_or_else(|| LinkError::new(Status::Busy, "the broker is restarting; try again"))?;
+        let router = ctl.busy()?;
         let link = ctl.claim_link(id)?;
         // read after the claim: from here on nothing else changes it
         let driver = ctl.registry().links.get(id).map(|d| d.driver.clone());
@@ -139,7 +137,7 @@ impl Admin {
         a: UsePackage,
         sub: &str,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
-        let claims = Claims::of(&self.ctl, id, &a.package)?;
+        let claims = Held::of(&self.ctl, id, &a.package)?;
         let def = self.def(id)?;
         let refused = LinkError::invalid_parameter;
         if def.mode == Mode::External {

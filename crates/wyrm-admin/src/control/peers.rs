@@ -238,6 +238,7 @@ pub(super) async fn declare_upstream_node(
             .group(GROUP_NEW)
             .shown("driver", |p| p.choices(drivers))
             .shown("package", |p| p.choices(packages))
+            .timeout_ms(install::INSTALL_TIMEOUT_MS)
             .result(ActionResult::Type(TypeCode::Map))
             .level(Perm::Config),
     )

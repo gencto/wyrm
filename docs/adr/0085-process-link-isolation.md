@@ -328,10 +328,10 @@ asks for more than a link has needs `accept` again (ADR 0048).
 | Case | Grants of the link |
 |---|---|
 | New link by an install from a zip, URL, Git or repository | what `host` asks for, after `accept` |
-| Another link with `install {driver}` on a package that is installed | the same question again, except for an official package |
+| Another link with `install {driver}` on a package that is installed | the same question again, with all that a new link of the package gets (ADR 0087) |
 | Official package, no person present: a link that ADR 0083 moves, a link of `wyrmd.json5` | what `links/official.json`, compiled into the broker, lists for it |
 | `wyrmd link <driver>`: a driver of the build in process mode, no package | the same list, by driver |
-| Seed package of an image | what `host` asks for: the person who made the image chose it |
+| Seed package of an image | what `host` asks for: the person who made the image chose it. The same person answers for the params of a component in which an address is a grant (ADR 0086) |
 | A package without `host` | none; `link_isolation.extra` is the way out for directories |
 | **A process link that is there when this version first starts** | what `links/official.json` lists for its package name or driver, given once and written to the audit journal; any other package: none |
 

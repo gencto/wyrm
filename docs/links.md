@@ -300,6 +300,11 @@ operator certificate.
    A new link on another version of a package that links already run is both:
    the list has the rights of the new link and, after `link <id>:`, those that
    each of the other links gets with the version. One answer is for all of it.
+   *From driver* (`install {driver}`) and *Add output* on a package that is here
+   ask the same and give the same; there the refusal is the error of the action.
+   Params that you give are yours: with a `net` of yours the link gets that one, and the
+   network allowlist of the package is neither asked for nor given. A driver of
+   the broker's own build asks for nothing.
 4. **Move into place** with one rename:
    `<data_dir>/packages/<name>/<version>/`. A failed install leaves nothing.
 5. **Record.** The registry (`<data_dir>/state`, a write-ahead log) stores
@@ -469,9 +474,18 @@ What the broker does, in this order:
      `gone` and a `reason` when keys are missing. A link that does not
      answer in 120 s makes it `failed`; the new version stays.
 
+   When an accepted right was not applied to a link, the update did not go well,
+   also when every link answers: it is rolled back, or with `auto_rollback_s: 0` it is
+   `failed`, and `reason` names the right. Not so for the network entries of a link of
+   `wyrmd.json5`: the file has them, so add them there. An update that has network
+   entries for a link whose params cannot be read is refused before anything stops.
+
 While the check runs, the package and its links are the check's: another
-install of the package, `sys/packages/<name>` ▸ Remove and a link's Start,
-Stop and Remove answer `busy`. A rebuild of the router (another link was
+install of the package, a new link on it (`links ▸ install` too),
+`sys/packages/<name>` ▸ Remove and a link's Start, Stop, Remove, Update,
+Grant, Accept grants and `log_level` answer `busy`. A new link by the name of a driver
+holds its package in the same way until it has started, and is `busy` while a
+backup copies the data of another link of the package. A rebuild of the router (another link was
 installed, a grant changed) does not wait for the check and is not held up
 by it: the check steps aside and goes on with the new router, with the time
 it had left (at least 30 s). The rebuild does wait for steps 1–6 and for a

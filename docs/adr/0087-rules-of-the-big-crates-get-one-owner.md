@@ -485,6 +485,14 @@ quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
   `Asks::by_image` puts them in without a question.
 - A new link of a driver component is asked for the marked params of the component, in the row that an
   update has for new ones.
+- A new link by the name of its driver (`links ▸ install`, `upstream ▸ add_output`) on an installed
+  package has the asks of a new link that comes with the package (`asks_of_new_link`), and gets what they
+  name: the network list and the grants too. A `net` among the params of the person takes the place of the
+  package's, which is then neither asked for nor given. A driver of the build asks for nothing.
+- An update whose accepted rights are not all applied is one that failed: with an automatic rollback it
+  goes back, else its report is `failed` with the reason, also when each link answers. That the answer is
+  for all that the links get is checked before anything stops. The network entries of a link of
+  `wyrmd.json5` are not applied and do not count: the file has them.
 - `use_package` is one more path that asks. It has no variant: its text goes straight into a
   `LinkError`.
 - `Ask` needs variants for what is asked today and is not in the sketch: marked address params, marks
@@ -505,6 +513,18 @@ quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
 - It holds a long step, one link and one or two packages, taken in that order. They go into a task that
   outlives the request, so the guards must be owned.
 - `Control` has 48 fields now (`package_in_config` came). Six leave and `claims` comes: 43, not 42.
+- As built: the struct of `use_package.rs` is `Held`. `copying` takes a function that names the package
+  of a link, called when the links are in the set: a backup looks at the packages of its links too.
+  `BrokerClaim::keep` is called where the work ends (the thread that stages a restore, which also asks
+  for the stop, and the task of the broker's update), so the claim does not depend on who waits for the answer.
+- One more claim, `Edit`: a short change of a link's definition. What is read under it is what is
+  written over; an operation on the link or its package and an edit refuse each other, two edits do
+  not. It is taken after every wait of the action and given back before a restart. `update`,
+  `rollback`, `grant`, `accept_grants` and `log_level` of a link write under it, and the move of a
+  stored link onto the package of its driver; `edit_of` also compares the link
+  with what was read. A backup does not look at it: it copies files, not the definition.
+- `links ▸ install` and `add_output` of a driver hold the package from the version that they ask for
+  until the link has started; its grants are in its first record. `upgrade_links` takes the links that the update asked for.
 
 **Replacing a version (step 7).** `use_package` takes no restore point and writes no `PreviousDef`:
 both packages stay installed, and the way back is the same action. As it stands it is not the third
