@@ -21,7 +21,16 @@
 //!
 //! Neither the code nor its hash is ever logged.
 
+use crate::client::ClientAddr;
+use crate::http::{body_map, text, ApiError, ApiResult, AppState};
+use crate::users::MAX_PASSWORD;
 use crate::{rng, Error};
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::routing::post;
+use axum::Router;
 use zeroize::Zeroizing;
 
 pub use wyrm_core::setup::{
@@ -30,6 +39,10 @@ pub use wyrm_core::setup::{
 
 /// The pending setup in the gateway's directory: the hash as lowercase hex.
 pub const FILE: &str = "setup.hash";
+
+/// Longest setup code a person may type (26 characters with spaces or `-` between the
+/// groups); `setup::code_hash` refuses anything longer too.
+const MAX_SETUP_CODE: usize = 128;
 
 /// Why a setup step was refused.
 #[derive(Debug, thiserror::Error)]
@@ -77,6 +90,36 @@ pub(crate) fn read_hash(text: &str) -> Option<[u8; 32]> {
 pub(crate) fn same(a: &[u8; 32], b: &[u8; 32]) -> bool {
     use subtle::ConstantTimeEq;
     bool::from(a[..].ct_eq(&b[..]))
+}
+
+pub(crate) fn routes() -> Router<AppState> {
+    Router::new().route("/api/setup", post(setup))
+}
+
+/// `POST /api/setup {code, user, password}` (ADR 0051 §3), no session: the first admin of
+/// a new broker from its one-time setup code → `204`. Refused: `409 no_setup`, `403
+/// setup_code_wrong`, `400` for a user name or password `add_user` refuses, `429` from the
+/// limiter of `/api/login` (the same budget per user and address).
+async fn setup(State(st): State<AppState>, from: ClientAddr, body: Bytes) -> ApiResult {
+    let mut m = body_map(&body)?;
+    let code = Zeroizing::new(text(&mut m, "code")?);
+    let user = text(&mut m, "user")?;
+    let password = Zeroizing::new(text(&mut m, "password")?);
+    if code.len() > MAX_SETUP_CODE || user.len() > 64 || password.len() > MAX_PASSWORD {
+        return Err(ApiError::bad("code, user or password too long"));
+    }
+    // No setup (a broker with users, as most are): answered at once, without a hashing
+    // permit, a blocking thread or a file removal. `complete_setup` checks again under
+    // its lock for the calls that go on.
+    if !st.gw.setup_pending() {
+        return Err(SetupError::NoSetup.into());
+    }
+    // A locked caller never waits for (or holds) a hashing permit.
+    st.gw.check_limit(&user, from)?;
+    let _permit = st.gw.hashing.acquire().await?;
+    let gw = st.gw.clone();
+    tokio::task::spawn_blocking(move || gw.setup_from(&code, &user, &password, from)).await??;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 #[cfg(test)]

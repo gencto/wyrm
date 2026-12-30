@@ -27,7 +27,8 @@ use axum::extract::{Query, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Form;
+use axum::routing::{get, post};
+use axum::{Form, Router};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::Deserialize;
@@ -39,6 +40,30 @@ use wyrm_core::decode::{self, DecodeError, Record};
 use wyrm_core::weburl::{HttpUrl, SchemeCase};
 use wyrm_core::Value;
 use zeroize::Zeroizing;
+
+pub(crate) fn routes() -> Router<AppState> {
+    Router::new()
+        // OAuth 2.1 of the remote MCP endpoint (ADR 0041); 404 while it is off
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(crate::oauth::protected_resource),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(crate::oauth::protected_resource),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(crate::oauth::authorization_server),
+        )
+        .route("/oauth/register", post(crate::oauth::register))
+        .route(
+            "/oauth/authorize",
+            get(crate::oauth::authorize_page).post(crate::oauth::authorize_submit),
+        )
+        .route("/oauth/token", post(crate::oauth::token))
+        .route("/oauth/sso/{id}", post(crate::oauth::sso_begin))
+}
 
 /// The redirect URIs of Claude's connectors.
 pub const CLAUDE_REDIRECTS: [&str; 2] = [

@@ -2,6 +2,8 @@
 //! `base64url(0x01 || cbor({sub, roles, exp, iat, jti, gen}) || hmac_sha256)`.
 //! The MAC key is derived from the gateway's state key, never the key itself.
 
+pub(crate) mod api;
+
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use hmac::{Hmac, Mac};
