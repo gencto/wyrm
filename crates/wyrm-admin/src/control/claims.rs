@@ -623,6 +623,26 @@ mod tests {
         one_at_a_time(|c| c.link("l"), |c| c.broker());
     }
 
+    /// A rebuild waits for the long steps that began before it, and no new one begins.
+    #[tokio::test(start_paused = true)]
+    async fn no_long_step_begins_while_the_broker_closes() {
+        let claims = Arc::new(Claims::default());
+        let step = claims.long_step().unwrap();
+        let max = Duration::from_secs(60);
+        let closes = tokio::spawn({
+            let claims = claims.clone();
+            async move { claims.quiesce(max).await }
+        });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(claims.closing() && !closes.is_finished());
+        assert_eq!(claims.long_step().err().unwrap().status, Status::Busy);
+        assert_eq!(claims.steps(), 1, "a refused one is not counted");
+        drop(step);
+        closes.await.unwrap();
+        claims.reopen();
+        assert!(claims.long_step().is_ok());
+    }
+
     #[test]
     fn a_kept_broker_is_not_given_back() {
         let claims = Arc::new(Claims::default());
