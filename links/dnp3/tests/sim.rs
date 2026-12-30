@@ -140,6 +140,24 @@ fn val(h: &H, p: &str) -> Option<Value> {
     h.ctx().last(p).map(|s| s.v)
 }
 
+/// Wait until `path` has the value `want`. The points of one poll are
+/// published one after another, so the value of one says nothing about the
+/// next.
+async fn wait_val(h: &H, path: &str, want: Value) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let got = val(h, path);
+        if got.as_ref() == Some(&want) {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timeout: {path} is {got:?}, not {want:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 fn qual(h: &H, p: &str) -> Option<Quality> {
     h.ctx().last(p).map(|s| s.q)
 }
@@ -203,18 +221,15 @@ async fn values_of_every_type_events_and_flags() {
         state(&h, "c1/d1").as_deref() == Some("connected")
     })
     .await;
-    wait("ai_0", || val(&h, "c1/d1/ai_0") == Some(Value::Float(21.5))).await;
-    assert_eq!(val(&h, "c1/d1/bi_0"), Some(Value::Bool(true)));
-    assert_eq!(val(&h, "c1/d1/dbi_0"), Some(Value::UInt(2)));
-    assert_eq!(val(&h, "c1/d1/bo_0"), Some(Value::Bool(false)));
-    assert_eq!(val(&h, "c1/d1/cnt_0"), Some(Value::UInt(42)));
-    assert_eq!(val(&h, "c1/d1/fcnt_0"), Some(Value::UInt(40)));
-    assert_eq!(
-        val(&h, "c1/d1/ai_1"),
-        Some(Value::Float(6.0)),
-        "10 × 0.5 + 1"
-    );
-    assert_eq!(val(&h, "c1/d1/ao_0"), Some(Value::Float(7.0)));
+    wait_val(&h, "c1/d1/ai_0", Value::Float(21.5)).await;
+    wait_val(&h, "c1/d1/bi_0", Value::Bool(true)).await;
+    wait_val(&h, "c1/d1/dbi_0", Value::UInt(2)).await;
+    wait_val(&h, "c1/d1/bo_0", Value::Bool(false)).await;
+    wait_val(&h, "c1/d1/cnt_0", Value::UInt(42)).await;
+    wait_val(&h, "c1/d1/fcnt_0", Value::UInt(40)).await;
+    // 10 × 0.5 + 1
+    wait_val(&h, "c1/d1/ai_1", Value::Float(6.0)).await;
+    wait_val(&h, "c1/d1/ao_0", Value::Float(7.0)).await;
     assert_eq!(qual(&h, "c1/d1/ai_0"), Some(Quality::Good));
     // the meta: unit, enum of a double bit, writable outputs
     let (_, m) = h.meta("c1/d1/ai_0").await;
@@ -224,7 +239,11 @@ async fn values_of_every_type_events_and_flags() {
         qual(&h, "c1/d1/ai_99") == Some(Quality::Bad)
     })
     .await;
-    assert_eq!(state(&h, "c1/d1").as_deref(), Some("connected"));
+    // the state follows the values of the poll
+    wait("d1 connected", || {
+        state(&h, "c1/d1").as_deref() == Some("connected")
+    })
+    .await;
     // the restart bit was cleared at the start
     wait("IIN1.7 cleared", || !sim.with(|s| s.restart)).await;
     // events: a change reaches the tree by the event poll
@@ -616,11 +635,14 @@ async fn an_outstation_that_dials_in_appears_by_itself() {
         state(&h, "c1/outstation_77").as_deref() == Some("failed")
     })
     .await;
-    let err = val(&h, "c1/outstation_77/error");
-    assert!(
-        matches!(&err, Some(Value::Str(e)) if e.contains("not connected")),
-        "{err:?}"
-    );
+    // the error leaf is declared after the state
+    wait("the error says why", || {
+        matches!(
+            val(&h, "c1/outstation_77/error"),
+            Some(Value::Str(e)) if e.contains("not connected")
+        )
+    })
+    .await;
     wait("ai_5 bad", || {
         qual(&h, "c1/outstation_77/book/ai_5") == Some(Quality::Bad)
     })
@@ -802,7 +824,10 @@ async fn a_dropped_connection_fails_and_stops_the_children() {
     .await;
     sim.stop();
     wait("c1 failed", || state(&h, "c1").as_deref() == Some("failed")).await;
-    assert!(matches!(val(&h, "c1/error"), Some(Value::Str(_))));
+    wait("c1 error", || {
+        matches!(val(&h, "c1/error"), Some(Value::Str(_)))
+    })
+    .await;
     wait("d1 stopped by parent", || {
         state(&h, "c1/d1").as_deref() == Some("stopped_by_parent")
     })
