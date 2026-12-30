@@ -62,14 +62,9 @@ impl Marks {
     }
 }
 
-impl Control {
-    async fn marks(self: &Arc<Self>, name: String, bytes: std::io::Result<Vec<u8>>) -> Marks {
-        let read = async {
-            let bytes = bytes.map_err(|e| LinkError::internal(e.to_string()))?;
-            self.looks(move |ctl| ctl.host.marked_params(&name, &bytes))
-                .await?
-        };
-        match read.await {
+impl From<Result<Vec<String>, LinkError>> for Marks {
+    fn from(read: Result<Vec<String>, LinkError>) -> Self {
+        match read {
             Ok(names) => Marks {
                 names: names.into_iter().collect(),
                 unknown: None,
@@ -79,6 +74,31 @@ impl Control {
                 unknown: Some(e.message),
             },
         }
+    }
+}
+
+impl Marks {
+    /// Those of a package that is not in place, as `host` reads its component. It blocks:
+    /// [`Control::marks_of`] is for a caller that must not.
+    pub fn read(host: &dyn EmbeddedHost, unpacked: &packages::Unpacked) -> Self {
+        let Some(bytes) = unpacked.framework_component() else {
+            return Self::default();
+        };
+        let bytes = bytes.map_err(|e| LinkError::internal(e.to_string()));
+        bytes
+            .and_then(|b| host.marked_params(&unpacked.def.name, &b))
+            .into()
+    }
+}
+
+impl Control {
+    async fn marks(self: &Arc<Self>, name: String, bytes: std::io::Result<Vec<u8>>) -> Marks {
+        let read = async {
+            let bytes = bytes.map_err(|e| LinkError::internal(e.to_string()))?;
+            self.looks(move |ctl| ctl.host.marked_params(&name, &bytes))
+                .await?
+        };
+        read.await.into()
     }
 
     pub(super) async fn marks_of(self: &Arc<Self>, unpacked: &packages::Unpacked) -> Marks {
@@ -222,6 +242,21 @@ impl ParamsReach {
         }
     }
 
+    /// The components that the params name.
+    pub fn components(&self) -> BTreeSet<&str> {
+        let all = self.own.iter().chain(&self.code);
+        all.map(String::as_str).filter(|c| !c.is_empty()).collect()
+    }
+
+    /// What a link on `driver` runs, in words.
+    pub fn code_words(&self, driver: &str) -> String {
+        let parts: Vec<&str> = self.components().into_iter().collect();
+        match parts.is_empty() {
+            true => format!("driver {driver}"),
+            false => format!("driver {driver} with {}", parts.join(", ")),
+        }
+    }
+
     /// The ask for the connections in `untold` that `had` does not hold as they are.
     pub fn untold_ask(&self, had: Option<&BTreeMap<String, Value>>) -> Option<Ask> {
         let new = |(name, c): &(&String, &Value)| had.and_then(|h| h.get(*name)) != Some(*c);
@@ -339,18 +374,7 @@ impl<'a> Replaced<'a> {
             && self
                 .reach_here(old)
                 .is_ok_and(|o| o.own == reach.own && o.code == reach.code);
-        (!same).then(|| {
-            let parts = reach
-                .own
-                .iter()
-                .chain(&reach.code)
-                .filter(|c| !c.is_empty());
-            let parts: Vec<&str> = parts.map(String::as_str).collect();
-            match parts.is_empty() {
-                true => format!("driver {driver}"),
-                false => format!("driver {driver} with {}", parts.join(", ")),
-            }
-        })
+        (!same).then(|| reach.code_words(&driver))
     }
 
     /// What the links of the backup may do that the links here with the same id may not:

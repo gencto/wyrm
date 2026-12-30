@@ -1609,6 +1609,7 @@ impl Control {
             chosen,
             tmp,
             data: tmp.join("data"),
+            host: &*self.host,
             asks: Asks::default(),
             restored: None,
             registry_key: None,
@@ -1709,6 +1710,8 @@ struct Staging<'a> {
     chosen: &'a [SectionName],
     tmp: &'a Path,
     data: PathBuf,
+    /// It reads the marks of a component.
+    host: &'a dyn EmbeddedHost,
     /// What the backup brings that a person must have seen: refused without `accept`.
     asks: Asks,
     /// The registry of the backup, when it replaces this one.
@@ -2025,7 +2028,9 @@ impl Staging<'_> {
                 if here.is_some() && self.restored.is_some() {
                     self.changed.insert(def.name.clone());
                 }
-                self.asks.append(super::restore::package_asks(&checked));
+                let marks = super::params_reach::Marks::read(self.host, &checked);
+                self.asks
+                    .append(super::restore::package_asks(&checked, &marks));
             }
             self.checked.insert(def.name.clone(), def.clone());
             let to = data.join(&rel);
