@@ -19,7 +19,9 @@ use std::os::fd::BorrowedFd;
 use std::sync::Condvar;
 use wasmtime::StoreContextMut;
 use wyrm_core::Status;
-use wyrm_link_api::io::{Datagram, SockId, UdpOptions};
+use wyrm_link_api::io::{
+    Datagram, Flow, ModemLines, Parity, PortId, Rs485, SerialSettings, SockId, UdpOptions,
+};
 use wyrm_link_api::{AppError, Level};
 
 mod wake;
@@ -29,7 +31,7 @@ mod framework_world {
     wasmtime::component::bindgen!({ path: "wit/driver", world: "wyrm:driver/framework-driver" });
 }
 use framework_world::wyrm::io::poll::Ready;
-use framework_world::wyrm::io::udp;
+use framework_world::wyrm::io::{serial, udp};
 
 /// Most bytes that one call may give the host, and the arguments of one import: the longest
 /// answer of the world (`wyrm_driver_api::wire::MAX_REPLY`) and its frame.
@@ -58,8 +60,24 @@ const RESOLVE_WAIT: Duration = Duration::from_secs(10);
 /// Longest DNS name.
 const MAX_HOST: usize = 253;
 
-/// The sockets of one open connection, with the grants they have. Each function checks its grant;
-/// none waits but `send` and `resolve`, at most the time they are given.
+/// Waits for the time given on the line's behalf; `false`: the call is over.
+pub type Pause<'a> = &'a mut dyn FnMut(Duration) -> bool;
+
+/// What a serial port has for a read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SerialGot {
+    Bytes(Vec<u8>),
+    /// Ask again when the port is readable, at the latest after `at_most`.
+    Wait {
+        /// A frame has begun, and the line is not silent yet.
+        begun: bool,
+        at_most: Option<Duration>,
+    },
+}
+
+/// The sockets and the serial port of one open connection, with the grants they have. Each function
+/// checks its grant. None waits by itself but `udp_send` and `udp_resolve`, at most the time they
+/// are given; those that take a [`Pause`] wait through it.
 pub trait DriverIo: Send {
     fn udp_bind(&mut self, o: &UdpOptions) -> Result<SockId, AppError>;
     fn udp_local_addr(&mut self, s: SockId) -> Result<(IpAddr, u16), AppError>;
@@ -83,8 +101,44 @@ pub trait DriverIo: Send {
     ) -> Result<(), AppError>;
     fn udp_multicast(&mut self, s: SockId, ttl: u8, loopback: bool) -> Result<(), AppError>;
     fn udp_close(&mut self, s: SockId);
+    /// The granted ports.
+    fn serial_names(&self) -> Vec<String>;
+    fn serial_open(
+        &mut self,
+        name: &str,
+        s: &SerialSettings,
+        pause: Pause<'_>,
+    ) -> Result<PortId, AppError>;
+    fn serial_configure(&mut self, p: PortId, s: &SerialSettings) -> Result<(), AppError>;
+    /// Returns when the last character has left the line, before `end`.
+    fn serial_write(
+        &mut self,
+        p: PortId,
+        data: &[u8],
+        end: Instant,
+        pause: Pause<'_>,
+    ) -> Result<(), AppError>;
+    fn serial_take(&mut self, p: PortId, max: u32, gap_us: u32) -> Result<SerialGot, AppError>;
+    fn serial_clear(&mut self, p: PortId, input: bool, output: bool) -> Result<(), AppError>;
+    fn serial_set_lines(
+        &mut self,
+        p: PortId,
+        rts: Option<bool>,
+        dtr: Option<bool>,
+    ) -> Result<(), AppError>;
+    fn serial_lines(&mut self, p: PortId) -> Result<ModemLines, AppError>;
+    fn serial_break(
+        &mut self,
+        p: PortId,
+        ms: u32,
+        left: Duration,
+        pause: Pause<'_>,
+    ) -> Result<(), AppError>;
+    fn serial_close(&mut self, p: PortId);
     /// What tells that something came for `handle`; `None`: no such handle.
     fn fd(&self, handle: u32) -> Option<BorrowedFd<'_>>;
+    /// Something is here for `handle` that its descriptor does not show.
+    fn holds(&self, handle: u32) -> bool;
 }
 
 #[derive(Default)]
@@ -132,6 +186,27 @@ impl Signal {
         self.lock().asked >= seq
     }
 
+    /// Sleep for `d`, or until call `op` is over: then `false`.
+    fn pause(&self, op: &Op, d: Duration) -> bool {
+        let mut now = Instant::now();
+        let until = now.checked_add(d).map_or(op.end, |t| t.min(op.end));
+        let mut r = self.lock();
+        loop {
+            if op.is_cut(&r, now) {
+                return false;
+            }
+            if now >= until {
+                return true;
+            }
+            let left = until.saturating_duration_since(now);
+            r = match self.0 .1.wait_timeout(r, left) {
+                Ok((r, _)) => r,
+                Err(p) => p.into_inner().0,
+            };
+            now = Instant::now();
+        }
+    }
+
     /// Calls of `poll.wait` so far.
     pub fn waits(&self) -> u64 {
         self.lock().waits
@@ -155,6 +230,11 @@ impl Op {
             end: Instant::now(),
             idle: false,
         }
+    }
+
+    fn is_cut(&self, r: &Raised, now: Instant) -> bool {
+        // number 0 is a pure call, cut from its start
+        r.cut >= self.seq || now >= self.end
     }
 }
 
@@ -185,8 +265,7 @@ impl DriverCtx {
     }
 
     fn is_cut(&self, r: &Raised, now: Instant) -> bool {
-        // number 0 is a pure call, cut from its start
-        r.cut >= self.op.seq || now >= self.op.end
+        self.op.is_cut(r, now)
     }
 
     /// `poll.wait`: sleep until `timeout`, a flag, or the end of the call.
@@ -219,6 +298,13 @@ impl DriverCtx {
     /// `poll.wait` with handles: as [`Self::wait`], and until something came for one of them. A
     /// handle that is not open is ready: the call that uses it has the error.
     fn wait_for(&mut self, handles: &[u32], timeout: Duration) -> Ready {
+        let held = |h: &u32| self.io.as_deref().is_some_and(|io| io.holds(*h));
+        let held = handles.iter().copied().filter(held).collect();
+        self.wait_more(handles, held, timeout)
+    }
+
+    /// [`Self::wait_for`] when `held`, some of `handles`, are ready already.
+    fn wait_more(&mut self, handles: &[u32], held: Vec<u32>, timeout: Duration) -> Ready {
         let mut now = Instant::now();
         let until = now
             .checked_add(timeout)
@@ -233,14 +319,15 @@ impl DriverCtx {
             .iter()
             .map(|h| (*h, io.and_then(|io| io.fd(*h))))
             .collect();
-        let closed: Vec<u32> = fds.iter().filter(|f| f.1.is_none()).map(|f| f.0).collect();
+        let mut there = held;
+        there.extend(fds.iter().filter(|f| f.1.is_none()).map(|f| f.0));
         loop {
             // A flag that comes up from here on wakes `wake`, so it is not slept through.
             let (cut, asked) = {
                 let r = self.signal.lock();
                 (self.is_cut(&r, now), self.op.idle && r.asked >= self.op.seq)
             };
-            let mut handles = closed.clone();
+            let mut handles = there.clone();
             if !cut && handles.is_empty() {
                 let left = match asked {
                     true => Duration::ZERO,
@@ -291,6 +378,58 @@ impl DriverCtx {
         }
     }
 
+    /// The open connection, with what waits for it: a sleep that ends when the call is over.
+    fn io_and_pause(
+        &mut self,
+    ) -> Result<(&mut dyn DriverIo, impl FnMut(Duration) -> bool, Op), AppError> {
+        let (signal, op) = (self.signal.clone(), self.op);
+        let (io, _) = self.io()?;
+        Ok((io, move |d| signal.pause(&op, d), op))
+    }
+
+    /// `serial.write`. Its time is never longer than the call's.
+    fn serial_write(&mut self, p: PortId, data: &[u8], ms: u32) -> Result<(), AppError> {
+        let (io, mut pause, op) = self.io_and_pause()?;
+        let end = (Instant::now() + Duration::from_millis(ms.into())).min(op.end);
+        io.serial_write(p, data, end, &mut pause)
+    }
+
+    /// `serial.recv`. A cut ends it; what came of a frame that has not ended stays.
+    fn serial_recv(
+        &mut self,
+        p: PortId,
+        max: u32,
+        ms: u32,
+        gap_us: u32,
+    ) -> Result<Vec<u8>, AppError> {
+        let first = Instant::now() + Duration::from_millis(ms.into());
+        loop {
+            let (begun, at_most) = match self.io()?.0.serial_take(p, max, gap_us)? {
+                SerialGot::Bytes(b) => return Ok(b),
+                SerialGot::Wait { begun, at_most } => (begun, at_most),
+            };
+            let now = Instant::now();
+            let left = match begun {
+                true => self.op.end.saturating_duration_since(now),
+                false => first.saturating_duration_since(now),
+            };
+            let over = left.is_zero() || {
+                let wait = at_most.map_or(left, |m| m.min(left));
+                let r = self.wait_more(&[p.0], Vec::new(), wait);
+                r.asked || r.cut
+            };
+            if over {
+                return match begun {
+                    true => Err(AppError::new(
+                        Status::Timeout,
+                        "serial receive: the line is not silent",
+                    )),
+                    false => Ok(Vec::new()),
+                };
+            }
+        }
+    }
+
     /// The guest goes on: how long it may compute now. `Err` when its time after the end of the
     /// call is over.
     fn go_on(&mut self) -> wasmtime::Result<Duration> {
@@ -315,8 +454,10 @@ fn import<R>(
     mut cx: StoreContextMut<'_, Ctx>,
     f: impl FnOnce(&mut DriverCtx) -> wasmtime::Result<R>,
 ) -> wasmtime::Result<(R,)> {
-    let d = cx
-        .data_mut()
+    let c = cx.data_mut();
+    // the wait of the host is not the guest's time
+    c.deadline.rest();
+    let d = c
         .driver
         .as_mut()
         .ok_or_else(|| wasmtime::Error::msg("wyrm:io outside a driver"))?;
@@ -324,7 +465,8 @@ fn import<R>(
     let time = d.go_on()?;
     let fuel = d.limits.fuel;
     cx.set_fuel(fuel)?;
-    cx.set_epoch_deadline(ticks(time));
+    cx.set_epoch_deadline(1);
+    cx.data_mut().deadline.set(time);
     Ok((r,))
 }
 
@@ -435,6 +577,94 @@ fn link_udp(l: &mut Linker<Ctx>) -> wasmtime::Result<()> {
     })
 }
 
+fn settings(s: &serial::Settings) -> SerialSettings {
+    SerialSettings {
+        baud: s.baud,
+        data_bits: s.data_bits,
+        parity: match s.parity {
+            serial::Parity::None => Parity::None,
+            serial::Parity::Even => Parity::Even,
+            serial::Parity::Odd => Parity::Odd,
+        },
+        stop_bits: s.stop_bits,
+        flow: match s.flow {
+            serial::Flow::None => Flow::None,
+            serial::Flow::Software => Flow::Software,
+            serial::Flow::Hardware => Flow::Hardware,
+        },
+        quiet_us: s.quiet_us,
+        rs485: s.rs485.map(|r| Rs485 {
+            rts_when_sending: r.rts_when_sending,
+            before_us: r.before_us,
+            after_us: r.after_us,
+            echo: r.echo,
+        }),
+    }
+}
+
+fn link_serial(l: &mut Linker<Ctx>) -> wasmtime::Result<()> {
+    let mut i = l.instance(Import::IoSerial.name())?;
+    // Of the open connection. A pure call has none: its answer is the same in each instance.
+    i.func_wrap("names", |cx, ()| {
+        import(cx, |d| {
+            Ok(d.io().map_or(Vec::new(), |(io, _)| io.serial_names()))
+        })
+    })?;
+    i.func_wrap("open", |cx, (name, s): (String, serial::Settings)| {
+        io(cx, |d| {
+            let (io, mut pause, _) = d.io_and_pause()?;
+            io.serial_open(&name, &settings(&s), &mut pause)
+                .map(|p| p.0)
+        })
+    })?;
+    i.func_wrap("configure", |cx, (p, s): (u32, serial::Settings)| {
+        io(cx, |d| d.io()?.0.serial_configure(PortId(p), &settings(&s)))
+    })?;
+    i.func_wrap("write", |cx, (p, data, ms): (u32, Vec<u8>, u32)| {
+        io(cx, |d| d.serial_write(PortId(p), &data, ms))
+    })?;
+    i.func_wrap("recv", |cx, (p, max, ms, gap_us): (u32, u32, u32, u32)| {
+        io(cx, |d| d.serial_recv(PortId(p), max, ms, gap_us))
+    })?;
+    i.func_wrap("clear", |cx, (p, input, output): (u32, bool, bool)| {
+        io(cx, |d| d.io()?.0.serial_clear(PortId(p), input, output))
+    })?;
+    i.func_wrap(
+        "set-lines",
+        |cx, (p, rts, dtr): (u32, Option<bool>, Option<bool>)| {
+            io(cx, |d| d.io()?.0.serial_set_lines(PortId(p), rts, dtr))
+        },
+    )?;
+    i.func_wrap("lines", |cx, (p,): (u32,)| {
+        io(cx, |d| {
+            let l = d.io()?.0.serial_lines(PortId(p))?;
+            Ok(serial::Modem {
+                cts: l.cts,
+                dsr: l.dsr,
+                ri: l.ri,
+                cd: l.cd,
+            })
+        })
+    })?;
+    i.func_wrap("send-break", |cx, (p, ms): (u32, u32)| {
+        io(cx, |d| {
+            let (io, mut pause, op) = d.io_and_pause()?;
+            let left = op.end.saturating_duration_since(Instant::now());
+            io.serial_break(PortId(p), ms, left, &mut pause)
+        })
+    })?;
+    // also after a cut: a port that is dropped then is closed
+    i.func_wrap("close", |cx, (p,): (u32,)| {
+        import(cx, |d| {
+            if let Some(io) = d.io.as_deref_mut() {
+                io.serial_close(PortId(p));
+            }
+            Ok(())
+        })
+        .map(|_| ())
+    })
+}
+
 /// `wyrm:driver/framework-driver`.
 pub struct FrameworkWorld(framework_world::FrameworkDriver);
 
@@ -442,15 +672,16 @@ impl sealed::Sealed for FrameworkWorld {}
 
 impl World for FrameworkWorld {
     type Pre = framework_world::FrameworkDriverPre<Ctx>;
-    /// Not `tcp` and `serial`, which the world has too: they come with the grants of a driver
-    /// (ADR 0086), and until then a component that needs one does not load. `udp` reaches what
-    /// its [`DriverIo`] grants.
+    /// Not `tcp`, which the world has too: it comes with the grants of a driver (ADR 0086), and
+    /// until then a component that needs it does not load. `udp` and `serial` reach what their
+    /// [`DriverIo`] grants.
     const IMPORTS: &'static [Import] = &[
         Import::IoClock,
         Import::IoRandom,
         Import::IoLog,
         Import::IoPoll,
         Import::IoUdp,
+        Import::IoSerial,
     ];
 
     fn linker(engine: &Engine) -> wasmtime::Result<Linker<Ctx>> {
@@ -517,6 +748,7 @@ impl World for FrameworkWorld {
             },
         )?;
         link_udp(&mut l)?;
+        link_serial(&mut l)?;
         Ok(l)
     }
 
@@ -583,6 +815,7 @@ impl DriverRunner {
         arm(&mut store, &limits)?;
         let world = FrameworkWorld::instantiate(&art.pre, &mut store)
             .map_err(|e| classify(&limits, e, store.data()))?;
+        store.data_mut().deadline.rest();
         Ok(Self {
             live: Some((store, world)),
             limits,
@@ -629,6 +862,7 @@ impl DriverRunner {
         }
         arm(store, &self.limits)?;
         let r = f(&world.0, store);
+        store.data_mut().deadline.rest();
         if let Some(d) = store.data().driver.as_ref() {
             if d.logs > MAX_LOGS {
                 let more = d.logs - MAX_LOGS;
@@ -795,6 +1029,158 @@ mod tests {
         t.join().unwrap();
     }
 
+    /// A serial port on which nobody answers; it does nothing else.
+    struct Silent {
+        far: std::os::unix::net::UnixStream,
+        begun: bool,
+        /// A write that may last longer is refused.
+        latest: Instant,
+    }
+
+    type Answer<T> = Result<T, AppError>;
+
+    fn none() -> AppError {
+        AppError::new(Status::NotSupported, "a silent port")
+    }
+
+    impl DriverIo for Silent {
+        fn udp_bind(&mut self, _: &UdpOptions) -> Answer<SockId> {
+            Err(none())
+        }
+        fn udp_local_addr(&mut self, _: SockId) -> Answer<(IpAddr, u16)> {
+            Err(none())
+        }
+        fn udp_route(&mut self, _: IpAddr) -> Answer<IpAddr> {
+            Err(none())
+        }
+        fn udp_resolve(&mut self, _: &str, _: Duration) -> Answer<Vec<IpAddr>> {
+            Err(none())
+        }
+        fn udp_send(&mut self, _: SockId, _: SocketAddr, _: &[u8], _: Duration) -> Answer<()> {
+            Err(none())
+        }
+        fn udp_recv(&mut self, _: SockId, _: u32) -> Answer<Option<Datagram>> {
+            Err(none())
+        }
+        fn udp_join(&mut self, _: SockId, _: IpAddr, _: Option<IpAddr>) -> Answer<()> {
+            Err(none())
+        }
+        fn udp_leave(&mut self, _: SockId, _: IpAddr, _: Option<IpAddr>) -> Answer<()> {
+            Err(none())
+        }
+        fn udp_multicast(&mut self, _: SockId, _: u8, _: bool) -> Answer<()> {
+            Err(none())
+        }
+        fn udp_close(&mut self, _: SockId) {}
+        fn serial_names(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn serial_open(&mut self, _: &str, _: &SerialSettings, _: Pause<'_>) -> Answer<PortId> {
+            Err(none())
+        }
+        fn serial_configure(&mut self, _: PortId, _: &SerialSettings) -> Answer<()> {
+            Err(none())
+        }
+        fn serial_write(&mut self, _: PortId, _: &[u8], end: Instant, _: Pause<'_>) -> Answer<()> {
+            match end <= self.latest {
+                true => Ok(()),
+                false => Err(none()),
+            }
+        }
+        fn serial_take(&mut self, _: PortId, _: u32, _: u32) -> Answer<SerialGot> {
+            Ok(SerialGot::Wait {
+                begun: self.begun,
+                at_most: None,
+            })
+        }
+        fn serial_clear(&mut self, _: PortId, _: bool, _: bool) -> Answer<()> {
+            Err(none())
+        }
+        fn serial_set_lines(&mut self, _: PortId, _: Option<bool>, _: Option<bool>) -> Answer<()> {
+            Err(none())
+        }
+        fn serial_lines(&mut self, _: PortId) -> Answer<ModemLines> {
+            Err(none())
+        }
+        fn serial_break(&mut self, _: PortId, _: u32, _: Duration, _: Pause<'_>) -> Answer<()> {
+            Err(none())
+        }
+        fn serial_close(&mut self, _: PortId) {}
+        fn fd(&self, _: u32) -> Option<BorrowedFd<'_>> {
+            use std::os::fd::AsFd;
+            Some(self.far.as_fd())
+        }
+        fn holds(&self, _: u32) -> bool {
+            false
+        }
+    }
+
+    /// A read of a silent port ends with its own time, when `idle` is asked, and with the call.
+    #[test]
+    fn a_serial_read_ends_with_its_call() {
+        let (far, _near) = std::os::unix::net::UnixStream::pair().unwrap();
+        let s = Signal::default();
+        let read = |op: Op, begun: bool, ms: u32| {
+            let mut c = ctx(op, &s);
+            let far = far.try_clone().unwrap();
+            let latest = op.end;
+            c.io = Some(Box::new(Silent { far, begun, latest }));
+            let from = Instant::now();
+            let got = c.serial_recv(PortId(1), 10, ms, 0);
+            (got.map_err(|e| e.status), from.elapsed())
+        };
+        let quick = Duration::from_secs(10);
+        let (got, took) = read(op(5, false), false, 30);
+        assert_eq!(got, Ok(Vec::new()));
+        assert!(took >= Duration::from_millis(30) && took < quick);
+        s.ask(7);
+        let (got, took) = read(op(7, true), false, 30_000);
+        assert_eq!(got, Ok(Vec::new()));
+        assert!(took < quick, "{took:?}");
+        // the end of the call, within a frame too
+        for begun in [false, true] {
+            let end = Instant::now() + Duration::from_millis(30);
+            let (got, took) = read(
+                Op {
+                    end,
+                    ..op(8, false)
+                },
+                begun,
+                30_000,
+            );
+            let empty = !begun && got == Ok(Vec::new());
+            assert!(empty || got == Err(Status::Timeout), "{got:?}");
+            assert!(took < quick, "{took:?}");
+        }
+    }
+
+    /// A write has the time that the guest gave, and never more than its call has.
+    #[test]
+    fn a_serial_write_has_the_time_of_its_call_at_most() {
+        let (far, _near) = std::os::unix::net::UnixStream::pair().unwrap();
+        let s = Signal::default();
+        let write = |of_call: u64, ms: u32, latest: u64| {
+            let now = Instant::now();
+            let [end, latest] = [of_call, latest].map(|s| now + Duration::from_secs(s));
+            let mut c = ctx(
+                Op {
+                    end,
+                    ..op(3, false)
+                },
+                &s,
+            );
+            c.io = Some(Box::new(Silent {
+                far: far.try_clone().unwrap(),
+                begun: false,
+                latest,
+            }));
+            c.serial_write(PortId(1), b"x", ms)
+        };
+        assert_eq!(write(60, 600_000, 60), Ok(()));
+        assert_eq!(write(600, 1_000, 60), Ok(()));
+        assert_eq!(write(600, 600_000, 60), Err(none()));
+    }
+
     /// Security: a loop of host calls does not outlive its call.
     #[test]
     fn a_guest_that_goes_on_after_its_cut_traps() {
@@ -823,14 +1209,18 @@ mod tests {
     #[test]
     fn the_time_of_a_cut_call_only_shrinks() {
         let s = Signal::default();
-        let full = Limits::app(1, 20).time;
-        assert_eq!(ctx(op(1, false), &s).go_on().unwrap(), full);
+        // so long that a busy machine does not use it up between two lines
+        let limits = Limits::app(1, 500);
+        let full = limits.time;
         let mut c = ctx(op(1, false), &s);
+        c.limits = limits;
+        assert_eq!(c.go_on().unwrap(), full);
         c.begin(Op::pure(), false);
         std::thread::sleep(Duration::from_millis(8));
         let left = c.go_on().unwrap();
         assert!(left <= full - Duration::from_millis(8), "{left:?}");
-        std::thread::sleep(Duration::from_millis(15));
+        // less than the whole time: over only because the first wait counts too
+        std::thread::sleep(full - Duration::from_millis(4));
         assert!(c.go_on().is_err());
     }
 

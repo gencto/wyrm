@@ -382,6 +382,8 @@ fn child(args: &Args, form: Form, name: &str) {
                     memory_mb: 64,
                     call_ms: 2000,
                     net: Default::default(),
+                    serial: Default::default(),
+                    opener: Default::default(),
                     tree: tree(),
                 };
                 run::<DriverLink>(case.what, case.shape, args.secs, cfg, &line).await;

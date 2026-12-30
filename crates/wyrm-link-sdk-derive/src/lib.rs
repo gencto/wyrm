@@ -11,7 +11,8 @@
 //! secrets go, see `ParamSpec::dest`; `display`: the label people see).
 //!
 //! `#[param(reach = "udp", port = "<field>")]` or `#[param(reach = "udp", default_port = <n>)]`:
-//! the text is the address of a device, see `ParamSpec::reach` (ADR 0086).
+//! the text is the address of a device, see `ParamSpec::reach` (ADR 0086). `#[param(reach =
+//! "serial")]`: the text is the path of a serial device.
 //!
 //! On an enum of newtype variants (`enum Conn { Ip(IpConn), Serial(SerialConn) }`)
 //! the derive makes one node kind per variant: `#[param(name = "...",
@@ -195,7 +196,7 @@ fn names_of(fields: &syn::FieldsNamed) -> syn::Result<Vec<String>> {
     Ok(names)
 }
 
-/// `reach = "udp"` with `port` or `default_port`: the call that marks the spec. `names`: the
+/// `reach = "udp"` with `port` or `default_port`, or `reach = "serial"`: the call that marks the spec. `names`: the
 /// fields of the struct, which `port` must be one of.
 fn reach(a: &FieldAttrs, kind: Kind, names: &[String], params: &Tokens) -> syn::Result<Tokens> {
     let Some(over) = &a.reach else {
@@ -205,14 +206,30 @@ fn reach(a: &FieldAttrs, kind: Kind, names: &[String], params: &Tokens) -> syn::
             _ => Ok(Tokens::new()),
         };
     };
-    if over.value() != "udp" {
-        return Err(syn::Error::new_spanned(over, "unknown reach; expected udp"));
-    }
+    let serial = match over.value().as_str() {
+        "udp" => false,
+        "serial" => true,
+        _ => {
+            return Err(syn::Error::new_spanned(
+                over,
+                "unknown reach; expected udp or serial",
+            ))
+        }
+    };
     if kind != Kind::Str || a.secret {
         return Err(syn::Error::new_spanned(
             over,
             "reach is for a String that is no secret",
         ));
+    }
+    if serial {
+        return match (&a.port, &a.default_port) {
+            (None, None) => Ok(quote!(.reach(#params::Reach::Serial))),
+            _ => Err(syn::Error::new_spanned(
+                over,
+                "a serial port has no port number",
+            )),
+        };
     }
     let port = match (&a.port, &a.default_port) {
         (Some(p), None) if names.contains(&p.value()) => quote!(#params::ReachPort::Param(#p)),
@@ -225,7 +242,7 @@ fn reach(a: &FieldAttrs, kind: Kind, names: &[String], params: &Tokens) -> syn::
             ))
         }
     };
-    Ok(quote!(.reach(#params::Transport::Udp, #port)))
+    Ok(quote!(.reach(#params::Reach::Udp(#port))))
 }
 
 /// `editor = "textarea"`: the `wyrm_core::meta::Editor` of that wire name. A

@@ -147,16 +147,26 @@ pub trait EmbeddedHost: Send + Sync + 'static {
     }
     /// The package with the component of SHA-256 `sha` is removed. It may wait for the disk.
     fn forget_component(&self, _sha: &str) {}
-    /// The addresses that `connections`, those of the params of a link on the component of
+    /// The addresses and serial ports that `connections`, those of the params of a link on the component of
     /// package `name`, open to it: a person typed them (ADR 0086, "Grants").
     fn typed_addresses(&self, _name: &str, _connections: &Value) -> Typed {
         Typed::Nothing
     }
     /// The params in which such an address is a grant, in words, of the driver component `bytes`
     /// of package `name`. It compiles the component: not on an async worker.
-    fn marked_params(&self, _name: &str, _bytes: &[u8]) -> Result<Vec<String>, LinkError> {
-        Ok(Vec::new())
+    fn marked_params(&self, _name: &str, _bytes: &[u8]) -> Result<Reach, LinkError> {
+        Ok(Reach::default())
     }
+}
+
+/// Where the connections of a driver component go: by the addresses in them, or by the params
+/// that hold one, in words.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Reach {
+    /// The network: entries as those of a `net` list, or params.
+    pub net: Vec<String>,
+    /// Serial ports: paths, or params.
+    pub serial: Vec<String>,
 }
 
 /// What the connections in the params of a link open by their addresses.
@@ -164,8 +174,7 @@ pub trait EmbeddedHost: Send + Sync + 'static {
 pub enum Typed {
     /// An address in them is no grant: the code is no driver component.
     Nothing,
-    /// Entries as those of a `net` list.
-    Known(Vec<String>),
+    Known(Reach),
     /// The component is not here or was not loaded yet, so nobody can tell.
     Unknown,
 }

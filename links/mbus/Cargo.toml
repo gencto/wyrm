@@ -8,12 +8,22 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[lib]
+# cdylib: the driver as a WebAssembly component (`--no-default-features --features wasm`,
+# wasm32-unknown-unknown, ADR 0086); rlib: everything else
+crate-type = ["cdylib", "rlib"]
+
 [features]
-# In-process M-Bus line simulator (a TCP gateway with meters) for tests and demos.
-sim = []
+default = ["native"]
+# What runs the driver natively, and its TCP gateway. Without it the crate has what a component has.
+native = ["dep:wyrm-link-sdk", "tokio/net"]
+# The component: `wyrm_link_guest::export_driver!(MbusDriver, serial)`.
+wasm = ["dep:wyrm-link-guest"]
+# In-process M-Bus line simulator (a TCP gateway or a serial line with meters) for tests and demos.
+sim = ["native", "tokio/rt", "tokio/time", "tokio/macros", "dep:tokio-serial", "dep:serialport"]
 bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
 # The link as a package binary (ADR 0021).
-process = ["wyrm-link-sdk/process"]
+process = ["native", "wyrm-link-sdk/process"]
 
 [[bin]]
 name = "wyrm-mbus-sim"
@@ -24,19 +34,41 @@ name = "wyrm-link-mbus"
 required-features = ["process"]
 
 [dependencies]
+# These build for wasm32: keep the others optional.
 wyrm-core.workspace = true
-wyrm-link-sdk.workspace = true
-tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
-# Serial lines; no libudev (as links/modbus).
-tokio-serial = { version = "5.4", default-features = false }
+wyrm-driver-api.workspace = true
+wyrm-link-io = { workspace = true, features = ["serial"] }
+tokio = { workspace = true, features = ["sync", "io-util"] }
 tracing.workspace = true
 thiserror.workspace = true
+wyrm-link-sdk = { workspace = true, optional = true }
+# The far end of a serial line of the simulator; no libudev (as links/modbus).
+tokio-serial = { version = "5.4", default-features = false, optional = true }
+serialport = { version = "4.10", default-features = false, optional = true }
 clap = { workspace = true, optional = true }
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+wyrm-link-guest = { workspace = true, optional = true }
+
 [dev-dependencies]
-wyrm-link-mbus = { path = ".", features = ["sim"] }
-wyrm-link-sdk = { workspace = true, features = ["harness"] }
+wyrm-link-mbus = { path = ".", features = ["sim", "process"] }
+wyrm-link-sdk = { workspace = true, features = ["harness", "package"] }
+wyrm-link-io = { workspace = true, features = ["stand-in"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+# the driver as a component (ADR 0086)
+wyrm-link-wasm.workspace = true
+wyrm-link-portable.workspace = true
+wyrm-wasm-host.workspace = true
+wit-component.workspace = true
+wyrm-link-api.workspace = true
+serialport = { version = "4.10", default-features = false }
+# `examples/mbus_forms.rs`, the bench of ADR 0086
+wyrm-bench.workspace = true
+wyrm-malloc.workspace = true
+wyrm-wasm-cache.workspace = true
+ed25519-dalek.workspace = true
+rcgen.workspace = true
+zenoh = { workspace = true, features = ["transport_tls"] }
 
 # The package (ADR 0021): `wyr link pack`.
 [package.metadata.wyrm-link]
@@ -46,6 +78,13 @@ bin = "wyrm-link-mbus"
 features = ["process"]
 # what it needs of the host beyond its own directory (ADR 0085)
 host = { serial_ports = true }
+
+# its component (ADR 0086): serial lines; a TCP gateway needs the process
+[package.metadata.wyrm-link.wasm]
+name = "mbus-wasm"
+description = "Wired M-Bus meters (EN 13757) on a serial line: primary and secondary addressing, scans, register books"
+default-features = false
+capabilities = { serial = 1 }
 
 [lints]
 workspace = true

@@ -2672,6 +2672,92 @@ async fn a_link_goes_from_process_to_component_and_back() {
     env.stop().await;
 }
 
+/// ADR 0086, step 4: the same for a driver on a serial line. The port that a person entered goes with
+/// the link, and the component opens that one alone. No such device is here: each form says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_serial_link_goes_from_process_to_component_and_back() {
+    let Some(component) = component_with("wyrm-link-mbus", &["--no-default-features"]) else {
+        eprintln!("SKIP a_serial_link_goes_from_process: no wasm32-unknown-unknown target");
+        return;
+    };
+    let map = |kv: &[(&str, Value)]| {
+        let own = |(k, v): &(&str, Value)| ((*k).to_owned(), v.clone());
+        Value::Map(kv.iter().map(own).collect())
+    };
+    let env = Env::start("useserial", "").await;
+    let c = env.client().await.with_timeout(Duration::from_secs(60));
+    // a component that imports serial ports must ask for them
+    let wasm = |serial: Option<u32>| {
+        let caps = wyrm_link_sdk::package::Capabilities {
+            serial,
+            ..Default::default()
+        };
+        echo_app_zip_of_world("mbus-wasm", "1.0.0", &component, caps, "wyrm:driver@0.1.0")
+    };
+    let (ok, msg) = install_zip(&c, "other", wasm(None)).await;
+    assert!(!ok && msg.contains("serial"), "{msg}");
+    let (ok, msg) = install_zip_with(&c, "other", wasm(Some(1)), false).await;
+    let port = "may open the serial port that a person enters in port of rs485_connection";
+    let asks = "asks for: 1 serial port; each connection ";
+    assert!(!ok && msg.contains(asks) && msg.contains(port), "{msg}");
+    let (ok, msg) = install_zip(&c, "other", wasm(Some(1))).await;
+    assert!(ok, "{msg}");
+    assert!(msg.contains(port), "{msg}");
+    let other = format!("wy/{SITE}/sys/links/other");
+    c.invoke_one(&other, "remove", map(&[])).await.unwrap();
+
+    let zip = driver_package_with("mbus", "1.0.0", "M-Bus as a process", "mbus", None);
+    let (ok, msg) = install_zip(&c, "m1", zip).await;
+    assert!(ok, "{msg}");
+    let root = format!("wy/{SITE}/downstream/m1");
+    let conn = map(&[
+        ("name", "c1".into()),
+        ("port", "/dev/ttyUSB987".into()),
+        ("timeout_ms", Value::UInt(777)),
+    ]);
+    eventually("add a connection", 40, || async {
+        let r = c.invoke_one(&root, "add_serial_connection", conn.clone());
+        r.await.inspect_err(|e| eprintln!("{e}")).ok()
+    })
+    .await;
+    let error = format!("{root}/c1/error");
+    let says = |what: &'static str| {
+        let (c, error) = (&c, &error);
+        async move {
+            eventually(what, 40, || async {
+                let v = last_val(c, error).await?;
+                matches!(&v, Value::Str(s) if s.contains("ttyUSB987") && !s.contains("grant"))
+                    .then_some(())
+            })
+            .await
+        }
+    };
+    says("the process tries the port").await;
+    let was = env.ctl.registry().links["m1"].clone();
+    let node = format!("wy/{SITE}/sys/links/m1");
+    let to = |p: &str, accept: bool| map(&[("package", p.into()), ("accept", Value::Bool(accept))]);
+    let r = invoke_rebuilt(&env, &node, "use_package", to("mbus-wasm", true)).await;
+    r.unwrap();
+    let now = env.ctl.registry().links["m1"].clone();
+    assert_eq!(
+        (now.driver.as_str(), now.mode),
+        ("pkg:mbus-wasm", wyrm_admin::Mode::Embedded)
+    );
+    assert_eq!(now.grants, was.grants);
+    says("the component has the port of the person and tries it").await;
+
+    let e = c.invoke_one(&node, "use_package", to("mbus", false)).await;
+    assert!(e.unwrap_err().to_string().contains("asks for"));
+    let r = invoke_rebuilt(&env, &node, "use_package", to("mbus", true)).await;
+    r.unwrap();
+    let back = env.ctl.registry().links["m1"].clone();
+    assert_eq!(back.driver, "pkg:mbus");
+    let params: Value = wyrm_core::codec::from_slice(&back.params).unwrap();
+    assert_eq!(params, map(&[]));
+    says("the process tries the port again").await;
+    env.stop().await;
+}
+
 /// ADR 0086: an update that changes nothing but the default of an address asks.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_update_with_other_default_addresses_asks() {

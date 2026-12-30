@@ -50,6 +50,7 @@ fn link_reach(mut node: NodeMeta, def: &LinkDef) -> NodeMeta {
         drivers: &[def.driver.as_str()],
         // an address of a connection is shown on the connection, also of one added later
         typed: &|_, _| Typed::Nothing,
+        ports: &|_| false,
     };
     match ParamsReach::of(def, known) {
         Ok(r) => {

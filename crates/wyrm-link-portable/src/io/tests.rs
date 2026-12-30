@@ -693,22 +693,10 @@ fn settings_out_of_range_are_refused() {
 }
 
 #[test]
-fn a_link_that_leaves_the_rule_is_not_followed() {
-    let to = |p: &'static str| move |_: &Path| Ok(PathBuf::from(p));
-    let by_id = "/dev/serial/by-id/usb-x";
+fn the_system_opens_serial_devices_only() {
+    let opener = SerialOpener::default();
     assert_eq!(
-        device_of(by_id, to("/dev/ttyUSB0")).unwrap(),
-        "/dev/ttyUSB0"
-    );
-    for out in ["/dev/sda", "/etc/shadow", "/dev/tty1", "/dev/pts/1"] {
-        assert_eq!(
-            status(device_of(by_id, to(out))),
-            Status::PermissionDenied,
-            "{out}"
-        );
-    }
-    assert_eq!(
-        status(device_of("/etc/shadow", to("/dev/ttyUSB0"))),
+        status(opener.open("/dev/null", &fast())),
         Status::PermissionDenied
     );
 }
@@ -814,4 +802,199 @@ fn the_wait_for_an_echo_is_of_that_echo() {
     assert!(r.take_in(b"ab", now));
     r.rest_missing(r.part());
     assert_eq!(r.buf, b"aab");
+}
+
+// ---------- the port of a driver component ----------
+
+use super::direct::{DirectPort, Take};
+
+fn direct(s: &SerialSettings) -> (DirectPort, TTYPort) {
+    let (mut far, opener) = pty();
+    SerialPort::set_timeout(&mut far, Duration::from_secs(3)).unwrap();
+    let port = DirectPort::open(&opener, "/dev/ttyUSB0", s, &mut |_| false).unwrap();
+    (port, far)
+}
+
+/// Bytes, waiting as the host does.
+fn taken(p: &mut DirectPort, max: u32, gap_us: u32) -> Vec<u8> {
+    let end = Instant::now() + Duration::from_secs(3);
+    loop {
+        match p.take(max, gap_us).unwrap() {
+            Take::Bytes(b) => return b,
+            Take::Wait { at_most, .. } => {
+                assert!(Instant::now() < end, "nothing came");
+                let step = Duration::from_millis(5);
+                std::thread::sleep(at_most.unwrap_or(step).min(step));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_direct_port_gives_what_came() {
+    let (mut p, mut far) = direct(&fast());
+    let nothing = Take::Wait {
+        begun: false,
+        at_most: None,
+    };
+    assert_eq!(p.take(100, 0).unwrap(), nothing);
+    far.write_all(b"abc").unwrap();
+    // at most `max`, the rest stays; with a gap a frame is whole
+    assert_eq!(taken(&mut p, 2, 0), b"ab");
+    assert!(p.holds() || p.take(100, 0).unwrap() == Take::Bytes(b"c".to_vec()));
+    p.clear(true, false).unwrap();
+    far.write_all(b"def").unwrap();
+    assert_eq!(taken(&mut p, 100, 50_000), b"def");
+    assert!(p.take(1, MAX_LINE_US + 1).is_err());
+    drop(far);
+    let end = Instant::now() + Duration::from_secs(3);
+    let gone = loop {
+        match p.take(10, 0) {
+            Err(e) => break e,
+            Ok(got) => assert_eq!(got, nothing),
+        }
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(gone.status, Status::Disconnected);
+}
+
+/// Every wait of the port is the caller's, so its `false` (a cut) ends the operation: before a
+/// frame, at a device that takes nothing more, and at one that somebody else has.
+#[test]
+fn a_cut_ends_each_wait_of_a_direct_port() {
+    let quiet = SerialSettings {
+        quiet_us: MAX_LINE_US,
+        ..fast()
+    };
+    let (mut p, mut far) = direct(&quiet);
+    far.write_all(b"noise").unwrap();
+    taken(&mut p, 100, 0);
+    let long = || Instant::now() + Duration::from_secs(600);
+    let begun = Instant::now();
+    let mut asked = 0;
+    let cut = p.write(b"x", long(), &mut |_| {
+        asked += 1;
+        false
+    });
+    assert!(cut.is_err() && asked == 1, "{cut:?} {asked}");
+    // nobody reads the far end: the kernel's buffer is full at some point
+    let (mut p, _far) = direct(&fast());
+    let mut asked = 0;
+    let cut = p.write(&vec![0; MAX_SERIAL_BYTES], long(), &mut |_| {
+        asked += 1;
+        asked < 3
+    });
+    assert!(cut.is_err() && asked == 3, "{cut:?} {asked}");
+    let end = Instant::now() + Duration::from_millis(100);
+    let late = p.write(&vec![0; MAX_SERIAL_BYTES], end, &mut |_| true);
+    assert_eq!(status(late), Status::Timeout);
+    let more = p.write(&vec![0; MAX_SERIAL_BYTES + 1], end, &mut |_| true);
+    assert_eq!(status(more), Status::InvalidParameter);
+    let busy = SerialOpener::new(|_, _| Err(err(Status::Busy, "/dev/ttyUSB0: taken")));
+    let mut asked = 0;
+    let e = DirectPort::open(&busy, "/dev/ttyUSB0", &fast(), &mut |_| {
+        asked += 1;
+        asked < 3
+    })
+    .map(|_| ())
+    .unwrap_err();
+    assert_eq!((e.status, asked), (Status::Busy, 3));
+    // what the component is told has no path
+    assert!(!super::direct::refusal(e.status).msg.contains("/dev/"));
+    assert!(begun.elapsed() < Duration::from_secs(10));
+}
+
+/// A device that takes nothing, with an error or without one, is asked again after a pause, and a
+/// cut ends it.
+#[test]
+fn a_write_that_takes_nothing_pauses() {
+    let long = Instant::now() + Duration::from_secs(600);
+    for full in [
+        || Ok(0),
+        || Err(std::io::Error::from(std::io::ErrorKind::TimedOut)),
+    ] {
+        // (writes, pauses); after two pauses there is room for one byte at a time
+        let write = |n: &mut (u32, u32), part: &[u8], _: Duration| {
+            assert!(!part.is_empty());
+            n.0 += 1;
+            match n.1 < 2 {
+                true => full(),
+                false => Ok(1),
+            }
+        };
+        let pause = |goes_on: u32| {
+            move |n: &mut (u32, u32)| {
+                n.1 += 1;
+                n.1 <= goes_on
+            }
+        };
+        let mut n = (0, 0);
+        super::direct::put_all(&mut n, b"abc", long, write, pause(9)).unwrap();
+        assert_eq!(n, (5, 2));
+        let mut n = (0, 0);
+        let cut = super::direct::put_all(&mut n, b"abc", long, write, pause(0));
+        assert_eq!((status(cut), n), (Status::Timeout, (1, 1)));
+    }
+}
+
+/// An echo longer than what the caller takes at a time is awaited whole.
+#[test]
+fn a_direct_port_drops_an_echo_longer_than_one_read() {
+    let mut s = fast();
+    s.rs485 = Some(Rs485 {
+        echo: true,
+        ..Rs485::default()
+    });
+    let (mut p, mut far) = direct(&s);
+    let (written, after) = std::sync::mpsc::channel::<()>();
+    // the write ends once the far end has read it, and only then the echo comes
+    let far = std::thread::spawn(move || {
+        let mut buf = [0u8; 60];
+        far.read_exact(&mut buf).unwrap();
+        after.recv().unwrap();
+        far.write_all(&buf).unwrap();
+        far.write_all(b"answer").unwrap();
+        far
+    });
+    let data: Vec<u8> = (0..60).collect();
+    let end = Instant::now() + Duration::from_secs(5);
+    p.write(&data, end, &mut |d| {
+        std::thread::sleep(d);
+        true
+    })
+    .unwrap();
+    written.send(()).unwrap();
+    assert_eq!(taken(&mut p, 10, 50_000), b"answer");
+    drop(far.join().unwrap());
+}
+
+/// The echo of a write that is longer than the kernel's buffer is taken in while it is sent, and
+/// none of it is an answer.
+#[test]
+fn a_direct_port_drops_the_echo_of_a_long_write() {
+    let mut s = fast();
+    s.rs485 = Some(Rs485 {
+        echo: true,
+        ..Rs485::default()
+    });
+    let (mut p, mut far) = direct(&s);
+    let far = std::thread::spawn(move || {
+        let mut buf = [0u8; 256];
+        for _ in 0..40 {
+            far.read_exact(&mut buf).unwrap();
+            far.write_all(&buf).unwrap();
+        }
+        far.write_all(b"answer").unwrap();
+        far
+    });
+    let data: Vec<u8> = (0..40 * 256u32).map(|i| (i % 251) as u8).collect();
+    let end = Instant::now() + Duration::from_secs(10);
+    p.write(&data, end, &mut |d| {
+        std::thread::sleep(d);
+        true
+    })
+    .unwrap();
+    assert_eq!(taken(&mut p, 100, 50_000), b"answer");
+    drop(far.join().unwrap());
 }

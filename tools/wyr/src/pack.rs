@@ -185,10 +185,14 @@ struct Meta {
 struct WasmMeta {
     /// Its package name (default: the crate's).
     name: Option<String>,
+    /// Default: that of the package.
+    description: Option<String>,
     /// `false`: the default features of the crate are its native form, so a component is built
     /// with `--no-default-features`.
     #[serde(default = "yes")]
     default_features: bool,
+    /// Those of the component; the process of a driver has none.
+    capabilities: Option<Capabilities>,
 }
 
 fn yes() -> bool {
@@ -294,7 +298,9 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<PackageForm>) -> Result<Plan, 
         PackageForm::Wasm => {
             let own = meta.wasm.unwrap_or(WasmMeta {
                 name: None,
+                description: None,
                 default_features: true,
+                capabilities: None,
             });
             let name = own.name.unwrap_or(name);
             let lib = p
@@ -315,14 +321,14 @@ pub(crate) fn plan(p: &CargoPackage, kind: Option<PackageForm>) -> Result<Plan, 
                 entry: Some(format!("{name}.wasm")),
                 name,
                 version: p.version.clone(),
-                description,
+                description: own.description.unwrap_or(description),
                 wyrm_link: wyrm_link_sdk::LINK_PROTOCOL,
                 kind: PackageForm::Wasm,
                 entries: BTreeMap::new(),
                 args: Vec::new(),
                 requester: meta.requester,
                 world: Some(PackageWorld::App),
-                capabilities: meta.capabilities,
+                capabilities: own.capabilities.or(meta.capabilities),
             };
             // before a long build
             manifest.check().map_err(|e| format!("{}: {e}", p.name))?;
@@ -982,7 +988,8 @@ pub(crate) mod tests {
             serde_json::json!({ "wyrm-link": {
                 "name": "acme", "features": ["process"], "wasm": wasm } })
         };
-        let own = serde_json::json!({ "name": "acme-wasm", "default-features": false });
+        let own = serde_json::json!({
+            "name": "acme-wasm", "default-features": false, "capabilities": { "serial": 1 } });
         let p = app_pkg(meta(own));
         let wasm = plan(&p, Some(PackageForm::Wasm)).unwrap();
         assert_eq!(wasm.artifact, Artifact::Component("wyrm_link_acme".into()));
@@ -990,10 +997,13 @@ pub(crate) mod tests {
         assert_eq!(wasm.manifest.entry.as_deref(), Some("acme-wasm.wasm"));
         assert_eq!(wasm.features, ["wasm"]);
         assert!(wasm.no_default_features);
+        let ports = |p: &Plan| p.manifest.capabilities.as_ref().map(|c| c.serial());
+        assert_eq!(ports(&wasm), Some(1));
         // the process form is as it was
         let proc = plan(&p, None).unwrap();
         assert_eq!(proc.manifest.name, "acme");
         assert_eq!(proc.features, ["process"]);
+        assert_eq!(ports(&proc), None);
         assert!(!proc.no_default_features);
         // the default is the crate's own name and features
         let p = app_pkg(meta(serde_json::json!({})));

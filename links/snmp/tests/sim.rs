@@ -66,6 +66,8 @@ impl Form for Component {
             memory_mb: 16,
             call_ms: 2000,
             net: NetPolicy::parse(&net.join(",")).expect("net"),
+            serial: Default::default(),
+            opener: Default::default(),
             tree,
         })
     }

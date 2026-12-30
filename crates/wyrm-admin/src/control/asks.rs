@@ -10,8 +10,9 @@ use serde_json::{json, Value as Json};
 use tokio::sync::mpsc::UnboundedReceiver;
 use wyrm_link_sdk::TestHarness;
 
-/// It runs every component. `host` of a connection is an address, but for the package `cold`, whose
-/// component is not loaded. The marks of a component are at its end, after `marks:`.
+/// It runs every component. `host` of a connection is an address and `port` a serial port, but for
+/// the packages `cold` and `cold-ports`, whose component is not loaded. The marks of a component are
+/// at its end, after `marks:`; those of a serial port begin with `/`.
 struct Components;
 
 struct Runs;
@@ -54,17 +55,33 @@ impl EmbeddedHost for Components {
             },
             _ => None,
         };
+        let port = |c: &Value| match c {
+            Value::Map(c) => match c.get("port") {
+                Some(Value::Str(p)) => Some(p.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
         match name {
-            "cold" => Typed::Unknown,
-            _ => Typed::Known(all.values().filter_map(host).collect()),
+            "cold" | "cold-ports" => Typed::Unknown,
+            _ => Typed::Known(Reach {
+                net: all.values().filter_map(host).collect(),
+                serial: all.values().filter_map(port).collect(),
+            }),
         }
     }
-    fn marked_params(&self, _: &str, bytes: &[u8]) -> Result<Vec<String>, LinkError> {
+    fn marked_params(&self, _: &str, bytes: &[u8]) -> Result<Reach, LinkError> {
         let text = String::from_utf8_lossy(bytes);
         match text.rsplit_once("marks:").map(|(_, m)| m) {
             Some("unread") => Err(LinkError::internal("it does not describe itself")),
-            Some(m) => Ok(m.split(' ').map(str::to_owned).collect()),
-            None => Ok(Vec::new()),
+            Some(m) => {
+                let (ports, hosts): (Vec<_>, _) = m.split(' ').partition(|n| n.starts_with('/'));
+                Ok(Reach {
+                    net: hosts.into_iter().map(str::to_owned).collect(),
+                    serial: ports.iter().map(|p| p[1..].to_owned()).collect(),
+                })
+            }
+            None => Ok(Reach::default()),
         }
     }
 }
@@ -524,6 +541,14 @@ async fn a_driver_by_the_name_of_its_package() {
     let here = Here::new("asks-driver");
     here.package(&relay(2));
     here.package(&probe("1.0.0", "host"));
+    here.package(&meter("1.0.0", 1, "/port"));
+    here.package(&zip(
+        "cold-meter",
+        "1.0.0",
+        PackageKind::Wasm,
+        json!({ "capabilities": { "serial": 1 } }),
+        "marks:unread",
+    ));
     let host = json!({ "host": { "serial_ports": true, "listen": true } });
     let mut project = here.package(&zip("modbus", "1.0.0", PackageKind::Process, host, ""));
     project.official = true;
@@ -548,6 +573,22 @@ async fn a_driver_by_the_name_of_its_package() {
             "pkg:probe",
             map(&[]),
             vec!["it may send to the address that a person enters in host"],
+        ),
+        // a component with serial ports
+        (
+            "s",
+            "pkg:meter",
+            map(&[]),
+            vec![
+                "1 serial port",
+                "each connection may open the serial port that a person enters in port",
+            ],
+        ),
+        (
+            "c",
+            "pkg:cold-meter",
+            map(&[]),
+            vec!["1 serial port", UNREAD, PORT_UNREAD],
         ),
         // a driver that this build does not have, on its package from the project
         (
@@ -594,6 +635,12 @@ async fn a_driver_by_the_name_of_its_package() {
     assert_eq!(decode_params(&links["r"].params), zip.link_params());
     let zip = packages::unpack(&probe("1.0.0", "host"), &b.ctl.packages_root(), "zip", 1).unwrap();
     assert_eq!(decode_params(&links["p"].params), zip.link_params());
+    // a port is in the hands of a person: the list is there and empty
+    let zip = meter("1.0.0", 1, "/port");
+    let zip = packages::unpack(&zip, &b.ctl.packages_root(), "zip", 1).unwrap();
+    let params = decode_params(&links["s"].params);
+    assert_eq!(params, zip.link_params());
+    assert!(matches!(&params, Value::Map(m) if m["serial"] == Value::from("")));
     let m = links["m"].host.clone().unwrap();
     assert!(m.serial_ports && m.listen);
 
@@ -772,6 +819,7 @@ fn a_component_in_a_place_that_had_none_is_other_code() {
         let known = params_reach::Known {
             drivers: &["wasm"],
             typed: &|_, _| Typed::Nothing,
+            ports: &|_| false,
         };
         params_reach::ParamsReach::of(&def, known).unwrap()
     };
@@ -1092,6 +1140,218 @@ async fn the_other_form_of_a_driver_and_of_an_app() {
     }
 }
 
+/// `meter`, a driver component that asks for `serial` ports.
+fn meter(version: &str, serial: u32, marks: &str) -> Vec<u8> {
+    let more = json!({ "capabilities": { "serial": serial } });
+    let marks = format!("marks:{marks}");
+    zip("meter", version, PackageKind::Wasm, more, &marks)
+}
+
+const PORT_UNREAD: &str = "which params of a connection hold a serial port it may open is not \
+                           known: it does not describe itself";
+
+/// The serial ports of a driver component (ADR 0086, step 4): how many, and the params that name
+/// them. The same marks are no news, another one is, and so is a larger count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_serial_ports_of_a_component_installed_updated_and_rolled_back() {
+    let port = "each connection may open the serial port that a person enters in port";
+    for (n, (marks, asks)) in [
+        ("/port", &["1 serial port", port][..]),
+        ("unread", &["1 serial port", UNREAD, PORT_UNREAD]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let b = Here::new(&format!("asks-ports-new-{n}")).start().await;
+        let new = as_link("m", meter("1.0.0", 1, marks));
+        assert_eq!(
+            b.asks("links", "install_zip", new).await,
+            installs("meter 1.0.0", asks)
+        );
+    }
+    let line = "each connection may open the serial port that a person enters in line";
+    for (n, (serial, marks, asks)) in [
+        (1, "/port /line", &[line][..]),
+        (2, "/port", &["2 serial ports"]),
+        (1, "unread", &[PORT_UNREAD, UNREAD]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let here = Here::new(&format!("asks-ports-{n}"));
+        let p = here.package(&meter("1.0.0", 1, "/port"));
+        here.link("m", &p, &map(&[]), Vec::new());
+        let b = here.start().await;
+        let new = as_link("m", meter("2.0.0", serial, marks));
+        assert_eq!(
+            b.asks("links", "install_zip", new).await,
+            updates("meter 2.0.0", asks)
+        );
+    }
+
+    let here = Here::new("asks-ports-back");
+    let kept = here.package(&meter("1.0.0", 1, "/line"));
+    let mut p = here.package(&meter("2.0.0", 1, "/port"));
+    p.previous = Some(Box::new(PreviousDef {
+        def: kept,
+        keep_until: u64::MAX,
+        replaced: 1,
+        changes_state: false,
+        points: Vec::new(),
+    }));
+    here.ctl.apply(Op::PutPackage(p.clone())).unwrap();
+    here.link("m", &p, &map(&[]), Vec::new());
+    let b = here.start().await;
+    assert_eq!(
+        b.asks("packages/meter", "rollback", map(&[])).await,
+        rolls_back("meter 1.0.0", line)
+    );
+}
+
+/// The serial ports in the connections of a driver component: by themselves when the component here
+/// tells them, else by the name of the connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_serial_ports_in_the_connections_of_a_backup() {
+    let here = Here::new("asks-port-connections");
+    let params = |port: &str| map(&[("connections", map(&[("a", map(&[("port", port.into())]))]))]);
+    for name in ["meter", "cold-ports"] {
+        let more = json!({ "capabilities": { "serial": 1 } });
+        let p = here.package(&zip(name, "1.0.0", PackageKind::Wasm, more, ""));
+        here.link(name, &p, &params("/dev/ttyUSB0"), Vec::new());
+    }
+    let b = here.start().await;
+    let links = ["meter", "cold-ports"].map(|id| b.link_backup(id));
+    let broker = b.backup(&[SectionName::Control]).await;
+    for id in ["meter", "cold-ports"] {
+        let (id, mode) = (id.to_owned(), Mode::Embedded);
+        let params = encode_params(&params("/dev/ttyS1")).unwrap();
+        b.ctl.apply(Op::Update { id, mode, params }).unwrap();
+    }
+    let untold = [
+        "network: the addresses that its connections name, which are not listed here: a",
+        "serial ports: those that its connections name, which are not listed here: a",
+    ];
+    let [meter, cold] = links;
+    assert_eq!(
+        b.asks("links", "install_backup", meter).await,
+        restores_link("meter", &["serial port /dev/ttyUSB0"])
+    );
+    assert_eq!(
+        b.asks("links", "install_backup", cold).await,
+        restores_link("cold-ports", &untold)
+    );
+    let replace = restore(&broker, "replace", &[SectionName::Control]);
+    assert_eq!(
+        b.asks("backups", "restore_apply", replace).await,
+        restores_broker(&[
+            &format!("link cold-ports: {}", untold[0]),
+            &format!("link cold-ports: {}", untold[1]),
+            "link meter: serial port /dev/ttyUSB0",
+        ])
+    );
+}
+
+/// The package comes with the backup in other bytes: nobody here can tell what its connections
+/// name. Of serial ports it is said for the package whose manifest asks for some.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_serial_ports_of_a_component_that_comes_with_a_backup() {
+    let here = Here::new("asks-port-package");
+    let p = here.package(&meter("1.0.0", 1, "/port"));
+    let conn = map(&[("a", map(&[("port", "/dev/ttyUSB0".into())]))]);
+    here.link("m", &p, &map(&[("connections", conn.clone())]), Vec::new());
+    let p = here.package(&probe("1.0.0", "host"));
+    here.link("p", &p, &map(&[("connections", conn)]), Vec::new());
+    let b = here.start().await;
+    let all = [SectionName::Control, SectionName::Packages];
+    let [link, without] = ["m", "p"].map(|id| b.link_backup(id));
+    let broker = b.backup(&all).await;
+    for (id, package) in [("m", "meter"), ("p", "probe")] {
+        b.ctl.apply(Op::Remove(id.into())).unwrap();
+        b.ctl.apply(Op::RemovePackage(package.into())).unwrap();
+        std::fs::remove_dir_all(b.ctl.packages_root().join(package)).unwrap();
+    }
+    let own =
+        "package meter: 1 serial port; package meter: each connection may open the serial port \
+               that a person enters in port; ";
+    let ports = "serial ports: those that its connections name, which are not listed here: a";
+    let said = b.asks("links", "install_backup", link).await;
+    assert!(said.contains(own), "{said}");
+    assert!(said.contains(ports), "{said}");
+    let said = b.asks("links", "install_backup", without).await;
+    assert!(said.contains("network: the addresses"), "{said}");
+    assert!(!said.contains("serial"), "{said}");
+    let replace = restore(&broker, "replace", &all);
+    let said = b.asks("backups", "restore_apply", replace).await;
+    assert!(said.contains(own), "{said}");
+    assert!(said.contains(&format!("link m: {ports}")), "{said}");
+    assert!(said.contains("link p: network: the addresses"), "{said}");
+    assert!(!said.contains("link p: serial"), "{said}");
+}
+
+/// The same package, whose component does not describe itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_unknown_serial_ports_of_a_package_in_a_backup() {
+    let here = Here::new("asks-port-unread");
+    here.package(&meter("1.0.0", 1, "unread"));
+    let b = here.start().await;
+    let packages = [SectionName::Packages];
+    let broker = b.backup(&packages).await;
+    b.ctl.apply(Op::RemovePackage("meter".into())).unwrap();
+    std::fs::remove_dir_all(b.ctl.packages_root().join("meter")).unwrap();
+    let said = b
+        .asks(
+            "backups",
+            "restore_apply",
+            restore(&broker, "replace", &packages),
+        )
+        .await;
+    let asks = ["1 serial port", UNREAD, PORT_UNREAD].map(|a| format!("package meter: {a}"));
+    let asks: Vec<&str> = asks.iter().map(String::as_str).collect();
+    assert_eq!(said, restores_broker(&asks));
+}
+
+/// `use_package` for a driver with serial ports: the component has those that a person entered, the
+/// process has all of the host.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_other_form_of_a_driver_with_serial_ports() {
+    let here = Here::new("asks-port-forms");
+    let process = json!({ "host": { "serial_ports": true } });
+    let component = json!({ "capabilities": { "serial": 1 } });
+    let mut process = here.package(&zip("mbus", "1.0.0", PackageKind::Process, process, ""));
+    let component = here.package(&zip(
+        "mbus-wasm",
+        "1.0.0",
+        PackageKind::Wasm,
+        component,
+        "marks:/port",
+    ));
+    // also from the project, whose packages get their host with nobody asked elsewhere
+    process.official = true;
+    here.ctl.apply(Op::PutPackage(process.clone())).unwrap();
+    let params = map(&[("serial", "bus=/dev/ttyUSB0".into())]);
+    here.link("component", &component, &params, Vec::new());
+    here.link("process", &process, &map(&[]), Vec::new());
+    let b = here.start().await;
+    let to = |p: &str| map(&[("package", p.into())]);
+    assert_eq!(
+        b.asks("links/component", "use_package", to("mbus")).await,
+        moves(
+            "mbus",
+            &[
+                "serial ports of this host",
+                "the network of this host: as a process the link has no net list. It may send to \
+                 any address, also to those that came with an import",
+            ]
+        )
+    );
+    let port = "each connection may open the serial port that a person enters in port";
+    assert_eq!(
+        b.asks("links/process", "use_package", to("mbus-wasm"))
+            .await,
+        moves("mbus-wasm", &["1 serial port", port])
+    );
+}
+
 /// Who accepts what a move names gets the link on the other form; marks that nobody can read are
 /// named too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1099,9 +1359,12 @@ async fn a_move_goes_on_when_it_is_accepted() {
     let (component, process) = (PackageKind::Wasm, PackageKind::Process);
     let caps = json!({ "capabilities": { "serial": 1 } });
     let host = "it may send to the address that a person enters in host";
-    for (n, (marks, ask)) in [("marks:host", host), ("marks:unread", UNREAD)]
-        .into_iter()
-        .enumerate()
+    for (n, (marks, asks)) in [
+        ("marks:host", &["1 serial port", host][..]),
+        ("marks:unread", &["1 serial port", UNREAD, PORT_UNREAD]),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let here = Here::new(&format!("asks-move-{n}"));
         let p = here.package(&zip("snmp", "1.0.0", process, json!({ "host": {} }), ""));
@@ -1111,7 +1374,7 @@ async fn a_move_goes_on_when_it_is_accepted() {
         let to = |accept: bool| map(&[("package", "snmp-wasm".into()), ("accept", accept.into())]);
         assert_eq!(
             b.asks("links/s", "use_package", to(false)).await,
-            moves("snmp-wasm", &["1 serial port", ask])
+            moves("snmp-wasm", asks)
         );
         b.act("links/s", "use_package", to(true)).await.unwrap();
         assert_eq!(b.ctl.registry().links["s"].driver, "pkg:snmp-wasm");

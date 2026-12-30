@@ -1,6 +1,6 @@
 [package]
 name = "wyrm-link-io"
-description = "WYRM link I/O: the clock, timers, tasks and datagrams a driver uses in place of tokio, native (tokio itself) and in a WebAssembly component (ADR 0086)"
+description = "WYRM link I/O: the clock, timers, tasks, datagrams and serial port a driver uses in place of tokio, native (tokio itself) and in a WebAssembly component (ADR 0086)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,15 +8,26 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+# `SerialPort`: a driver without one does not build the library of the ports.
+serial = ["dep:tokio-serial", "dep:tokio", "dep:wyrm-link-api"]
+# Pseudo-terminals in place of devices: for the dev-dependencies of a link, never for a product.
+stand-in = ["serial"]
+
 [dependencies]
 wyrm-core.workspace = true
+wyrm-link-api = { workspace = true, optional = true }
+# its stream traits, which need no feature and build for wasm32
+tokio = { workspace = true, optional = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { workspace = true, features = ["rt", "time", "net"] }
 wyrm-core = { workspace = true, features = ["rand"] }
+# no libudev (as links/modbus)
+tokio-serial = { version = "5.4", default-features = false, optional = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "io-util"] }
 
 [lints]
 workspace = true

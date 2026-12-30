@@ -89,6 +89,8 @@ pub fn built(test: &str) -> bool {
             ("udp", "udp"),
             ("later", "later"),
             ("kind", "kind"),
+            ("serial", "serial"),
+            ("serial_later", "serial_later"),
             ("fickle", "fickle"),
             ("wild", "wild"),
             ("slow", "slow"),
@@ -141,6 +143,8 @@ pub fn config(component: &str, tree: Tree) -> DriverConfig {
         memory_mb: 16,
         call_ms: 300,
         net: Default::default(),
+        serial: Default::default(),
+        opener: Default::default(),
         tree,
     }
 }

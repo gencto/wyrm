@@ -9,7 +9,7 @@
 //! - [`env`]: what one link has of its component: the compiled code, the driver's constants, and
 //!   the *config instance* that checks params (`check`, `convert`).
 //! - [`conn`]: the instance of one connection, on an OS thread of its own.
-//! - [`net`]: its sockets, and what they may reach.
+//! - [`net`]: its sockets and its serial port, and what they may reach.
 //!
 //! # No call of a component on an async worker
 //! A call may take `call_ms`, and as many as there are workers would stop the broker. A
@@ -29,15 +29,17 @@
 
 pub mod conn;
 pub mod env;
-mod net;
+pub mod net;
 pub mod shim;
 
-use env::Env;
+use env::{Env, LinkReach};
 use shim::Lease;
 use std::sync::Arc;
 use std::time::Duration;
 use wyrm_core::decode::Record;
 use wyrm_core::{hex, Value};
+use wyrm_link_api::serial::SerialPorts;
+use wyrm_link_portable::io::SerialOpener;
 use wyrm_link_sdk::driver::{DynFramework, Tree};
 use wyrm_link_sdk::{Caller, FromParams, Link, LinkCtx, LinkError, ReplySink, Result};
 use wyrm_wasm_host::{FrameworkWorld, Limits, NetPolicy};
@@ -66,6 +68,12 @@ pub struct DriverConfig {
     /// Where the driver may send datagrams beside the addresses typed in its connections: a
     /// special address, a broadcast and a local port need an entry (ADR 0086).
     pub net: NetPolicy,
+    /// Serial ports that a connection may name though nobody entered them in it: that of an
+    /// import. The names in the list say nothing here.
+    pub serial: SerialPorts,
+    /// How a port is opened. Another one than the system's comes from Rust code only (a test with
+    /// a pseudo-terminal).
+    pub opener: SerialOpener,
     pub tree: Tree,
 }
 
@@ -99,11 +107,13 @@ impl FromParams for DriverConfig {
         let component = r.opt::<String>("component").map_err(bad)?.ok_or_else(|| {
             LinkError::invalid_parameter("params.component: the driver's package")
         })?;
-        // A TCP entry and `serial` open nothing yet: the host gives a driver neither (ADR 0086).
+        // A TCP entry opens nothing yet: the host gives a driver none (ADR 0086).
         let net = r.opt::<String>("net").map_err(bad)?.unwrap_or_default();
         let net = NetPolicy::parse(&net)
             .map_err(|e| LinkError::invalid_parameter(format!("params.net: {e}")))?;
-        r.opt::<String>("serial").map_err(bad)?;
+        let serial = r.opt::<String>("serial").map_err(bad)?.unwrap_or_default();
+        let serial = SerialPorts::parse(&serial)
+            .map_err(|e| LinkError::invalid_parameter(format!("params.serial: {e}")))?;
         let memory_mb = bounded(&mut r, "memory_mb", DEFAULT_MEMORY_MB, 1..=MAX_MEMORY_MB)?;
         let call_ms = bounded(&mut r, "call_ms", DEFAULT_CALL_MS, CALL_MS)?;
         Ok(Self {
@@ -111,6 +121,8 @@ impl FromParams for DriverConfig {
             memory_mb,
             call_ms,
             net,
+            serial,
+            opener: SerialOpener::default(),
             tree: Tree(Value::Map(r.rest())),
         })
     }
@@ -133,7 +145,12 @@ impl DriverConfig {
             .load::<FrameworkWorld>(bytes)
             .map_err(|e| LinkError::invalid_parameter(format!("component {name}: {e}")))?;
         let limits = Limits::app(self.memory_mb, self.call_ms);
-        Env::new(art, limits, name, link, self.net.clone())
+        let reach = LinkReach {
+            net: self.net.clone(),
+            serial: self.serial.clone(),
+            opener: self.opener.clone(),
+        };
+        Env::new(art, limits, name, link, reach)
             .map_err(|e| LinkError::new(e.status, format!("component {name}: {}", e.message)))
     }
 }
@@ -177,9 +194,8 @@ async fn show_dropped(ctx: LinkCtx, env: std::sync::Weak<Env>) {
     }
 }
 
-/// The addresses that `connections` of a link on package `name` open to its component
-/// (`udp:<host>:<port>`); `None` when this process has not loaded that component.
-pub fn typed_addresses(name: &str, connections: &Value) -> Option<Vec<String>> {
+/// The addresses that `connections` of a link on package `name` open to its component; `None` when this process has not loaded that component.
+pub fn typed_addresses(name: &str, connections: &Value) -> Option<net::Opened> {
     net::typed(
         &std::fs::read(component_path(name).ok()?).ok()?,
         connections,
@@ -188,7 +204,7 @@ pub fn typed_addresses(name: &str, connections: &Value) -> Option<Vec<String>> {
 
 /// The params in which an address is a grant, in words, of the driver component `bytes` of
 /// package `name`. It compiles the component: not on an async worker.
-pub fn marked_params(name: &str, bytes: &[u8]) -> Result<Vec<String>> {
+pub fn marked_params(name: &str, bytes: &[u8]) -> Result<net::Marked> {
     let mut cfg = DriverConfig::from_params(&Value::Map(
         [("component".to_owned(), Value::from(name))].into(),
     ))?;

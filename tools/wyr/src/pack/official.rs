@@ -272,6 +272,12 @@ mod tests {
         text.split("#[cfg(test)]").next().unwrap().to_owned()
     }
 
+    /// A driver in two forms (ADR 0086) takes its port from `wyrm-link-io`.
+    fn opens_serial(text: &str) -> bool {
+        let of_io = |l: &str| l.starts_with("use wyrm_link_io::") && l.contains("SerialPort");
+        text.lines().any(of_io)
+    }
+
     /// The sources of a crate that ship: no simulator, no tests, no tool.
     fn sources(dir: &Path) -> Vec<PathBuf> {
         let mut out = Vec::new();
@@ -303,7 +309,7 @@ mod tests {
             let files = sources(&root().join("links").join(dir).join("src"));
             let uses = |what: &str| files.iter().any(|f| shipped(f).contains(what));
             assert_eq!(
-                uses("tokio_serial"),
+                uses("tokio_serial") || files.iter().any(|f| opens_serial(&shipped(f))),
                 l.host.serial_ports,
                 "{}: serial",
                 l.id

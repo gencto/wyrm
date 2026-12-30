@@ -19,6 +19,8 @@ tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "net", "
 # datagrams and serial ports of apps (ADR 0086)
 socket2.workspace = true
 serialport = { version = "4.10", default-features = false }
+# a write that does not block (a port of a driver component)
+rustix.workspace = true
 tokio-serial = { version = "5.4", default-features = false }
 tracing.workspace = true
 hex.workspace = true

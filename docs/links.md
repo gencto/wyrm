@@ -233,7 +233,7 @@ messenger and history sync apps check the same.
 - **DNP3** (`links/dnp3`, driver `dnp3`): outstations as an IEEE 1815 master over TCP or serial, or outstations that dial in to a listener and appear as devices by themselves, over TLS if asked (IEC 62351-3); every event is a sample at the outstation's time; counter freezes; the register book (an integrity poll) becomes points with `create_from_book` (ADR 0059); a `tcp_server` connection is an outstation that serves the tree to DNP3 masters and takes their commands. Guide: [`docs/dnp3.md`](dnp3.md).
 - **IEC 60870-5-104** (`links/iec104`, driver `iec104`): stations as a controlling station over TCP: general and counter interrogation, spontaneous data, commands and set points with select before execute; the register book (a general interrogation) becomes points with `create_from_book`; a `tcp_server` connection serves the tree to a dispatch SCADA as a controlled station; both kinds speak IEC 62351-3 TLS with certificates, and a client keeps a redundancy group of edition 2 with `backup_hosts`; `serial_101` is the controlling station of an IEC 60870-5-101 line (unbalanced or balanced FT1.2, a serial port or a terminal server) (ADR 0064). Guide: [`docs/iec104.md`](iec104.md).
 - **DLMS/COSEM** (`links/dlms`, driver `dlms`): energy meters over the IEC 62056-47 wrapper, HDLC or an optical probe, or meters that dial in; the meter's object list is its register book, its OBIS codes the point ids (ADR 0059). Guide: [`docs/dlms.md`](dlms.md).
-- **M-Bus** (`links/mbus`, driver `mbus`): wired M-Bus meters on a serial line or a TCP gateway, primary and secondary addresses, bus scans that add the meters found; a `REQ_UD2` read is the register book (ADR 0059). Guide: [`docs/mbus.md`](mbus.md).
+- **M-Bus** (`links/mbus`, driver `mbus`): wired M-Bus meters on a serial line or a TCP gateway, primary and secondary addresses, bus scans that add the meters found; a `REQ_UD2` read is the register book (ADR 0059). Also as the component `mbus-wasm`, for serial lines (ADR 0086). Guide: [`docs/mbus.md`](mbus.md).
 - **CAN** (`links/can`, driver `can`): CAN and CAN FD buses on a SocketCAN interface (Linux) or a cannelloni UDP bridge; devices are messages (CAN identifier or J1939 PGN), points DBC signals; `import_dbc`, J1939 transport protocol, address claim, requests and DM1/DM2; CANopen nodes (NMT, heartbeat and node guarding, SDO, PDOs from an EDS/DCF or the node's own mapping, emergencies; ADR 0072); sending only with `transmit` (ADR 0063). Guide: [`docs/can.md`](can.md).
 - **Wireless M-Bus** (`links/wmbus`, driver `wmbus`): wireless M-Bus meters (EN 13757-4, OMS) through an iM871A or AMB8465 stick (serial or a serial-to-TCP bridge) or hex telegrams over TCP (`rtl_wmbus`); modes T1/C1/S1, AES security modes 5 and 7 and ELL AES-CTR with a key per meter; meters heard are listed and added (`take_heard`, `auto_add`); register books from the last telegrams (ADR 0071). Guide: [`docs/wmbus.md`](wmbus.md).
 - **OPC UA client** (`links/opcua`, driver `opcua`, package `opcua`): nodes of OPC UA servers as points, with security and certificates. Guide: [`docs/opcua.md`](opcua.md).
@@ -289,8 +289,8 @@ operator certificate.
      only for an `app` and a `wyrm:driver`, within their bounds (section 9).
 3. **Rights the package asks for.** A new link of the package gets its
    network allowlist (`capabilities.net`) and its `requester` grants. A driver
-   component may also mark params of a connection in which an address is a
-   grant (section 9). Without
+   component may also mark params of a connection in which an address or the
+   path of a serial port is a grant (section 9). Without
    **Accept Requested Rights** (`accept: true`) such an install answers
    `success: false` with the list (`… asks for: network 10.0.5.0/24:502; read
    on wy/plant/downstream/mock`) and installs nothing. Read the list, then
@@ -985,8 +985,9 @@ framework `wasm` driver (section 8). A component of world `wyrm:driver@0.1.0`
 is a driver of the framework itself (ADR 0086, `wyrm_link_guest::export_driver!`):
 it runs on the driver `driver`, its connections, devices and points come from its
 own Add actions, and it takes `net`, `serial`, `memory_mb` and `call_ms` but no
-`store_mb`. It may use UDP (`export_driver!(MyDriver, udp)`); one that imports TCP
-or serial ports is refused.
+`store_mb`. It may use UDP (`export_driver!(MyDriver, udp)`) and serial ports
+(`export_driver!(MyDriver, serial)`, with `serial` in its capabilities); one that imports TCP
+is refused.
 
 **Where a driver component may send.** Two things open an address to it:
 
@@ -1002,18 +1003,30 @@ An address that came with an import (▸ Import, or an import action of the driv
 until somebody enters it with ▸ Edit. Until then the connection is `failed` and says so.
 A datagram from anybody else is dropped; `attr.udp_dropped` of the link's root counts them.
 
+**Which serial port a driver component may open.** A connection has one port at most: the one whose path
+a person enters in it, in a param that the driver marks with `#[param(reach = "serial")]`. The rules are
+those of an address: the install names these params and a new link needs **Accept Requested Rights** for
+them, a default opens nothing, and a path that came with an
+import opens nothing until somebody enters it with ▸ Edit. In place of that edit the path may stand in the
+link's param `serial` (`<name>=<path>`). Only names of serial devices are taken (section 9, "Serial ports"),
+before and after symbolic links are followed. The component names the port by that path and by no other, and
+the choices of the field are the serial devices of this host.
+
 **Two forms of one driver.** A driver crate may ship as a process package and as a component
-(`snmp` and `snmp-wasm`). The crate stays `kind = "process"` and names its component:
+(`snmp` and `snmp-wasm`, `mbus` and `mbus-wasm`). The crate stays `kind = "process"` and names its component:
 
 ```toml
 [package.metadata.wyrm-link.wasm]
 name = "snmp-wasm"
 default-features = false   # its default features are the native form
+capabilities = { serial = 1 }  # only when it uses serial ports
 ```
 
 `wyr link pack --kind wasm` builds it. `sys/links/<id>` ▸ **Use package** `{package, accept?}`
 puts a link on the other package, which must be installed: id, tree, passwords and grants stay. On
-the way back the params of the component (`net`, `memory_mb`, `call_ms`) go. Use the component on
+the way back the params of the component (`net`, `serial`, `memory_mb`, `call_ms`) go, and the move asks
+for the network and, for a driver with serial ports, for those of the whole host. A connection kind that only
+the process has stays in the tree of a component with an error that names the package. Use the component on
 64-bit boards; on ARMv7 it runs in an interpreter and costs several times the CPU.
 
 An app's version comes from its import

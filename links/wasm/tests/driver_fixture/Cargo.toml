@@ -19,6 +19,10 @@ udp = []
 moved = ["udp"]
 # and more addresses: one was a plain text before, one a choice
 later = ["moved"]
+# opens a serial port
+serial = []
+# a next version of `serial`: another default of the port
+serial_later = ["serial"]
 # a connection with a param that has the name of a field of the tree
 kind = ["udp"]
 # says in the default of an address what the clocks and the random bytes are
@@ -32,6 +36,7 @@ slow = []
 wyrm-core = { path = "../../../../crates/wyrm-core" }
 wyrm-driver-api = { path = "../../../../crates/wyrm-driver-api" }
 wyrm-link-io = { path = "../../../../crates/wyrm-link-io" }
+tokio = { version = "1", default-features = false, features = ["io-util"] }
 wyrm-link-guest = { path = "../../../../crates/wyrm-link-guest" }
 
 [profile.release]

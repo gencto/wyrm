@@ -1614,6 +1614,7 @@ impl Control {
             restored: None,
             registry_key: None,
             checked: BTreeMap::new(),
+            with_ports: BTreeMap::new(),
             changed: BTreeSet::new(),
             plan: Plan {
                 by: by.to_owned(),
@@ -1653,7 +1654,8 @@ impl Control {
             Some(restored) => restored.clone(),
             None => self.registry(),
         };
-        st.asks.append(self.new_reach_of(&after, &st.changed));
+        st.asks
+            .append(self.new_reach_of(&after, &st.changed, &st.with_ports));
         st.write_registry()?;
         let Staging {
             data, plan, asks, ..
@@ -1720,6 +1722,8 @@ struct Staging<'a> {
     registry_key: Option<Zeroizing<Vec<u8>>>,
     /// The packages of the backup as the validator read their files.
     checked: BTreeMap<String, PackageDef>,
+    /// Which of these ask for serial ports.
+    with_ports: BTreeMap<String, bool>,
     /// Packages installed here that the backup brings in another version or with other files.
     changed: BTreeSet<String>,
     plan: Plan,
@@ -2032,6 +2036,8 @@ impl Staging<'_> {
                 self.asks
                     .append(super::restore::package_asks(&checked, &marks));
             }
+            let ports = checked.app.as_ref().is_some_and(|c| c.serial() > 0);
+            self.with_ports.insert(def.name.clone(), ports);
             self.checked.insert(def.name.clone(), def.clone());
             let to = data.join(&rel);
             if let Some(parent) = to.parent() {

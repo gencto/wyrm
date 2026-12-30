@@ -1,7 +1,8 @@
 # ADR 0086: UDP and serial ports for portable links, and drivers as components
 
-- Status: accepted 2026-12-28; steps 1 to 3 are built ("Step 1 as built", "Step 2 as built",
-  "Step 3 as built") and the cache of compiled code ("Compiled-code cache as built"), steps 4 to 8 are not
+- Status: accepted 2026-12-28; steps 1 to 4 are built ("Step 1 as built", "Step 2 as built",
+  "Step 3 as built", "Step 4 as built") and the cache of compiled code ("Compiled-code cache as built"),
+  steps 5 to 8 are not
 - Asked by: the owner, after ADR 0083 made every link a package
 - Touches: ADR 0004 (driver framework), 0010 and 0012 (WASM host, `net`; 0012 and 0023 left UDP and
   serial out as "another explicit import"), 0023 and 0030 (portable
@@ -9,7 +10,7 @@
 
 **How to read the evidence.** Line numbers are of main `1d947bf8`, from before ADR 0084 moved the
 package code to `crates/wyrm-packages`. "Measured" means counted or read in the code or in a document
-of the repository. "Estimate" and "assumption" are marked. Outside steps 1 to 3 nothing was compiled:
+of the repository. "Estimate" and "assumption" are marked. Outside steps 1 to 4 nothing was compiled:
 every statement that other code will build for wasm32 is an assumption until its step proves it.
 Code lines are lines without comments, blank lines, unit tests and simulators.
 
@@ -1124,7 +1125,7 @@ cases take about ten minutes; `--only memory` and `--runs 1` make it shorter.
 | An address equal to its default grants nothing | The same, and the stored tree leaves it out, as every text of a connection that is a default, the names of a choice too. The next version fills in its own | "Equal to the default" is true for one version only. So a text that nobody changed follows the default of a new version of the component; in a native link only an address does |
 | A connection or a device | Marks only on a connection. `describe` with one on a device is refused | A socket belongs to a connection. A bus with one address for each device needs more |
 | `prefer: wasm` for 64-bit hosts only | `prefer` is one word for all hosts and says which package a link gets when nobody names one. SNMP says `process` | No protocol prefers the component yet |
-| `wasm_lacks`, the kinds that only the process form has | Not built | SNMP lacks none. The first protocol with a server kind needs it |
+| `wasm_lacks`, the kinds that only the process form has | Not built (step 4 did) | SNMP lacks none |
 | `wyr link pack` and default features | `[package.metadata.wyrm-link.wasm]` with `name` and `default-features = false` in the crate's `Cargo.toml` | The open point of step 2 |
 | The two forms behave alike | One difference: ICMP "port unreachable" is not told to a component. A dead agent is a silent one there | The host cannot say to whom the error belongs without telling of addresses outside the grant |
 
@@ -1295,6 +1296,168 @@ requests a second, and 102 from the other forms.
 | No poll missed | **Holds**: the same requests in the three forms |
 
 The ARMv7 figures confirm the decision that ARMv7 boards keep the process package.
+
+## Step 4 as built
+
+`links/mbus` in both forms from one source, on a serial line: the process package `mbus` and the component
+package `mbus-wasm`. The process form is still the one that a link gets. The worlds, the interfaces and the trait `Driver` did not
+change: `wyrm:driver@0.1.0` had `wyrm:io/serial` from the start, and until now the host refused it.
+
+- `crates/wyrm-link-portable/src/io/direct.rs`: `DirectPort`, a serial port that is read and written on the thread
+  of the connection, with the cut of the call as one more descriptor to wait for. An app's port keeps its reading task.
+- `links/wasm/src/driver/net.rs`: the grant. A connection has one port, whose path a person entered.
+- `crates/wyrm-link-io`: `SerialPort` in both forms (feature `serial`). It is tokio's `AsyncRead` and `AsyncWrite`,
+  so the bus of the driver did not change.
+- `#[param(reach = "serial")]` on a param of a connection, and `export_driver!(MbusDriver, serial)`.
+- `wyrm_link_api::serial::device_of`: the one rule for a device path, before and after symbolic links. The host asks it for
+  a component, the portable runtime for an app and `wyrm-link-io` for a native driver.
+- `[package.metadata.wyrm-link.wasm]` takes `capabilities`, because the process of a driver has none, and a
+  `description`, because the forms do not do the same.
+- `links/official.json`: `mbus` has the form `wasm` (`mbus-wasm`), `prefer: process` and `wasm_lacks:
+  ["tcp_connection"]`.
+
+**Where it differs from the design above, and why:**
+
+| Design | Built | Why |
+|---|---|---|
+| The RS-485 code of M-Bus moves to the host | The turn of RTS and its two delays are the host's for a component. The echo stays with the driver, in both forms. The native form keeps its own code for RTS | The driver tells an adapter without an echo from a second sender on the line, and says so. The host drops a whole echo and keeps a part, without a word. A native driver has no host |
+| The end of a frame by silence is the host's (`gap-us`) | M-Bus does not use it: it reads what came and looks at the length that the frame has | The ADR asks a driver that can compute the length to do so. It costs a wake of the guest for each piece that the adapter delivers |
+| Tests over TCP with a loopback entry | TCP in the native form only | A component gets `wyrm:io/tcp` with step 5 |
+| `wasm_lacks` is shown by Studio before an install | The index puts it into the description of the component, which Studio and the catalogue of the broker show already. There is no field of its own in the index | No change of Studio for one sentence |
+| A connection of a kind that the component lacks is kept with a configuration error | Yes. The crate says it: the kind is in the component too, with its params, and refuses itself. `describe` needs no list of lacking kinds | The params of the stored tree are then checked and shown as in the native form |
+| A grant is an entry of `serial` or an address that a person enters | The path in the connection is the grant. Equal to the default, or come with an import, it opens nothing until somebody enters it with ▸ Edit. An entry `<name>=<path>` of the link's `serial` with exactly that path stands for the edit | The rules of an address in step 3. A component could else write the path itself, in a default or in `convert` |
+| A fixed tick of 10 ms ends a guest's time | The thread sleeps until the first deadline of a store and raises the epoch then (`wyrm-wasm-host/src/deadline.rs`), for every world | The tick alone cost 1.2 ms per second in a broker with one component, half of what an M-Bus line costs in all |
+
+**What a person is asked.** The number of ports of the package at an install and when an update raises it, as for an app.
+New: the install of a new link asks for the params of a connection that hold a port, an update and a rollback ask when
+the version marks others, and a backup that brings the package asks for them. A link backup and a
+broker restore list the ports in the connections of a driver component, or the names of the connections when nobody
+here can tell what they hold. The last is asked for packages that want serial ports. `use_package` asks as an
+update to the other package does: for the component its number of ports and the marked params, for the process
+the serial ports of the host.
+
+**Bounds.** One port for a connection, 64 KiB in one read or write, 64 KiB of input that waits. All I/O ends at the time that the guest
+gave, at the end of the call, or with a cut. A component is not told why the system did not open a port in more
+than a status; the log of the broker has the path and the reason.
+
+**What breaks.**
+
+- The native `mbus` (built in and as a process) opens a path only when it is the name of a serial device. A udev name of
+  one's own (`/dev/meter`) and a pseudo-terminal are refused: enter the `/dev/serial/by-id/` name. `/dev/serial0` and
+  `/dev/serial1` of a Raspberry Pi are taken, and a `by-id` or `by-path` name may have each character that udev leaves in
+  it (`#+-.:=@_`). The rule is one for all links, so Modbus takes these names too.
+- Nothing else that is installed. `mbus-wasm` needs a broker of this version (`wasm_min_broker`).
+
+**Not tested:** a real adapter and the turn of RTS on a line (a pseudo-terminal has neither a baud rate nor modem
+lines), a scan of one hour, and Windows.
+
+### What was measured in step 4
+
+`links/mbus/examples/mbus_forms.rs` runs M-Bus in its three forms, as `snmp_forms` does for SNMP. The simulator
+has the serial lines, which are pseudo-terminals, in a process of its own that is not counted. A request and its answer
+take the time that their characters need at the rate of the line, and the answer comes in the pieces that an adapter
+hands over: every 16 ms, or each character by itself. A case is links × lines × meters × values of
+a meter, then the period of the polls, the rate, and the time of a piece. A meter answers with one telegram. Medians of three runs of the
+binaries of commit 30ae76aa. The Mac is an M4 Max in use, the container is linux/arm64 with the static board binary
+on the same Mac.
+
+CPU, ms per second:
+
+| Case | Mac: embedded / process / component | of the process | Container: embedded / process / component | of the process |
+|---|---|---|---|---|
+| 1×1×4×20, 10 s, 2 400 baud, 16 ms | 1.53 / 2.35 / 3.53 | 1.50 | 1.64 / 2.30 / 2.46 | 1.07 |
+| the same, each character by itself | 3.72 / 4.74 / 9.58 | 2.02 | 4.58 / 5.26 / 6.74 | 1.28 |
+| 1×1×8×38, 10 s, 2 400 baud, 16 ms | 3.10 / 4.20 / 7.06 | 1.68 | 3.30 / 4.18 / 4.87 | 1.17 |
+| 1×4×8×38, 10 s, 2 400 baud, 16 ms | 9.95 / 12.42 / 23.42 | 1.89 | 11.71 / 14.73 / 18.88 | 1.28 |
+| 1×1×8×38, 5 s, 9 600 baud, 16 ms | 2.86 / 4.88 / 5.54 | 1.13 | 2.81 / 4.76 / 4.25 | 0.89 |
+| 1×1×8×38, 10 s, a subscriber on all values | 1.22 / 3.91 / 6.38 | 1.63 | 3.35 / 4.55 / 4.99 | 1.10 |
+
+The time of the guest goes into wakes: each piece that the adapter delivers is one. An adapter that hands over each
+character by itself is the dearest line there is, and it costs 2.7 times one with 16 ms.
+The Mac figures are for macOS only, and loads this light are not steady there: the driver compiled in cost 3.1 ms per second
+with no subscriber and 1.2 with one, which is more work. Why the component costs more there was not looked into.
+
+With the fixed tick that ended a guest's time before, the smallest case was above the gate in the container, at 1.6 (an earlier
+form of the bench). All telegrams of
+all cases came (`missed_s` 0; the bench leaves out one poll of each meter, for the edges of the window).
+
+| Figure | Mac: embedded / process / component | Container: embedded / process / component |
+|---|---|---|
+| `read_register_book` at 2 400 baud, p50, ms | 1 202 / 1 203 / 1 201 | 1 207 / 1 205 / 1 200 |
+| The same at 38 400 baud, p50 | 84 / 84 / 82 | 86 / 88 / 82 |
+| The same at 38 400 baud, p99 | 86 / 88 / 85 | 89 / 95 / 88 |
+| First value after the start, one meter, ms | 1 254 / 1 255 / 1 613 | 1 269 / 1 280 / 1 670 |
+| The same, the compiled code kept from an earlier start | 1 258 | 1 288 |
+| First value of every meter, eight meters, ms | 9 895 / 9 903 / 10 206 | 9 966 / 9 958 / 10 376 |
+| The same, the code kept | 9 919 | 9 981 |
+| CPU of the start with one meter, ms | 33 / 50 / 401, code kept 52 | 39 / 62 / 467, code kept 50 |
+| Peak resident memory of that start, MiB | 14 / 28 / 44, code kept 20 | 11 / 22 / 33, code kept 17 |
+
+An action of M-Bus is the time of the line: there is no value to write, so there is no `~set`.
+
+Memory at rest, in the container, MiB, four meters with 20 values each on a line:
+
+| Links × lines | Embedded: private / anonymous | Process | Component |
+|---|---|---|---|
+| no link | 7.4 / 1.3 | 7.4 / 1.3 | 7.4 / 1.3 |
+| 1 × 1 | 10.5 / 2.9 | 9.3 / 5.4 | 20.2 / 6.6 |
+| 1 × 4 | 14.2 / 6.7 | 13.3 / 9.3 | 24.6 / 11.0 |
+| 2 × 1, two components | 11.8 / 4.2 | 11.7 / 8.9 | 24.2 / 10.7 |
+| 4 × 1, four components | 14.1 / 6.5 | 19.0 / 16.3 | 30.9 / 17.4 |
+
+| Gate, decided on 2026-12-29 | Reading here (the board is below) |
+|---|---|
+| CPU at most 1.5 times the process form | Holds in the container: 0.89 to 1.28. **On the Mac it does not**: 1.13 to 2.02, above 1.5 in four of six cases. The gate is for the board |
+| First value at most 5 s later than the process form | Holds here: 0.4 s on the Mac, 0.4 s in the container. A slower core compiles longer |
+| No poll missed | Holds |
+
+A further link with its own component costs 3.4 to 4.1 MiB, as a process 3.5 to 3.7 (anonymous). There is no gate for memory since
+2026-12-30.
+
+The ARMv7 binary does not run in the container: qemu-user does not have the ioctl `TCGETS2`, so no form opens a serial
+port there. It ran on the board.
+
+**On a Raspberry Pi 4B**, with the same binaries of commit 30ae76aa. These are **single runs** (`--runs 1`), not medians: small
+differences say little. CPU, ms per second:
+
+| Case | 64-bit: embedded / process / component | of the process | ARMv7 binary: embedded / process / component | of the process |
+|---|---|---|---|---|
+| 1×1×4×20, 10 s, 2 400 baud, 16 ms | 2.94 / 4.71 / 5.84 | 1.24 | 3.54 / 5.72 / 21.42 | 3.74 |
+| the same, each character by itself | 8.00 / 9.80 / 17.65 | **1.80** | 10.04 / 12.30 / 65.72 | 5.34 |
+| 1×1×8×38, 10 s, 2 400 baud, 16 ms | 6.16 / 10.02 / 11.46 | 1.14 | 7.86 / 12.44 / 40.59 | 3.26 |
+| 1×4×8×38, 10 s, 2 400 baud, 16 ms | 21.83 / 28.19 / 43.85 | **1.56** | 26.47 / 34.49 / 152.68 | 4.43 |
+| 1×1×8×38, 5 s, 9 600 baud, 16 ms | 6.38 / 12.79 / 10.30 | 0.80 | 7.83 / 16.08 / 34.72 | 2.16 |
+| 1×1×8×38, 10 s, a subscriber on all values | 6.90 / 10.06 / 12.70 | 1.26 | not run | |
+
+| Figure, 64-bit | Embedded / process / component |
+|---|---|
+| `read_register_book` at 2 400 baud, p50, ms | 1 203 / 1 205 / 1 204 |
+| The same at 38 400 baud, p50 and p99 | 85 / 87 / 86 and 87 / 88 / 88 |
+| First value after the start, one meter, ms | 1 246 / 1 267 / 4 881, code kept 1 283 |
+| First value of every meter, eight meters, ms | 9 909 / 9 991 / 13 601, code kept 9 952 and 10 012 |
+| CPU of the start with one meter, ms | 79 / 128 / 3 698, code kept 124 |
+| Peak resident memory of that start, MiB | 13.6 / 26.3 / 35.5, code kept 19.5 |
+| Private memory at rest, one link, MiB | 10.5 / 6.4 / 19.9 |
+| The same, four links, for the component four components | 14.0 / 15.3 / 30.7 |
+
+| Gate | Reading on the board, 64-bit, single runs |
+|---|---|
+| CPU at most 1.5 times the process form | **Holds in four of six cases, and is passed in two**: 1.80 when the adapter hands over each character by itself, 1.56 with four lines |
+| First value at most 5 s later than the process form | Holds: 3.6 s, and 0.02 s with the code kept |
+| No poll missed | Holds, also for the ARMv7 binary |
+
+In absolute terms the case with the highest ratio costs 17.6 ms of CPU per second, 7.8 ms more than the process form, which is
+under 1 % of one core. The four lines cost 43.9 ms, 15.7 ms more, which is 1.6 % of one core.
+
+**Open, for the owner:** whether the CPU gate is a ratio alone or gets an absolute floor under which the ratio does not count.
+Until that is decided a new M-Bus link gets the process form (`prefer: process`), as built. ARMv7 boards keep process packages,
+as decided before; the figures above agree with that.
+
+**The same on a board.** Build as in step 2, with `-p wyrm-link-mbus --example mbus_forms`, and the component with
+`cargo build --release -p wyrm-link-mbus --lib --no-default-features --features wasm --target
+wasm32-unknown-unknown`. Stop the broker and run `./mbus_forms --component wyrm_link_mbus.wasm`. It needs no
+adapter. The whole run takes about an hour and a half; `--runs 1` takes a third of it, and `--only <word>` a part of the
+cases (`cpu/`, `cpu-watched/`, `action/`, `start/`, `memory/`).
 
 ## Compiled-code cache as built
 
