@@ -746,10 +746,106 @@ async fn an_update_of_one_of_two_components() {
         assert_eq!(grants, all, "{id}");
     }
     assert_eq!(b.state().1["ears"].version, "2.0.0");
-    // a package that is not here comes with a link of its own
-    let other = as_link("v", sense("nose", "x", "1.0.0"));
-    let said = b.asks("links", "install_zip", other).await;
-    assert!(!b.state().1.contains_key("nose"), "{said}");
+    // a package that is not here comes with a link of its own, also when a link names it
+    let args = map(&[
+        ("id", "n".into()),
+        ("driver", "wasm".into()),
+        (
+            "params",
+            map(&[("connections", map(&[("a", runs("nose"))]))]),
+        ),
+    ]);
+    b.act("links", "install", args).await.unwrap();
+    let nose = as_link("n", sense("nose", "x", "1.0.0"));
+    let said = b.asks("links", "install_zip", nose).await;
+    assert!(said.contains("wasm"), "{said}");
+}
+
+/// An edit onto the component of a package asks what a link of that package asks, and has the
+/// package while it is made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_edit_onto_a_component() {
+    let here = Here::new("asks-edit-onto");
+    here.package(&sense("eyes", "plc", "1.0.0"));
+    here.package(&sense("ears", "meter", "1.0.0"));
+    let b = here.start().await;
+    let runs = |code: &str| map(&[("component", code.into())]);
+    let on = |code: &str| map(&[("connections", map(&[("a", runs(code))]))]);
+    let install = map(&[
+        ("id", "w".into()),
+        ("driver", "wasm".into()),
+        ("params", on("own")),
+    ]);
+    b.act("links", "install", install).await.unwrap();
+    let to = |code: &str, accept: bool| map(&[("params", on(code)), ("accept", accept.into())]);
+    assert_eq!(
+        b.asks("links/w", "update", to("eyes", false)).await,
+        "package eyes asks for: read on wy/{site}/downstream/plc. The link stays as it is: read \
+         it, then ask again with Accept Requested Rights"
+    );
+    let held = b.ctl.claim_package("eyes").unwrap();
+    held.checking();
+    let said = b.asks("links/w", "update", to("eyes", true)).await;
+    assert!(said.contains("the update of eyes"), "{said}");
+    drop(held);
+    let said = b.asks("links/w", "update", to("Eyes", true)).await;
+    assert_eq!(said, "no package Eyes: the installed one is eyes");
+
+    b.act("links/w", "update", to("eyes", true)).await.unwrap();
+    let w = || b.state().0["w"].clone();
+    assert_eq!(w().grants, [grant("plc", Perm::Read)]);
+    // what it runs already, and what it has already, is not asked for
+    b.act("links/w", "update", to("eyes", false)).await.unwrap();
+    b.act("links/w", "update", to("own", false)).await.unwrap();
+    let back = |rev: u32| map(&[("rev", Value::UInt(rev.into()))]);
+    b.act("links/w", "rollback", back(2)).await.unwrap();
+    let eyes = encode_params(&on("eyes")).unwrap();
+    assert_eq!(w().params, eyes);
+    // nor is it there before the answer when an earlier revision names it
+    let path = "wy/{site}/downstream/plc".to_owned();
+    b.act("links/w", "update", to("own", false)).await.unwrap();
+    let (id, level) = ("w".to_owned(), Perm::None.code());
+    b.ctl.apply(Op::SetLinkGrant { id, path, level }).unwrap();
+    let said = b.asks("links/w", "rollback", back(2)).await;
+    assert!(said.starts_with("package eyes asks for"), "{said}");
+}
+
+/// Two operations on two packages that one link runs do not have it at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_operation_on_the_packages_of_a_link() {
+    let here = Here::new("asks-one-at-a-time");
+    let p = here.package(&sense("eyes", "plc", "1.0.0"));
+    here.package(&sense("ears", "meter", "1.0.0"));
+    here.package(&sense("nose", "x", "1.0.0"));
+    let runs = |code: &str| map(&[("component", code.into())]);
+    let two = map(&[("a", runs("eyes")), ("b", runs("ears"))]);
+    let has = vec![grant("plc", Perm::Read), grant("meter", Perm::Read)];
+    here.link("w", &p, &map(&[("connections", two)]), has);
+    let b = here.start().await;
+    for (held, other) in [("eyes", "ears"), ("ears", "eyes")] {
+        let claim = b.ctl.claim_package(held).unwrap();
+        claim.checking();
+        let Err(e) = b.ctl.claim_package(other) else {
+            panic!("{other} while {held} is checked")
+        };
+        assert!(e.message.contains(&format!("the update of {held}")), "{e}");
+        // one that shares no link with it
+        drop(b.ctl.claim_package("nose").unwrap());
+        drop(claim);
+        drop(b.ctl.claim_package(other).unwrap());
+    }
+    // one operation on both
+    let both = ["eyes", "ears"].map(str::to_owned).into();
+    drop(b.ctl.claim_packages(&both).unwrap());
+
+    // the backup as a new link: what each package asks for beside its own is said by its name
+    let Value::Map(mut file) = b.link_backup("w") else {
+        panic!("a map")
+    };
+    file.insert("id".into(), "v".into());
+    let said = b.asks("links", "install_backup", Value::Map(file)).await;
+    let ears = "package ears: read on wy/{site}/downstream/meter";
+    assert!(said.contains(ears), "{said}");
 }
 
 /// `upstream ▸ add_output` of a driver on a package: the same asks, also when it is not known

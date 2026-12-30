@@ -349,10 +349,22 @@ written.
 
 A link runs a package when it is on it, or when its params name the package as a
 component: `component` of the drivers `app` and `driver`, and of each connection
-of the driver `wasm`. A new one asks for what each of its packages asks for,
-an update of one of them restarts it, and it is `busy` while an operation has one
-of them. A new link on `app` or `driver` with an installed package as its
-component is made on `pkg:<name>`.
+of the driver `wasm`. The broker reads the params that it has for the link
+(`sys/links/<id>`), not the tree that the link keeps of its own.
+
+- A new link asks for what each of its packages asks for, and an edit (Update,
+  Rollback) for what each package asks whose component the link did not run
+  before: **Accept requested rights**. The name is written as the package has it.
+- An update of one of the packages restarts the link.
+- One operation at a time has the packages of a link: while one of them is
+  updated and checked, an update of another one is `busy`, and so is an edit onto
+  its component.
+- A new link on `app` or `driver` with an installed package as its component is
+  made on `pkg:<name>`. A component that the driver does not run (an app in a
+  connection of `wasm`, for example) is refused.
+- A package that the params of a link still name is not removed, also when its
+  connection is gone from the link's own tree: take it out of the params (Update)
+  or remove the link.
 
 `sys/packages/<name>` shows the version, kind, source and SHA-256 of each
 installed package, and what section 5a adds.

@@ -183,6 +183,19 @@ wyrm_core::name_enum! {
     }
 }
 
+/// Has each connection of a link on `driver` a `net` of its own, and the link none?
+pub(super) fn net_in_connections(driver: &str) -> bool {
+    OnComponent::from_name(driver) == Some(OnComponent::Wasm)
+}
+
+/// The components that the `params` of a link in the broker on `driver` name.
+pub fn components_in(driver: &str, params: &Value) -> BTreeSet<String> {
+    let on = driver.strip_prefix(packages::DRIVER_PREFIX);
+    let mut all = packages_in(driver, Mode::Embedded, params);
+    all.retain(|name| on != Some(name.as_str()));
+    all
+}
+
 /// Is the code of a link on `driver` the one that its param `component` names?
 pub(super) fn is_one_component(driver: &str) -> bool {
     use OnComponent::{App, Driver};

@@ -857,7 +857,7 @@ mod tests {
         let narrow = || Value::Map([("net".to_owned(), "udp:10.0.0.1:161".into())].into());
         let edit = b.admin();
         // one that is let through waits for the link to stop
-        let edit = edit.update_params("z", narrow(), "t", AuditOp::Update);
+        let edit = edit.update_params("z", narrow(), false, "t", AuditOp::Update);
         let e = tokio::time::timeout(Duration::from_secs(5), edit).await;
         assert_eq!(e.expect("refused").unwrap_err().status, Status::Busy);
         for package in ["snmp", "snmp-wasm"] {
@@ -897,7 +897,7 @@ mod tests {
         b.until("it runs", |b| b.up() == 1).await;
         let admin = b.admin();
         let to = |net: &str| Value::Map([("net".to_owned(), net.into())].into());
-        let edit = || Box::pin(admin.update_params("z", to("mine"), "t", AuditOp::Update));
+        let edit = || Box::pin(admin.update_params("z", to("mine"), false, "t", AuditOp::Update));
         let has = || decode_params(&b.ctl.registry().links["z"].params);
 
         let mut meanwhile = edit();
@@ -939,7 +939,7 @@ mod tests {
         let admin = b.admin();
         let to = Value::Map([("n".to_owned(), Value::UInt(2))].into());
         admin
-            .update_params("far", to, "t", AuditOp::Update)
+            .update_params("far", to, false, "t", AuditOp::Update)
             .await
             .unwrap();
         assert_eq!(written(), under("far"));

@@ -200,6 +200,7 @@ impl EmbeddedHost for Drivers {
         if let Some(r) = builtin_check(driver, params) {
             return r.map(|_| ());
         }
+        components_fit(driver, params, &wyrm_link_wasm::package_world)?;
         match driver {
             "wasm" => Tree::from_params(params).map(|_| ()),
             "app" => <wyrm_link_wasm::App as Link>::Config::from_params(params).map(|_| ()),
@@ -325,6 +326,47 @@ impl EmbeddedHost for Drivers {
             }
         })
     }
+}
+
+/// Each component that `params` name for a link on `driver` is one that `driver` runs; `world` says
+/// what a component is. One that is not here passes: the link says so when it starts.
+pub(super) fn components_fit(
+    driver: &str,
+    params: &Value,
+    world: &dyn Fn(&str) -> Option<ComponentWorld>,
+) -> Result<(), LinkError> {
+    let on = driver.strip_prefix("pkg:");
+    // an app and a driver of the framework run one component, with params of their own
+    let own = on.and_then(world);
+    if matches!(
+        own,
+        Some(ComponentWorld::App | ComponentWorld::FrameworkDriver)
+    ) {
+        return Ok(());
+    }
+    let refuse =
+        |at: String, why: String| Err(LinkError::invalid_parameter(format!("params.{at}: {why}")));
+    if let (Some(name), Value::Map(p)) = (on, params) {
+        if Record::of(p.clone()).any("component").is_some() {
+            let why = format!("package {name} runs in a connection: name it there");
+            return refuse("component".into(), why);
+        }
+    }
+    for name in wyrm_admin::control::components_in(driver, params) {
+        let fits = match world(&name) {
+            None => true,
+            Some(ComponentWorld::App) => driver == "app",
+            Some(ComponentWorld::FrameworkDriver) => driver == "driver",
+            Some(ComponentWorld::Driver | ComponentWorld::Point) => {
+                driver == "wasm" || on.is_some()
+            }
+        };
+        if !fits {
+            let why = format!("{name} does not run on driver {driver}; make a link on pkg:{name}");
+            return refuse("component".into(), why);
+        }
+    }
+    Ok(())
 }
 
 /// The params of a `pkg:<name>` app link: its component is the package's own (the world was

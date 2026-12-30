@@ -1171,11 +1171,30 @@ impl Control {
         brings: Option<&packages::Unpacked>,
         existing: Option<&LinkDef>,
     ) -> Asks {
-        let of_package = match brings {
+        let mut of_package = match brings {
             Some(p) => package_asks(p, &self.marks_of(p).await),
             None => Asks::default(),
         };
         let reg = self.snapshot();
+        // a new link asks what each installed package asks whose component it names
+        if existing.is_none() {
+            let on = def.driver.strip_prefix(packages::DRIVER_PREFIX);
+            let named = params_reach::packages_of(def);
+            let named = named.iter().filter(|n| on != Some(n.as_str()));
+            for p in named.filter_map(|n| reg.packages.get(n)) {
+                match self.capabilities_here(p) {
+                    Ok(caps) => {
+                        let marks = self.marks_here(p).await;
+                        let caps = caps.as_ref();
+                        of_package.append(asks_of_new_link(p, caps, &marks, Trust::Person));
+                    }
+                    Err(e) => of_package.each(
+                        &Owner::Package(p.name.clone()),
+                        [Ask::MarksUnknown(e.message)],
+                    ),
+                }
+            }
+        }
         let here = params_reach::typed_in(&reg, &*self.host);
         // a package that comes with the backup is not the one that is here
         let typed = |name: &str, c: &Value| match brings.filter(|p| p.def.name == name) {
@@ -1271,12 +1290,12 @@ impl Admin {
         // (ADR 0048 §1.9): no update, rollback, backup or other restore of
         // them runs meanwhile.
         let _link = ctl.claim_link(&id).map_err(RestoreError::Busy)?;
-        let runs = params_reach::packages_of(&r.def);
-        let claims = runs.iter().map(|name| ctl.claim_package(name));
-        let _packages = claims
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(RestoreError::Busy)?;
         let existing = ctl.registry().links.get(&id).cloned();
+        let mut runs = params_reach::packages_of(&r.def);
+        if let Some(old) = &existing {
+            runs.extend(params_reach::packages_of(old));
+        }
+        let _packages = ctl.claim_packages(&runs).map_err(RestoreError::Busy)?;
         if existing.is_none() {
             // a new link: the ids a broker keeps for itself are refused
             crate::registry::validate_new_link_id(&id).map_err(RestoreError::LinkId)?;

@@ -30,7 +30,7 @@
 use super::backups::{BackupError, FileError};
 use super::claims::PackageClaim;
 use super::consent::{Accepted, Ask, Asks, Owner, RollbackBy};
-use super::params_reach::{packages_of, Marks};
+use super::params_reach::{net_in_connections, packages_of, Marks};
 use super::restore::RestoreError;
 use super::ComponentError;
 use super::{
@@ -1388,6 +1388,7 @@ pub(super) fn missing_rights(
         }
     };
     let net = app
+        .filter(|_| !net_in_connections(&link.driver))
         .map(|c| {
             c.net
                 .iter()

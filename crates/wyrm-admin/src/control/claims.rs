@@ -190,12 +190,15 @@ impl Drop for LongStep {
 
 impl Claims {
     /// Take package `name`; `busy` while another operation has it, while the broker is taken, or
-    /// while a backup copies the data of one of its `links` or an [`Edit`] changes one. They are
-    /// read after the claim: a backup, a restore or an edit that starts now sees it.
+    /// while a backup copies the data of one of its `links`, an [`Edit`] changes one, or an
+    /// operation has another package that one runs. `links` are with the packages that each runs,
+    /// and read after the claim: a backup, a restore or an edit that starts now sees it. The
+    /// packages in `mine` are those of the caller itself.
     pub fn package(
         self: &Arc<Self>,
         name: &str,
-        links: impl FnOnce() -> Vec<String>,
+        mine: &BTreeSet<String>,
+        links: impl FnOnce() -> Vec<(String, BTreeSet<String>)>,
     ) -> Result<PackageClaim, LinkError> {
         {
             let mut held = lock(&self.packages);
@@ -208,9 +211,14 @@ impl Claims {
             claims: self.clone(),
             name: name.to_owned(),
         };
-        let links = links();
+        let (links, runs): (Vec<_>, Vec<_>) = links().into_iter().unzip();
+        let theirs = |p: &&String| *p != name && !mine.contains(*p);
+        let other = || {
+            let mut all = runs.iter().flatten().filter(theirs);
+            all.find_map(|p| self.package_busy(p))
+        };
         let others = || self.copied(&links).or_else(|| self.edited(&links));
-        match self.broker_taken().or_else(others) {
+        match self.broker_taken().or_else(others).or_else(other) {
             Some(e) => Err(e),
             None => Ok(claim),
         }
@@ -475,8 +483,24 @@ fn packages_of(ctl: &Control, id: &str) -> BTreeSet<String> {
 impl Control {
     /// [`Claims::package`], with the links that run it.
     pub(super) fn claim_package(&self, name: &str) -> Result<PackageClaim, LinkError> {
-        let links = || updates::links_of(self, name).into_iter().map(|l| l.id);
-        self.claims.package(name, || links().collect())
+        self.claim_one_of(name, &BTreeSet::new())
+    }
+
+    /// [`Claims::package`] of each of `names`, for one operation on all of them.
+    pub(super) fn claim_packages(
+        &self,
+        names: &BTreeSet<String>,
+    ) -> Result<Vec<PackageClaim>, LinkError> {
+        let claims = names.iter().map(|name| self.claim_one_of(name, names));
+        claims.collect()
+    }
+
+    fn claim_one_of(&self, name: &str, mine: &BTreeSet<String>) -> Result<PackageClaim, LinkError> {
+        self.claims.package(name, mine, || {
+            let links = updates::links_of(self, name).into_iter();
+            let with = |l: LinkDef| (l.id.clone(), params_reach::packages_of(&l));
+            links.map(with).collect()
+        })
     }
 
     /// [`Claims::link`].
@@ -607,7 +631,9 @@ mod tests {
     }
 
     fn package(c: &Arc<Claims>) -> Result<PackageClaim, LinkError> {
-        c.package("p", || vec!["l".to_owned()])
+        c.package("p", &BTreeSet::new(), || {
+            vec![("l".to_owned(), BTreeSet::from(["p".to_owned()]))]
+        })
     }
 
     fn copying(c: &Arc<Claims>) -> Result<Copying, LinkError> {

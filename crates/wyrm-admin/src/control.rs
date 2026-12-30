@@ -97,6 +97,7 @@ use host_grants::{PackageSource, Trust};
 use install::*;
 pub use isolated::{check_isolation, Checked};
 use links::*;
+pub use params_reach::components_in;
 use params_reach::ParamsReach;
 pub use peers::*;
 use profiles::*;

@@ -526,6 +526,12 @@ quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
 - `log_level` of a link that is no process goes through during the health check of an update
   (`Claims::edit_in_check`): it gives no right and restarts nothing. A process restarts for it, which the
   check would take for a fault, so there it is `busy`.
+- A link may run several packages (`params_reach::packages_of`). An operation takes a package only when no
+  other one has a package that shares a link with it, so one health check at a time judges a link and one
+  rollback puts its data back. An operation on several takes them together (`Control::claim_packages`).
+- An edit has the packages whose components it adds, and their asks are answered, before the params are
+  written. So the links of a package do not grow while its update is checked, and a rollback reads
+  `links_of` again: the same links for the health check, and for a person also those that came later.
 - `links ▸ install` and `add_output` of a driver hold the packages from the versions that they ask for
   until an embedded link has started; for a process link, until its start is asked for (`Rebuild::Links`); its grants are in its first record. `upgrade_links` takes the links that the update asked for.
 
