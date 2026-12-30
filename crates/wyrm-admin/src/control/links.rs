@@ -599,6 +599,7 @@ impl Admin {
     /// grants. A running process link takes its grants and requester key
     /// only in its first `hello` (a rebuild leaves it running), so it is
     /// restarted here when its grants changed (a repeated grant does not).
+    /// `busy` while an operation holds the link or its package.
     pub(super) async fn grant(
         &self,
         id: &str,
@@ -606,7 +607,9 @@ impl Admin {
         level: Perm,
         sub: &str,
     ) -> wyrm_link_sdk::Result<()> {
+        let edit = self.ctl.claim_edit(id)?;
         let changed = self.set_grant(id, path, level, sub)?;
+        drop(edit);
         if changed {
             self.restart_for_grants(id, sub).await?;
         }

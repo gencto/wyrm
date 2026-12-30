@@ -915,6 +915,31 @@ mod tests {
         b.session.close().await.unwrap();
     }
 
+    /// A link's grants are those of the operation that holds the link or its package.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_grant_during_an_operation_is_busy() {
+        let (b, _asks) = two_forms("grant-held", "pkg:snmp-wasm", "").await;
+        b.gate.go.add_permits(5);
+        b.until("it runs", |b| b.up() == 1).await;
+        let admin = b.admin();
+        let grant = || admin.grant("z", "wy/{site}/downstream/x", Perm::Read, "t");
+        let has = || b.ctl.registry().links["z"].grants.len();
+        let package = b.ctl.claim_package("snmp-wasm").unwrap();
+        assert_eq!(grant().await.unwrap_err().status, Status::Busy);
+        drop(package);
+        let link = b.ctl.claim_link("z").unwrap();
+        assert_eq!(grant().await.unwrap_err().status, Status::Busy);
+        drop(link);
+        assert_eq!(has(), 0);
+        // an operation on the other form is not on this link
+        let _other = b.ctl.claim_package("snmp").unwrap();
+        grant().await.unwrap();
+        assert_eq!(has(), 1);
+        drop(b.ctl.claim_link("z").unwrap());
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
     /// The process of a driver has no net list: who moves a component there is told.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_component_becomes_a_process_only_when_that_is_accepted() {
