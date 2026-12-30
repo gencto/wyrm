@@ -402,7 +402,8 @@ async fn parameter_ports_of_the_older_types() {
 /// least 100 ms apart with the latest winning.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_source_takes_its_key_from_a_port_inside_its_scope() {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+    use wyrm_flow::scope::RESUBSCRIBE;
     let e = env().await;
     let param = |n: &dyn Node, p: &str| n.live_params().and_then(|(_, m)| m.get(p).cloned());
     let on = |sent: &[(String, Msg)], port: &str| {
@@ -411,63 +412,74 @@ async fn a_source_takes_its_key_from_a_port_inside_its_scope() {
             .map(|(_, m)| (m.v.get().clone(), m.q))
     };
     for ty in ["subscribe", "liveliness"] {
-        let mut n = build(ty, &[("key_scope", "downstream/m/*".into())]);
-        n.start(&e.io);
-        assert_eq!(n.tick_every(), None);
-        // a key inside the scope: the read starts, the output is unknown until its sample
-        let sent = feed(
-            n.as_mut(),
-            &e.io,
-            "in.key",
-            m("downstream/m/p0", Quality::Good, 1),
-        );
-        assert_eq!(
-            on(&sent, "out"),
-            Some((Value::Null, Quality::Uncertain)),
-            "{ty}"
-        );
-        assert_eq!(on(&sent, "error"), None, "{ty}: no error before, none now");
-        assert_eq!(param(n.as_ref(), "key"), Some("downstream/m/p0".into()));
-        // the same key again changes nothing
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        assert!(feed(
-            n.as_mut(),
-            &e.io,
-            "in.key",
-            m("downstream/m/p0", Quality::Good, 1)
-        )
-        .is_empty());
-        // outside the scope: refused, nothing read
-        let sent = feed(
-            n.as_mut(),
-            &e.io,
-            "in.key",
-            m("downstream/x/p0", Quality::Good, 1),
-        );
-        let (why, _) = on(&sent, "error").unwrap();
-        assert!(
-            matches!(&why, Value::Str(w) if w.contains("outside the scope")),
-            "{why:?}"
-        );
-        assert_eq!(on(&sent, "out"), Some((Value::Null, Quality::Uncertain)));
-        assert_eq!(param(n.as_ref(), "key"), Some(Value::Null));
-        // within 100 ms a change waits; the latest one is taken at the tick
-        assert!(feed(
-            n.as_mut(),
-            &e.io,
-            "in.key",
-            m("downstream/m/**", Quality::Good, 1)
-        )
-        .is_empty());
-        assert!(feed(
-            n.as_mut(),
-            &e.io,
-            "in.key",
-            m("downstream/m/p0", Quality::Good, 1)
-        )
-        .is_empty());
-        assert_eq!(n.tick_every(), Some(Duration::from_millis(100)));
-        assert!(tick(n.as_mut(), 1).is_empty(), "too early");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut n = loop {
+            let mut n = build(ty, &[("key_scope", "downstream/m/*".into())]);
+            n.start(&e.io);
+            assert_eq!(n.tick_every(), None);
+            // a key inside the scope: the read starts, the output is unknown until its sample
+            let sent = feed(
+                n.as_mut(),
+                &e.io,
+                "in.key",
+                m("downstream/m/p0", Quality::Good, 1),
+            );
+            assert_eq!(
+                on(&sent, "out"),
+                Some((Value::Null, Quality::Uncertain)),
+                "{ty}"
+            );
+            assert_eq!(on(&sent, "error"), None, "{ty}: no error before, none now");
+            assert_eq!(param(n.as_ref(), "key"), Some("downstream/m/p0".into()));
+            // the same key again changes nothing
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            assert!(feed(
+                n.as_mut(),
+                &e.io,
+                "in.key",
+                m("downstream/m/p0", Quality::Good, 1)
+            )
+            .is_empty());
+            // outside the scope: refused, nothing read
+            let refused_at = Instant::now();
+            let sent = feed(
+                n.as_mut(),
+                &e.io,
+                "in.key",
+                m("downstream/x/p0", Quality::Good, 1),
+            );
+            let (why, _) = on(&sent, "error").unwrap();
+            assert!(
+                matches!(&why, Value::Str(w) if w.contains("outside the scope")),
+                "{why:?}"
+            );
+            assert_eq!(on(&sent, "out"), Some((Value::Null, Quality::Uncertain)));
+            assert_eq!(param(n.as_ref(), "key"), Some(Value::Null));
+            // within 100 ms a change waits; the latest one is taken at the tick
+            let first = feed(
+                n.as_mut(),
+                &e.io,
+                "in.key",
+                m("downstream/m/**", Quality::Good, 1),
+            );
+            let second = feed(
+                n.as_mut(),
+                &e.io,
+                "in.key",
+                m("downstream/m/p0", Quality::Good, 1),
+            );
+            let (every, early) = (n.tick_every(), tick(n.as_mut(), 1));
+            // a loaded machine took longer than the 100 ms: this round says nothing about them
+            if refused_at.elapsed() >= RESUBSCRIBE {
+                assert!(Instant::now() < deadline, "{ty}: no round within 100 ms");
+                continue;
+            }
+            assert!(first.is_empty(), "{first:?}");
+            assert!(second.is_empty(), "{second:?}");
+            assert_eq!(every, Some(Duration::from_millis(100)));
+            assert!(early.is_empty(), "too early");
+            break n;
+        };
         tokio::time::sleep(Duration::from_millis(120)).await;
         let sent = tick(n.as_mut(), 1);
         assert_eq!(
