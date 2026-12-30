@@ -1122,7 +1122,9 @@ cases take about ten minutes; `--only memory` and `--runs 1` make it shorter.
 starts it. Its id, tree, sealed passwords and grants stay. It asks for what the package wants and the
 link has not got, unless `accept` is set. On the way back to the process the params of the component go
 (`net`, `memory_mb`, `call_ms`), and it always asks: a process has no `net` list and may send to any
-address, also to one that came with an import. It holds the claims of the link and of both packages
+address, also to one that came with an import. (Corrected 2026-12-30: that is so for a driver. The
+process of a portable app reads these params, as its manifest says with `capabilities`: they stay, and
+the ask says that its own code keeps to the `net` list and the broker does not limit it.) It holds the claims of the link and of both packages
 before it reads what the link is, so no edit, start, update or removal runs beside it. From the stop
 to the start it is one task, which goes on when the time of the action ends. The package and the params
 change in one record of the registry. When the move is refused after the stop, the link starts again
