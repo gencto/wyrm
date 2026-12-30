@@ -355,3 +355,70 @@ impl DriverIo for Sockets {
             .is_some_and(|(id, port)| id.0 == handle && port.holds())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wyrm_core::TypeCode;
+
+    fn kinds() -> [Kind; 1] {
+        let port = ParamSpec {
+            default: Some("/dev/ttyS7".into()),
+            reach: Some(Reach::Serial),
+            ..ParamSpec::new("port", TypeCode::String)
+        };
+        [Kind {
+            id: "",
+            display: "",
+            schema: vec![port],
+        }]
+    }
+
+    fn fields(of: &[(&str, Value)]) -> Value {
+        Value::Map(
+            of.iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        )
+    }
+
+    /// What a restore names is what a running link would open: no default, nothing that came with
+    /// an import, and no path that is refused.
+    #[test]
+    fn the_ports_that_connections_open() {
+        let port = |c: &[(&str, Value)]| typed_by(&kinds(), &fields(c)).1;
+        let own = ("port", Value::from("/dev/ttyUSB0"));
+        assert_eq!(
+            port(std::slice::from_ref(&own)),
+            Some("/dev/ttyUSB0".into())
+        );
+        assert_eq!(port(&[own, ("imported", true.into())]), None);
+        assert_eq!(port(&[("port", "/dev/ttyS7".into())]), None);
+        assert_eq!(port(&[]), None);
+        assert_eq!(port(&[("port", "/etc/passwd".into())]), None);
+    }
+
+    #[test]
+    fn a_connection_opens_one_port_at_a_time() {
+        let opener = SerialOpener::new(|_, _| {
+            let (_far, near) = serialport::TTYPort::pair().unwrap();
+            Ok(near)
+        });
+        let granted = Some("/dev/ttyUSB0".to_owned());
+        let mut s = Sockets::new(
+            IoSetup::of(Default::default()),
+            granted,
+            opener,
+            Default::default(),
+        );
+        let open = |s: &mut Sockets| {
+            s.serial_open("/dev/ttyUSB0", &SerialSettings::default(), &mut |_| true)
+        };
+        let first = open(&mut s).unwrap();
+        assert_eq!(open(&mut s).unwrap_err().status, Status::ResourceExhausted);
+        s.serial_close(first);
+        // a handle is never given again
+        assert!(open(&mut s).unwrap().0 > first.0);
+        assert!(s.serial_lines(first).is_err());
+    }
+}
