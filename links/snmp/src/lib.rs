@@ -52,23 +52,27 @@ use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
-use tokio::time::Instant;
 use tracing::debug;
 use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
-use wyrm_link_sdk::driver::params::{field, ParamSpec};
+use wyrm_driver_api::params::{field, ParamSpec, ReachPort, Transport as Over};
 // Traits (type namespace) beside the derive macros of the same name.
-use wyrm_link_sdk::driver::{
-    Counters, Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
+use wyrm_driver_api::{
+    Args, Counters, Driver, DriverError, Level, LinkError, Outcome, ParamEnum, Params, PointId,
+    Target,
 };
-use wyrm_link_sdk::{Args, LinkError};
-use wyrm_link_sdk::{ParamEnum, Params};
+use wyrm_link_io::Instant;
 use zeroize::Zeroizing;
 
 pub use convert::Conv;
 
 /// The `snmp` link: the framework running [`SnmpDriver`].
-pub type Snmp = Framework<SnmpDriver>;
+#[cfg(feature = "native")]
+pub type Snmp = wyrm_link_sdk::driver::Framework<SnmpDriver>;
+
+// Only on wasm32: natively the exports would be bare global `open`/`close`… symbols.
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+wyrm_link_guest::export_driver!(SnmpDriver, udp);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
 pub enum AuthProtocol {
@@ -144,7 +148,13 @@ impl Conn {
 /// connection beyond loopback says so on its `status`.
 #[derive(Clone, PartialEq, Params)]
 pub struct V2cConn {
-    #[param(display = "Host", placeholder = "192.0.2.10", dest)]
+    #[param(
+        display = "Host",
+        placeholder = "192.0.2.10",
+        dest,
+        reach = "udp",
+        port = "port"
+    )]
     pub host: String,
     #[param(default = 161, min = 1, max = 65535, display = "Port", dest)]
     pub port: u16,
@@ -211,7 +221,8 @@ impl Params for V3Conn {
             ParamSpec::new("host", TypeCode::String)
                 .display("Host")
                 .placeholder("192.0.2.10")
-                .dest(),
+                .dest()
+                .reach(Over::Udp, ReachPort::Param("port")),
             ParamSpec::new("port", TypeCode::Number)
                 .default(161u64)
                 .bounds(1.0, 65535.0)
@@ -259,7 +270,7 @@ impl Params for V3Conn {
         ]
     }
 
-    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_driver_api::LinkResult<Self> {
         let c = V3Conn {
             host: field::string(m, "host")?,
             port: field::int(m, "port")?,
@@ -492,7 +503,7 @@ impl Params for Point {
         ]
     }
 
-    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_driver_api::LinkResult<Self> {
         fn bad(m: impl Into<String>) -> LinkError {
             LinkError::invalid_parameter(m)
         }
@@ -1001,11 +1012,9 @@ impl Driver for SnmpDriver {
         let deadline = started + Self::io_timeout(conn);
         let timeout = Duration::from_millis(conn.timeout_ms().into());
         let target = format!("{}:{}", conn.host(), conn.port());
-        let addrs = tokio::time::timeout(timeout, tokio::net::lookup_host(&target))
+        let addrs = wyrm_link_io::timeout(timeout, wyrm_link_io::lookup_host(&target))
             .await
-            .map_err(|tokio::time::error::Elapsed { .. }| {
-                DriverError::Transport(format!("resolve {target}: timeout"))
-            })?
+            .map_err(|_elapsed| DriverError::Transport(format!("resolve {target}: timeout")))?
             .map_err(|e| DriverError::Transport(format!("resolve {target}: {e}")))?;
         let addrs = ipv4_first(addrs);
         if addrs.is_empty() {
@@ -1405,7 +1414,7 @@ mod tests {
         )
     }
 
-    fn point(kv: &[(&str, Value)]) -> wyrm_link_sdk::Result<Point> {
+    fn point(kv: &[(&str, Value)]) -> wyrm_driver_api::LinkResult<Point> {
         Point::from_value(&map(kv))
     }
 
@@ -1547,7 +1556,7 @@ mod tests {
         assert_eq!(SnmpDriver::point_meta(&auto).ty, Some(TypeCode::Dynamic));
     }
 
-    fn v3(kv: &[(&str, Value)]) -> wyrm_link_sdk::Result<Conn> {
+    fn v3(kv: &[(&str, Value)]) -> wyrm_driver_api::LinkResult<Conn> {
         let mut m = vec![
             ("host", Value::from("127.0.0.1")),
             ("user", "ops".into()),

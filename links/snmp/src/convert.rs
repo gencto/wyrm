@@ -2,8 +2,7 @@
 
 use wyrm_core::value::whole;
 use wyrm_core::{TypeCode, Value};
-use wyrm_link_sdk::driver::ParamEnum;
-use wyrm_link_sdk::ParamEnum;
+use wyrm_driver_api::ParamEnum;
 
 use crate::ber::{self, SnmpValue};
 

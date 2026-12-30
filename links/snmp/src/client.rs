@@ -15,10 +15,9 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
-use tokio::net::UdpSocket;
-use tokio::time::Instant;
 use tracing::debug;
-use wyrm_link_sdk::driver::{DriverError, Outcome};
+use wyrm_driver_api::{DriverError, Outcome};
+use wyrm_link_io::{Instant, UdpSocket};
 use zeroize::Zeroizing;
 
 use crate::ber::{Oid, SnmpValue};
@@ -246,7 +245,7 @@ pub struct Session {
 /// same key, boots and time gives two ciphertexts with one keystream, so a
 /// guessable fallback (the clock) is no answer.
 fn random_u64() -> Result<u64, DriverError> {
-    random_u64_from(wyrm_core::rand::fill)
+    random_u64_from(wyrm_link_io::random)
 }
 
 fn random_u64_from<E: std::fmt::Display>(
@@ -501,7 +500,7 @@ impl Session {
     async fn wait(&mut self, ids: &[i32], sent: Instant) -> Result<Option<Pdu>, Fail> {
         let deadline = sent + self.timeout;
         loop {
-            let n = match tokio::time::timeout_at(deadline, self.sock.recv(&mut self.buf)).await {
+            let n = match wyrm_link_io::timeout_at(deadline, self.sock.recv(&mut self.buf)).await {
                 Err(_) => return Ok(None),
                 Ok(Err(e)) => return Err(Fail::Error(io_err(&e))),
                 Ok(Ok(n)) => n,
@@ -802,15 +801,15 @@ impl Session {
             }
             let deadline = sent + self.timeout;
             let found = loop {
-                let n = match tokio::time::timeout_at(deadline, self.sock.recv(&mut self.buf)).await
-                {
-                    Err(_) => break None,
-                    Ok(Err(e)) => {
-                        self.outcomes.push(Outcome::Error);
-                        return Err(io_err(&e));
-                    }
-                    Ok(Ok(n)) => n,
-                };
+                let n =
+                    match wyrm_link_io::timeout_at(deadline, self.sock.recv(&mut self.buf)).await {
+                        Err(_) => break None,
+                        Ok(Err(e)) => {
+                            self.outcomes.push(Outcome::Error);
+                            return Err(io_err(&e));
+                        }
+                        Ok(Ok(n)) => n,
+                    };
                 match msg::decode(&self.buf[..n]) {
                     Ok(Message::V3(m))
                         if ids.contains(&m.msg_id) && !m.usm.engine_id.is_empty() =>
