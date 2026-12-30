@@ -3,9 +3,9 @@
 //! (`wyrm-link-guest`) writes what a [`Driver`](crate::Driver) says, the host (`links/wasm`)
 //! reads it.
 //!
-//! The host trusts none of it. [`decode`] refuses bytes beyond a bound before it reads them, every
-//! list has a largest count that is checked before room is made for it ([`Decode`] of the types
-//! here, [`decode_list`]), and every text that is shown, logged or kept goes through [`cut`] or a
+//! The host trusts none of it. [`decode`] refuses bytes beyond a bound before it reads them and
+//! charges what they take in memory against a [`DecodeBudget`], every list has a largest count
+//! that is checked before it is read ([`Decode`] of the types here, [`decode_list`]), and every text that is shown, logged or kept goes through [`cut`] or a
 //! check of its length.
 
 use crate::params::{Kind, ParamSpec, Params, Reach, ReachPort};
@@ -13,8 +13,9 @@ use crate::{DriverError, Level, LinkError, Outcome, Reading};
 use minicbor::{decode as de, encode as en, Decode, Decoder, Encode, Encoder};
 use std::collections::BTreeMap;
 use std::time::Duration;
+use wyrm_core::budget::Charge;
 use wyrm_core::meta::Editor;
-use wyrm_core::{ActionMeta, NodeMeta, Status, Value};
+use wyrm_core::{ActionMeta, DecodeBudget, NodeMeta, Status, Value};
 
 /// Largest answer of any call, bytes.
 pub const MAX_REPLY: usize = 4 << 20;
@@ -48,11 +49,11 @@ pub const MAX_ACTIONS: usize = 64;
 pub const MAX_COUNTERS: usize = 64;
 /// Action tables of a driver, and actions whose answer is a folder.
 pub const MAX_TABLES: usize = 2 * MAX_KINDS;
-/// Items (numbers, texts, lists, maps) of one answer: one of a byte takes tens of bytes once it is
-/// read. [`MAX_READINGS`] fit.
-pub const MAX_ITEMS: usize = 512 << 10;
-/// An answer of fewer bytes is not counted.
-const COUNTED: usize = 64 << 10;
+/// Items (numbers, texts, lists, maps) of one answer. [`MAX_READINGS`] fit.
+pub const MAX_ITEMS: usize = wyrm_core::budget::MAX_DECODED_ITEMS;
+/// Most memory of a point's meta, and of its table of actions, once they are read. Each point
+/// keeps its table: one of [`MAX_ACTIONS`] with a param each fits.
+pub const MAX_POINT_DECODED: usize = 512 << 10;
 
 /// `s` within `max` bytes, cut on a character border.
 pub fn cut(mut s: String, max: usize) -> String {
@@ -73,60 +74,96 @@ fn unread(what: &str, e: impl std::fmt::Display) -> LinkError {
     LinkError::internal(cut(format!("component: {what}: {e}"), MAX_TEXT))
 }
 
-/// `bytes` are at most `max`, of at most [`MAX_ITEMS`] items.
-fn bounded(what: &str, bytes: &[u8], max: usize) -> Result<(), LinkError> {
+/// Read `bytes` of a component, at most `max` of them, within the budget of one answer.
+pub fn decode<T: for<'b> Decode<'b, DecodeBudget>>(
+    what: &str,
+    bytes: &[u8],
+    max: usize,
+) -> Result<T, LinkError> {
+    read(what, bytes, max, DecodeBudget::answer(), |d, b| {
+        d.decode_with(b)
+    })
+}
+
+/// Read what a component says of one point ([`PointFacts`]): its meta or its actions.
+pub fn decode_of_point<T: for<'b> Decode<'b, DecodeBudget>>(
+    what: &str,
+    bytes: &[u8],
+) -> Result<T, LinkError> {
+    let budget = DecodeBudget::new(
+        MAX_POINT_DECODED,
+        MAX_ITEMS,
+        wyrm_core::budget::MAX_DECODED_DEPTH,
+    );
+    read(what, bytes, MAX_POINT_META, budget, |d, b| d.decode_with(b))
+}
+
+/// Read what the broker sent: its own data, so without a bound.
+pub fn decode_own<T: for<'b> Decode<'b, ()>>(what: &str, bytes: &[u8]) -> Result<T, LinkError> {
+    wyrm_core::codec::from_slice(bytes).map_err(|e| unread(what, e))
+}
+
+fn read<T>(
+    what: &str,
+    bytes: &[u8],
+    max: usize,
+    mut budget: DecodeBudget,
+    f: impl FnOnce(&mut Decoder<'_>, &mut DecodeBudget) -> Result<T, de::Error>,
+) -> Result<T, LinkError> {
     if bytes.len() > max {
         return Err(unread(
             what,
             format!("{} bytes, at most {max}", bytes.len()),
         ));
     }
-    if bytes.len() > COUNTED && max != usize::MAX {
-        let mut d = Decoder::new(bytes);
-        // one that is no CBOR ends the count, and is refused when it is read
-        if d.tokens().take_while(Result::is_ok).count() > MAX_ITEMS {
-            return Err(unread(what, format!("more than {MAX_ITEMS} items")));
-        }
-    }
-    Ok(())
-}
-
-/// Read `bytes`, at most `max` of them (`usize::MAX`: they are the broker's own).
-pub fn decode<T: for<'b> Decode<'b, ()>>(
-    what: &str,
-    bytes: &[u8],
-    max: usize,
-) -> Result<T, LinkError> {
-    bounded(what, bytes, max)?;
-    wyrm_core::codec::from_slice(bytes).map_err(|e| unread(what, e))
+    budget.read(bytes, f).map_err(|e| unread(what, e))
 }
 
 /// Read a list of exactly `n` from `bytes`, at most `max` of them.
-pub fn decode_list<T: for<'b> Decode<'b, ()>>(
+pub fn decode_list<T: for<'b> Decode<'b, DecodeBudget>>(
     what: &str,
     bytes: &[u8],
     max: usize,
     n: usize,
 ) -> Result<Vec<T>, LinkError> {
-    bounded(what, bytes, max)?;
-    let mut d = Decoder::new(bytes);
-    match d.array().map_err(|e| unread(what, e))? {
+    read(what, bytes, max, DecodeBudget::answer(), |d, budget| {
+        let all = exactly(d, budget, n)?;
+        match d.position() == bytes.len() {
+            true => Ok(all),
+            false => Err(de::Error::message("more than the list")),
+        }
+    })
+}
+
+/// A list of `n`, which is what its header has to say.
+fn exactly<'b, T: Decode<'b, DecodeBudget>>(
+    d: &mut Decoder<'b>,
+    budget: &mut DecodeBudget,
+    n: usize,
+) -> Result<Vec<T>, de::Error> {
+    match d.array()? {
         Some(said) if usize::try_from(said).is_ok_and(|said| said == n) => {}
-        Some(said) => return Err(unread(what, format!("{said} of {n}"))),
-        None => return Err(unread(what, "indefinite array")),
+        Some(said) => return Err(de::Error::message(format!("{said} of {n}"))),
+        None => return Err(de::Error::message("indefinite array")),
     }
-    let all = (0..n)
-        .map(|_| d.decode())
-        .collect::<Result<Vec<T>, _>>()
-        .map_err(|e| unread(what, e))?;
-    match d.position() == bytes.len() {
-        true => Ok(all),
-        false => Err(unread(what, "more than the list")),
+    items(d, budget, n)
+}
+
+fn items<'b, C: Charge, T: Decode<'b, C>>(
+    d: &mut Decoder<'b>,
+    ctx: &mut C,
+    n: usize,
+) -> Result<Vec<T>, de::Error> {
+    let mut all = Vec::new();
+    for _ in 0..n {
+        ctx.room(&mut all)?;
+        all.push(d.decode_with(ctx)?);
     }
+    Ok(all)
 }
 
 /// A list of at most `MAX`: what the header says is checked before anything is read.
-fn few<'b, C, T: Decode<'b, C>, const MAX: usize>(
+fn few<'b, C: Charge, T: Decode<'b, C>, const MAX: usize>(
     d: &mut Decoder<'b>,
     ctx: &mut C,
 ) -> Result<Vec<T>, de::Error> {
@@ -137,7 +174,7 @@ fn few<'b, C, T: Decode<'b, C>, const MAX: usize>(
         .ok()
         .filter(|n| *n <= MAX)
         .ok_or_else(|| de::Error::message(format!("a list of {n}, at most {MAX}")))?;
-    (0..n).map(|_| d.decode_with(ctx)).collect()
+    items(d, ctx, n)
 }
 
 /// A [`LinkError`].
@@ -203,7 +240,7 @@ impl Tier {
 
 /// One parameter ([`ParamSpec`]).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
-#[cbor(map)]
+#[cbor(map, context_bound = "Charge")]
 pub struct ParamDef {
     #[n(0)]
     pub name: String,
@@ -284,7 +321,7 @@ impl From<ParamSpec> for ParamDef {
 
 /// One node kind ([`Kind`]).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
-#[cbor(map)]
+#[cbor(map, context_bound = "Charge")]
 pub struct KindDef {
     #[n(0)]
     pub id: String,
@@ -310,13 +347,18 @@ pub fn kinds<P: Params>() -> Vec<KindDef> {
 }
 
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
-#[cbor(array)]
+#[cbor(array, context_bound = "Charge")]
 pub struct ActionDef {
     #[n(0)]
     pub name: String,
     #[n(1)]
     pub meta: ActionMeta,
 }
+
+/// The [`ActionDef`]s of one point.
+#[derive(Debug, Clone, PartialEq, Encode, Decode)]
+#[cbor(transparent, context_bound = "Charge")]
+pub struct Actions(#[cbor(n(0), decode_with = "few::<_, _, MAX_ACTIONS>")] pub Vec<ActionDef>);
 
 pub fn actions(list: Vec<(&'static str, ActionMeta)>) -> Vec<ActionDef> {
     list.into_iter()
@@ -329,7 +371,7 @@ pub fn actions(list: Vec<(&'static str, ActionMeta)>) -> Vec<ActionDef> {
 
 /// The driver actions of one kind of connection or device.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
-#[cbor(array)]
+#[cbor(array, context_bound = "Charge")]
 pub struct ActionTable {
     #[n(0)]
     pub device: bool,
@@ -350,7 +392,7 @@ impl ActionTable {
 
 /// The answer of `describe`: the constants of a driver.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
-#[cbor(map)]
+#[cbor(map, context_bound = "Charge")]
 pub struct Describe {
     #[n(0)]
     pub name: String,
@@ -387,7 +429,7 @@ pub struct Describe {
 
 /// A config: its kind and its params, every one there (the host has applied the schema).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
-#[cbor(array)]
+#[cbor(array, context_bound = "Charge")]
 pub struct Config {
     #[n(0)]
     pub kind: String,
@@ -461,7 +503,7 @@ pub struct PointFacts {
     /// declares the node.
     #[cbor(n(1), with = "minicbor::bytes")]
     pub meta: Vec<u8>,
-    /// CBOR of the [`ActionDef`]s; empty: none.
+    /// CBOR of the [`Actions`]; empty: none.
     #[cbor(n(2), with = "minicbor::bytes")]
     pub actions: Vec<u8>,
 }
@@ -501,7 +543,7 @@ impl PointFacts {
 
 /// The points of a `set-plan`.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
-#[cbor(array)]
+#[cbor(array, context_bound = "Charge")]
 pub struct PlanPoint {
     #[n(0)]
     pub id: String,
@@ -511,7 +553,7 @@ pub struct PlanPoint {
 
 /// The node of an `invoke`: neither is the connection.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
-#[cbor(array)]
+#[cbor(array, context_bound = "Charge")]
 pub struct Aim {
     #[n(0)]
     pub dev: Option<PlanPoint>,
@@ -522,7 +564,7 @@ pub struct Aim {
 /// What `convert` builds: connections, or one folder. A branch is the text of `export`
 /// ([`crate::branch`]), which the host reads within the bounds of any import.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
-#[cbor(array)]
+#[cbor(array, context_bound = "Charge")]
 pub struct Built {
     #[cbor(n(0), decode_with = "few::<_, _, MAX_BRANCHES>")]
     pub branches: Vec<String>,
@@ -537,7 +579,7 @@ pub struct Built {
 
 /// A device that came ([`crate::Arrival`]).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
-#[cbor(array)]
+#[cbor(array, context_bound = "Charge")]
 pub struct Came {
     #[n(0)]
     pub name: String,
@@ -549,7 +591,7 @@ pub struct Came {
 
 /// The answer of a call on a connection.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
-#[cbor(array)]
+#[cbor(array, context_bound = "Charge")]
 pub struct Reply<T> {
     #[n(0)]
     pub result: T,
@@ -685,7 +727,7 @@ impl<C> Encode<C> for Answer {
     }
 }
 
-impl<'b, C> Decode<'b, C> for Answer {
+impl<'b, C: Charge> Decode<'b, C> for Answer {
     fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, de::Error> {
         match d.array()? {
             Some(1) => Ok(Answer(Ok(d.decode_with(ctx)?))),
@@ -732,21 +774,15 @@ impl<C> Encode<C> for Readings {
     }
 }
 
-impl<'b, C> Decode<'b, C> for Readings {
+impl<'b, C: Charge> Decode<'b, C> for Readings {
     fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, de::Error> {
         let n = d
             .array()?
             .ok_or_else(|| de::Error::message("indefinite array"))?;
-        // `n` is what the component says: room for what the bytes can hold, 3 for a reading
-        let left = d.input().len().saturating_sub(d.position());
-        let n = usize::try_from(n).unwrap_or(usize::MAX);
-        if n > left / 3 {
-            return Err(de::Error::end_of_input());
-        }
-        if n > MAX_READINGS {
+        if n > MAX_READINGS as u64 {
             return Err(de::Error::message("too many readings"));
         }
-        let mut out = Vec::with_capacity(n);
+        let mut out = Vec::new();
         for _ in 0..n {
             let parts = d.array()?;
             let id = d.str()?;
@@ -760,6 +796,7 @@ impl<'b, C> Decode<'b, C> for Readings {
                 Some(4) => (Err(read_error(d)?), d.decode_with(ctx)?),
                 _ => return Err(de::Error::message("a reading has two to four parts")),
             };
+            ctx.room(&mut out)?;
             out.push(Reading {
                 point,
                 value,
@@ -774,7 +811,12 @@ impl<'b, C> Decode<'b, C> for Readings {
 mod tests {
     use super::*;
 
-    fn back<T: Encode<()> + for<'b> Decode<'b, ()> + PartialEq + std::fmt::Debug>(v: T) {
+    fn back<T>(v: T)
+    where
+        T: Encode<()> + PartialEq + std::fmt::Debug,
+        T: for<'b> Decode<'b, ()> + for<'b> Decode<'b, DecodeBudget>,
+    {
+        assert_eq!(decode_own::<T>("test", &encode(&v)).unwrap(), v);
         assert_eq!(decode::<T>("test", &encode(&v), MAX_REPLY).unwrap(), v);
     }
 
@@ -869,7 +911,7 @@ mod tests {
         assert_eq!(all(&empty(300), 300).unwrap().len(), 300);
         for n in [0, 299, 301] {
             let e = all(&empty(300), n).unwrap_err();
-            assert_eq!(e.message, format!("component: check: 300 of {n}"));
+            assert!(e.message.ends_with(&format!(" 300 of {n}")), "{e:?}");
         }
         let mut more = empty(2);
         more.push(0xa0);
@@ -922,6 +964,107 @@ mod tests {
         };
         let all = encode(&Readings(vec![r; MAX_READINGS]));
         assert!(decode::<Readings>("poll", &all, MAX_REPLY).is_ok());
+    }
+
+    /// `n` maps of one entry.
+    fn maps(n: usize) -> Value {
+        Value::Array(vec![Value::Map([(String::new(), Value::Null)].into()); n])
+    }
+
+    fn over<T: std::fmt::Debug>(r: Result<T, LinkError>) -> bool {
+        matches!(&r, Err(e) if e.message.contains("bytes when decoded"))
+    }
+
+    /// Security: what an answer takes in memory is bounded, wherever a value may be in it.
+    #[test]
+    fn an_answer_is_charged_for_what_it_takes_in_memory() {
+        const FITS: usize = 20_000;
+        const OVER: usize = 60_000;
+        let answer = |n| encode(&Answer(Ok(maps(n))));
+        assert!(decode::<Answer>("invoke", &answer(FITS), MAX_REPLY).is_ok());
+        assert!(over(decode::<Answer>("invoke", &answer(OVER), MAX_REPLY)));
+        // many readings with a small value each
+        let poll = |n| {
+            encode(&Reply {
+                result: Readings(vec![Reading::untimed("p".into(), Ok(maps(1))); n]),
+                cut: false,
+                outcomes: Vec::new(),
+                came: Vec::new(),
+                note: None,
+                tasks: false,
+            })
+        };
+        let read = |n| decode::<Reply<Readings>>("poll", &poll(n), MAX_REPLY);
+        assert!(read(FITS).is_ok() && over(read(OVER)));
+        let built = |n| {
+            encode(&Built {
+                branches: Vec::new(),
+                report: maps(n),
+                overwrite: false,
+                merge: false,
+            })
+        };
+        let read = |n| decode::<Built>("convert", &built(n), MAX_REPLY);
+        assert!(read(FITS).is_ok() && over(read(OVER)));
+        let checked = |n| {
+            let v = [Config {
+                kind: String::new(),
+                params: maps(n),
+            }];
+            decode_list::<Config>("check", &encode(&v), MAX_REPLY, 1)
+        };
+        assert!(checked(FITS).is_ok() && over(checked(OVER)));
+        // the broker's own is not bounded
+        assert!(decode_own::<Answer>("args", &answer(OVER)).is_ok());
+    }
+
+    /// Lists that are made here are charged as they grow.
+    #[test]
+    fn lists_are_charged() {
+        fn left<T: for<'b> Decode<'b, DecodeBudget>>(bytes: &[u8]) -> usize {
+            let mut b = DecodeBudget::answer();
+            b.decode::<T>(bytes).unwrap();
+            wyrm_core::budget::MAX_DECODED_BYTES - b.bytes_left()
+        }
+        let readings = Readings(vec![Reading::untimed("p".into(), Ok(Value::Null)); 1000]);
+        assert!(left::<Readings>(&encode(&readings)) > 1000 * size_of::<Reading>());
+        let action = ActionDef {
+            name: "a".into(),
+            meta: ActionMeta::new(),
+        };
+        let acts = Actions(vec![action; MAX_ACTIONS]);
+        assert!(left::<Actions>(&encode(&acts)) > MAX_ACTIONS * size_of::<ActionDef>());
+        // of a `check`
+        let none = vec![Checked::default(); 1000];
+        let mut few = DecodeBudget::new(1000 * size_of::<Checked>(), MAX_ITEMS, 9);
+        assert!(few
+            .read(&encode(&none), |d, b| exactly::<Checked>(d, b, 1000))
+            .is_err());
+    }
+
+    #[test]
+    fn what_a_point_says_has_a_budget_of_its_own() {
+        let table = |params: usize| {
+            let mut meta = ActionMeta::new().display("An action of a point");
+            for p in ('a'..='z').take(params) {
+                meta = meta.param(p, Default::default());
+            }
+            let all = (0..MAX_ACTIONS).map(|i| ActionDef {
+                name: format!("action{i}"),
+                meta: meta.clone(),
+            });
+            encode(&Actions(all.collect()))
+        };
+        for (params, fits) in [(1, true), (10, true), (16, false)] {
+            let bytes = table(params);
+            assert!(bytes.len() <= MAX_POINT_META);
+            let r = decode_of_point::<Actions>("actions", &bytes);
+            assert!(if fits { r.is_ok() } else { over(r) }, "{params}");
+        }
+        let meta = |n| encode(&NodeMeta::number().attr("a", maps(n)));
+        assert!(decode_of_point::<NodeMeta>("meta", &meta(500)).is_ok());
+        assert!(over(decode_of_point::<NodeMeta>("meta", &meta(1000))));
+        assert!(decode_of_point::<NodeMeta>("meta", &vec![0; MAX_POINT_META + 1]).is_err());
     }
 
     /// A component's error never reads as success.

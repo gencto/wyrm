@@ -971,6 +971,44 @@ async fn an_idle_link_starts_the_new_code_after_stop() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An answer over the budget is an error of the call. Values over the budget of their event fail
+/// the event as too many commands do: none is published and the app starts again.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_app_sends_is_decoded_within_a_budget() {
+    let test = "what_an_app_sends_is_decoded_within_a_budget";
+    if component(test).is_none() {
+        return;
+    }
+    let dir = data_dir("maps");
+    let cfg = config("echo", &[("maps", Value::Bool(true))]);
+    let h = start::<Wasm>(cfg, &dir, Vec::new()).await;
+    let maps = |n: u64, publish| map(&[("n", Value::UInt(n)), ("publish", Value::Bool(publish))]);
+    // each call has a budget of its own
+    for _ in 0..3 {
+        let (s, v) = invoke(&h, "maps", maps(25_000, false)).await;
+        assert_eq!(s, Status::Ok);
+        assert!(matches!(v, Some(Value::Array(a)) if a.len() == 25_000));
+    }
+    let (s, _) = invoke(&h, "maps", maps(55_000, false)).await;
+    assert_eq!(s, Status::InvalidMessage);
+    // the app runs on: one of its answers was refused
+    let (s, _) = invoke(&h, "maps", maps(20_000, true)).await;
+    assert_eq!(s, Status::Ok);
+    // the two values of one call share its budget, and one alone would fit
+    let (s, _) = invoke(&h, "maps", maps(30_000, true)).await;
+    assert_eq!(s, Status::ResourceExhausted);
+    let mut back = Status::Busy;
+    for _ in 0..100 {
+        (back, _) = invoke(&h, "maps", maps(1, true)).await;
+        if back == Status::Ok {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(back, Status::Ok);
+    h.stop().await;
+}
+
 // ---------- world detection ----------
 
 #[test]

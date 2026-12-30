@@ -15,3 +15,7 @@ Wasmtime component host: WIT wyrm:flow/node + wyrm:link/point, no imports, fuel/
 Iteration 8 (first version): `wyrm-wasm-host` and the flow node `wasm` (`put_artifact`, content-addressed artifacts, hot load by deploy). Profiles (`pub/**`, spec 0.1.2) served by the admin, inherited in the SDK (`expand=true`, `has_override`).
 
 Sockets of a driver (ADR 0086 step 3): `src/driver.rs` only moves the calls to a `DriverIo`, which the embedder gives with `DriverRunner::set_io` for the time of one open connection; without it every call is refused. The grants are the embedder's (`links/wasm/src/driver/net.rs`). `src/driver/wake.rs` waits for the sockets and for the `Signal` together.
+
+## Data from a component
+
+It is decoded only through a `DecodeBudget`. The arguments of an app's host calls share the budget in `Ctx`, which `arm` renews before each call (`Ctx::decode`); one over it fails the event with `resource_exhausted`, as too many commands do. An app's error goes through `app_error`. The caller decodes what a call returns, with a budget of its own.

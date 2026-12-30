@@ -1,5 +1,6 @@
 //! `~meta` — node metadata. Spec: 02-meta.
 
+use crate::budget::Charge;
 use crate::codec::canonical_str_order;
 use crate::decode::borrowed;
 use crate::named::OrUnknown;
@@ -419,15 +420,19 @@ fn dec_toc(d: &mut Decoder<'_>) -> Result<TextOrCode, decode::Error> {
     })
 }
 
-fn dec_str_array(d: &mut Decoder<'_>) -> Result<Vec<String>, decode::Error> {
+fn dec_str_array<C: Charge>(
+    d: &mut Decoder<'_>,
+    ctx: &mut C,
+) -> Result<Vec<String>, decode::Error> {
     let mut out = Vec::new();
     for s in d.array_iter::<&str>()? {
+        ctx.room(&mut out)?;
         out.push(s?.to_owned());
     }
     Ok(out)
 }
 
-fn dec_str_value_map<'b, C>(
+fn dec_str_value_map<'b, C: Charge>(
     d: &mut Decoder<'b>,
     ctx: &mut C,
 ) -> Result<BTreeMap<String, Value>, decode::Error> {
@@ -442,7 +447,7 @@ fn map_len(d: &mut Decoder<'_>) -> Result<u64, decode::Error> {
         .ok_or_else(|| decode::Error::message("indefinite map not allowed here"))
 }
 
-impl<'b, C> Decode<'b, C> for ParamMeta {
+impl<'b, C: Charge> Decode<'b, C> for ParamMeta {
     fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, decode::Error> {
         let mut p = ParamMeta::default();
         for _ in 0..map_len(d)? {
@@ -460,7 +465,7 @@ impl<'b, C> Decode<'b, C> for ParamMeta {
                 _ => match d.u32()? {
                     1 => p.ty = Some(TypeCode::try_from(d.u8()?).map_err(bad("type"))?),
                     2 => p.unit = Some(dec_toc(d)?),
-                    3 => p.enum_values = Some(dec_str_array(d)?),
+                    3 => p.enum_values = Some(dec_str_array(d, ctx)?),
                     _ => d.skip()?,
                 },
             }
@@ -469,7 +474,7 @@ impl<'b, C> Decode<'b, C> for ParamMeta {
     }
 }
 
-impl<'b, C> Decode<'b, C> for ActionMeta {
+impl<'b, C: Charge> Decode<'b, C> for ActionMeta {
     fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, decode::Error> {
         let mut a = ActionMeta::default();
         for _ in 0..map_len(d)? {
@@ -477,7 +482,9 @@ impl<'b, C> Decode<'b, C> for ActionMeta {
                 "params" => {
                     for _ in 0..map_len(d)? {
                         let k = d.str()?.to_owned();
-                        a.params.insert(k, ParamMeta::decode(d, ctx)?);
+                        let p = ParamMeta::decode(d, ctx)?;
+                        ctx.entry::<String, ParamMeta>(a.params.len())?;
+                        a.params.insert(k, p);
                     }
                 }
                 "result" => {
@@ -506,7 +513,7 @@ impl<'b, C> Decode<'b, C> for ActionMeta {
     }
 }
 
-impl<'b, C> Decode<'b, C> for NodeMeta {
+impl<'b, C: Charge> Decode<'b, C> for NodeMeta {
     fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, decode::Error> {
         let mut m = NodeMeta::default();
         for _ in 0..map_len(d)? {
@@ -514,7 +521,7 @@ impl<'b, C> Decode<'b, C> for NodeMeta {
                 0 => m.is = Some(dec_profile(d)?),
                 1 => m.ty = Some(TypeCode::try_from(d.u8()?).map_err(bad("type"))?),
                 2 => m.unit = Some(dec_toc(d)?),
-                3 => m.enum_values = Some(dec_str_array(d)?),
+                3 => m.enum_values = Some(dec_str_array(d, ctx)?),
                 4 => m.writable = Some(Writable::try_from(d.u8()?).map_err(bad("writable"))?),
                 5 => m.invokable = Some(Perm::try_from(d.u8()?).map_err(bad("invokable"))?),
                 6 => m.cfg = Some(dec_str_value_map(d, ctx)?),
@@ -523,11 +530,13 @@ impl<'b, C> Decode<'b, C> for NodeMeta {
                     let mut acts = BTreeMap::new();
                     for _ in 0..map_len(d)? {
                         let k = d.str()?.to_owned();
-                        acts.insert(k, ActionMeta::decode(d, ctx)?);
+                        let a = ActionMeta::decode(d, ctx)?;
+                        ctx.entry::<String, ActionMeta>(acts.len())?;
+                        acts.insert(k, a);
                     }
                     m.actions = Some(acts);
                 }
-                9 => m.children = Some(dec_str_array(d)?),
+                9 => m.children = Some(dec_str_array(d, ctx)?),
                 10 => m.rev = Some(d.u32()?),
                 11 => m.has_children = Some(d.bool()?),
                 12 => m.display = Some(d.str()?.to_owned()),
@@ -543,7 +552,7 @@ impl<'b, C> Decode<'b, C> for NodeMeta {
     }
 }
 
-impl<'b, C> Decode<'b, C> for MetaPatch {
+impl<'b, C: Charge> Decode<'b, C> for MetaPatch {
     fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, decode::Error> {
         let mut rev = None;
         let mut patch = BTreeMap::new();
@@ -553,7 +562,9 @@ impl<'b, C> Decode<'b, C> for MetaPatch {
                     if d.str()? == "patch" {
                         for _ in 0..map_len(d)? {
                             let k = d.u32()?;
-                            patch.insert(k, Value::decode(d, ctx)?);
+                            let v = Value::decode(d, ctx)?;
+                            ctx.entry::<u32, Value>(patch.len())?;
+                            patch.insert(k, v);
                         }
                     } else {
                         d.skip()?;

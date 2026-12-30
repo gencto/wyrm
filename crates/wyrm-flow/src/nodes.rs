@@ -1945,6 +1945,8 @@ enum EmitsError {
     Trailing,
     #[error(transparent)]
     Decode(#[from] minicbor::decode::Error),
+    #[error(transparent)]
+    Budget(#[from] wyrm_core::codec::CodecError),
 }
 
 /// Why a call of a `wasm` node gave no samples.
@@ -1963,13 +1965,16 @@ fn decode_emits(b: &[u8]) -> Result<Vec<(String, wyrm_core::Sample)>, EmitsError
     if n > WASM_MAX_EMITS {
         return Err(EmitsError::Many);
     }
+    // the emits of one call share a budget
+    let mut budget = wyrm_core::DecodeBudget::answer();
+    budget.walk(b)?;
     let mut out = Vec::new();
     for _ in 0..n {
         if d.array()? != Some(2) {
             return Err(EmitsError::NotPair);
         }
         let port = d.str()?.to_owned();
-        let s: wyrm_core::Sample = d.decode()?;
+        let s: wyrm_core::Sample = d.decode_with(&mut budget)?;
         out.push((port, s));
     }
     if d.position() != b.len() {
@@ -2067,5 +2072,32 @@ mod tests {
         assert_eq!(said(&[]), "end of input bytes");
         // bytes after the array
         assert_eq!(said(&[0x80, 0x00]), "emits: trailing bytes");
+    }
+
+    /// The emits of one call share a budget, and what is skipped in them counts too.
+    #[test]
+    fn emits_are_decoded_within_a_budget() {
+        // `emits` samples of `n` maps of one entry each
+        let emits = |emits: u8, n: u16| {
+            let mut b = vec![0x80 + emits];
+            for _ in 0..emits {
+                b.extend([0x82, 0x61, b'p', 0xa1, 0, 0x99]);
+                b.extend(n.to_be_bytes());
+                b.extend([0xa1, 0x60, 0xf6].repeat(n.into()));
+            }
+            b
+        };
+        assert_eq!(decode_emits(&emits(2, 20_000)).unwrap().len(), 2);
+        // one sample may be over it, or only all together; a value takes half as much on 32 bits
+        for (k, n) in [(2, 60_000), (6, 20_000)] {
+            let e = decode_emits(&emits(k, n)).unwrap_err().to_string();
+            assert!(e.contains("bytes when decoded"), "{e}");
+        }
+        // a sample with a key that nobody reads
+        let mut deep = vec![0x81, 0x82, 0x61, b'p', 0xa1, 9];
+        deep.extend([0x81; 100]);
+        deep.push(0xf6);
+        let e = decode_emits(&deep).unwrap_err().to_string();
+        assert!(e.contains("nesting deeper"), "{e}");
     }
 }

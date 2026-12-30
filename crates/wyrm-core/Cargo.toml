@@ -42,6 +42,12 @@ rustls = { workspace = true, optional = true, features = ["ring", "std"] }
 [dev-dependencies]
 postcard.workspace = true
 serde_json.workspace = true
+# benches/decode.rs, tests/budget_memory.rs: the counting allocator and the PERF lines
+wyrm-bench.workspace = true
+
+[[bench]]
+name = "decode"
+harness = false
 
 [lints]
 workspace = true

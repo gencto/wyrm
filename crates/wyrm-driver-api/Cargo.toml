@@ -15,7 +15,12 @@ wyrm-link-sdk-derive = { path = "../wyrm-link-sdk-derive" }
 thiserror.workspace = true
 minicbor.workspace = true
 # Branch export/import text (ruling 11).
+serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+# tests/branch_memory.rs: the counting allocator
+wyrm-bench.workspace = true
 
 [lints]
 workspace = true

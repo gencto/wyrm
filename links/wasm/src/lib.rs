@@ -32,8 +32,9 @@ use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::oneshot;
+use wyrm_core::codec::CodecError;
 use wyrm_core::meta::Writable;
-use wyrm_core::{NodeMeta, TypeCode, Value};
+use wyrm_core::{DecodeBudget, NodeMeta, TypeCode, Value};
 use wyrm_link_sdk::driver::{Driver, DriverError, PointId};
 use wyrm_link_sdk::{ParamEnum, Params};
 use wyrm_wasm_host::{DriverWorld, Host, Limits, LinkDriver, NetPolicy, Slot};
@@ -112,8 +113,8 @@ pub struct Point {
     pub unit: String,
 }
 
-/// Each point's reading (CBOR) or the component's error.
-type Readings = Vec<(PointId, Result<Vec<u8>, String>)>;
+/// Each point's reading or the component's error.
+type Readings = Vec<(PointId, Result<Value, DriverError>)>;
 
 enum Req {
     /// `(point, cfg CBOR)` of one poll.
@@ -154,13 +155,31 @@ fn json_value(j: &serde_json::Value) -> Value {
 }
 
 /// A reading: the `~val` payload `{0: v, 1: q, 2: t}` (its value), or a
-/// bare value.
-fn reading(b: &[u8]) -> Result<Value, DriverError> {
-    if let Ok(s) = wyrm_core::codec::from_slice::<wyrm_core::Sample>(b) {
-        return Ok(s.v);
+/// bare value. The readings of a poll share `budget`.
+fn reading(b: &[u8], budget: &mut DecodeBudget) -> Result<Value, DriverError> {
+    match budget.decode::<wyrm_core::Sample>(b) {
+        Ok(s) => Ok(s.v),
+        Err(e @ CodecError::Budget(_)) => Err(e),
+        Err(_) => budget.decode(b),
     }
-    wyrm_core::codec::from_slice::<Value>(b)
-        .map_err(|e| DriverError::Point(format!("component reading: {e}")))
+    .map_err(|e| DriverError::Point(format!("component reading: {e}")))
+}
+
+/// One poll: `read` each point by its config.
+fn read_all(
+    points: Vec<(PointId, Vec<u8>)>,
+    mut read: impl FnMut(&[u8]) -> Result<Vec<u8>, wyrm_wasm_host::Error>,
+) -> Readings {
+    let mut budget = DecodeBudget::answer();
+    points
+        .into_iter()
+        .map(|(id, cfg)| {
+            let v = read(&cfg)
+                .map_err(|e| DriverError::Point(e.to_string()))
+                .and_then(|b| reading(&b, &mut budget));
+            (id, v)
+        })
+        .collect()
 }
 
 fn component_path(name: &str) -> Result<PathBuf, DriverError> {
@@ -204,11 +223,7 @@ fn serve(
     while let Ok(req) = rx.recv() {
         match req {
             Req::Read(points, reply) => {
-                let out = points
-                    .into_iter()
-                    .map(|(id, cfg)| (id, d.read(&cfg).map_err(|e| e.to_string())))
-                    .collect();
-                let _ = reply.send(out);
+                let _ = reply.send(read_all(points, |cfg| d.read(cfg)));
             }
             Req::Write(cfg, value, reply) => {
                 let _ = reply.send(d.write(&cfg, &value).map_err(|e| e.to_string()));
@@ -293,10 +308,7 @@ impl Driver for Wasm {
             return out;
         }
         match answer.await {
-            Ok(results) => out.extend(results.into_iter().map(|(id, r)| {
-                let v = r.map_err(DriverError::Point).and_then(|b| reading(&b));
-                (id, v)
-            })),
+            Ok(results) => out.extend(results),
             Err(_) => {
                 let e = DriverError::Transport("component stopped".into());
                 out.extend(ask.into_iter().map(|(id, _)| (id, Err(e.clone()))));
@@ -361,6 +373,7 @@ mod tests {
 
     #[test]
     fn readings_and_json() {
+        let reading = |b: &[u8]| reading(b, &mut DecodeBudget::answer());
         assert_eq!(reading(&[0xa3, 0, 7, 1, 0, 2, 0]).unwrap(), Value::UInt(7));
         assert_eq!(reading(&[0x05]).unwrap(), Value::UInt(5));
         assert!(reading(&[0xff]).is_err());
@@ -370,5 +383,31 @@ mod tests {
         assert!(json_cbor("cfg", "{bad").is_err());
         assert!(component_path("../x").is_err());
         assert!(component_path("").is_err());
+    }
+
+    #[test]
+    fn the_readings_of_a_poll_share_a_budget() {
+        // `n` maps of one entry, bare or as a sample
+        let maps = |n: u16, sample: bool| {
+            let mut b = if sample { vec![0xa1, 0] } else { Vec::new() };
+            b.push(0x99);
+            b.extend(n.to_be_bytes());
+            b.extend([0xa1, 0x60, 0xf6].repeat(n.into()));
+            b
+        };
+        for sample in [false, true] {
+            let poll = |sizes: &[u16]| {
+                let points = sizes.iter().map(|n| (n.to_string(), Vec::new()));
+                let mut n = sizes.iter();
+                read_all(points.collect(), |_| Ok(maps(*n.next().unwrap(), sample)))
+            };
+            let over = |v: &Result<Value, DriverError>| matches!(v, Err(DriverError::Point(m)) if m.contains("bytes when decoded"));
+            assert!(over(&poll(&[60_000])[0].1));
+            // the third is too much after two; a small one still fits
+            let all = poll(&[20_000, 20_000, 20_000, 1]);
+            let refused: Vec<bool> = all.iter().map(|(_, v)| over(v)).collect();
+            assert_eq!(refused, [false, false, true, false]);
+            assert!(all[3].1.is_ok());
+        }
     }
 }

@@ -6914,6 +6914,7 @@ dependencies = [
  "subtle",
  "thiserror 2.0.21",
  "tracing",
+ "wyrm-bench",
  "zeroize",
 ]
 
@@ -6933,8 +6934,10 @@ name = "wyrm-driver-api"
 version = "0.4.3"
 dependencies = [
  "minicbor",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "wyrm-bench",
  "wyrm-core",
  "wyrm-link-io",
  "wyrm-link-sdk-derive",

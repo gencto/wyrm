@@ -80,21 +80,35 @@ impl AppError {
 
     /// Bytes that do not decode, or carry a status code we do not know, give `internal_error`.
     pub fn from_cbor(bytes: &[u8]) -> Self {
-        Self::try_from_cbor(bytes)
-            .unwrap_or_else(|| Self::new(Status::InternalError, "unreadable error from the app"))
+        minicbor::decode(bytes).unwrap_or_else(|_| Self::unreadable())
     }
 
-    fn try_from_cbor(bytes: &[u8]) -> Option<Self> {
-        let mut d = Decoder::new(bytes);
+    /// As [`from_cbor`](Self::from_cbor), for bytes of a component: they are charged against
+    /// `budget`, and an error that costs more is unreadable.
+    pub fn from_cbor_within(bytes: &[u8], budget: &mut wyrm_core::DecodeBudget) -> Self {
+        budget.decode(bytes).unwrap_or_else(|_| Self::unreadable())
+    }
+
+    fn unreadable() -> Self {
+        Self::new(Status::InternalError, "unreadable error from the app")
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for AppError {
+    fn decode(d: &mut Decoder<'b>, _: &mut C) -> Result<Self, minicbor::decode::Error> {
+        let no = minicbor::decode::Error::message;
         let (mut status, mut msg) = (None, None);
-        for _ in 0..d.map().ok()?? {
-            match d.str().ok()? {
-                "status" => status = Status::try_from(d.u8().ok()?).ok(),
-                "msg" => msg = Some(d.str().ok()?.to_owned()),
-                _ => d.skip().ok()?,
+        for _ in 0..d.map()?.ok_or_else(|| no("indefinite map"))? {
+            match d.str()? {
+                "status" => status = Status::try_from(d.u8()?).ok(),
+                "msg" => msg = Some(d.str()?.to_owned()),
+                _ => d.skip()?,
             }
         }
-        Some(Self::new(status?, msg?))
+        match (status, msg) {
+            (Some(status), Some(msg)) => Ok(Self { status, msg }),
+            _ => Err(no("an error without a status or a text")),
+        }
     }
 }
 
@@ -657,6 +671,27 @@ mod tests {
             AppError::from_cbor(&[0xff, 0x00, 0x13]).status,
             Status::InternalError
         );
+    }
+
+    #[test]
+    fn an_app_error_may_be_read_within_a_budget() {
+        let read = |b: &[u8]| {
+            let mut budget = wyrm_core::DecodeBudget::new(1000, 100, 10);
+            AppError::from_cbor_within(b, &mut budget)
+        };
+        let e = AppError::new(Status::Busy, "x".repeat(900));
+        assert_eq!(read(&e.to_cbor()), e);
+        let long = AppError::new(Status::Busy, "x".repeat(1000));
+        assert_eq!(read(&long.to_cbor()).status, Status::InternalError);
+        // a key that is skipped, nested deeper than the budget lets it
+        let mut deep = vec![0xa3, 0x61, b'x'];
+        deep.extend([0x81; 9]);
+        deep.push(0xf6);
+        deep.extend_from_slice(&e.to_cbor()[1..]);
+        assert_eq!(read(&deep), e);
+        deep.insert(3, 0x81);
+        assert_eq!(read(&deep).status, Status::InternalError);
+        assert_eq!(AppError::from_cbor(&deep), e);
     }
 
     #[test]

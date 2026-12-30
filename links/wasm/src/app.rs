@@ -18,7 +18,7 @@ use std::sync::Mutex;
 
 use tokio::sync::watch;
 
-use wyrm_core::{Status, Value};
+use wyrm_core::{DecodeBudget, Status, Value};
 use wyrm_link_api::buffer::BufferHost;
 use wyrm_link_api::AppError;
 use wyrm_link_portable::{Engine, Event, Fault, MakeEngine, PortableConfig, Runtime};
@@ -181,12 +181,13 @@ impl WasmEngine {
                     Err(e) => return Ok(Err(e)),
                 };
                 match r.on_invoke(host, &path, &action, &args, &who.to_cbor())? {
-                    Ok(b) => wyrm_core::codec::from_slice::<Value>(&b)
+                    Ok(b) => DecodeBudget::answer()
+                        .decode::<Value>(&b)
                         .map(Some)
                         .map_err(|e| {
                             AppError::new(
                                 Status::InvalidMessage,
-                                format!("the app's answer is not CBOR: {e}"),
+                                format!("the app's answer cannot be read: {e}"),
                             )
                         }),
                     Err(e) => Err(e),

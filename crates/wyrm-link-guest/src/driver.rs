@@ -255,7 +255,7 @@ mod guest {
 
     /// What the host sends is its own: no bound but the memory of the instance.
     fn read<T: for<'b> minicbor::Decode<'b, ()>>(what: &str, b: &[u8]) -> Result<T, Vec<u8>> {
-        wire::decode(what, b, usize::MAX).map_err(refused)
+        wire::decode_own(what, b).map_err(refused)
     }
 
     fn params<P: Params>(what: &str, b: &[u8]) -> Result<P, Vec<u8>> {

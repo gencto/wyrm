@@ -35,7 +35,7 @@ pub fn store_cost(key_len: usize, value_len: usize) -> u64 {
 }
 
 /// Most bytes, as [`size`] counts them, of the commands of one event.
-pub const MAX_COMMAND_BYTES: usize = 32 << 20;
+pub const MAX_COMMAND_BYTES: usize = wyrm_core::budget::MAX_DECODED_BYTES;
 
 /// Bytes of an encoding, with the room each item takes in memory: an array of small numbers is far
 /// larger there than on the wire.
@@ -443,7 +443,9 @@ impl BufferHost {
         id
     }
 
-    fn fail(&mut self, e: AppError) {
+    /// The event went over a bound: [`finish`](Self::finish) gives the first such error, and no
+    /// command of the event is applied.
+    pub fn fail(&mut self, e: AppError) {
         self.failed.get_or_insert(e);
     }
 
