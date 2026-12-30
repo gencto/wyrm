@@ -1180,6 +1180,22 @@ impl Control {
         Ok(())
     }
 
+    /// The driver of a new link on `driver` with `params`: a driver of the build that runs one
+    /// component is the installed package of that component.
+    pub(super) fn of_component(&self, driver: &str, mode: Option<Mode>, params: &Value) -> String {
+        let one = params_reach::is_one_component(driver);
+        let mode = mode.unwrap_or(Mode::Embedded);
+        let named = match one {
+            true => params_reach::packages_in(driver, mode, params),
+            false => BTreeSet::new(),
+        };
+        let reg = self.snapshot();
+        let installed = named.iter().find(|name| reg.packages.contains_key(*name));
+        installed.map_or(driver.to_owned(), |name| {
+            format!("{}{name}", packages::DRIVER_PREFIX)
+        })
+    }
+
     /// The link `def` of a backup as it runs here: on the package of its driver where this
     /// build does not have it, in the mode of that package.
     pub(super) fn onto_package(&self, def: &mut LinkDef) -> Result<(), LinkError> {

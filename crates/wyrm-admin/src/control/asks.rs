@@ -24,7 +24,7 @@ impl RunningLink for Runs {
 
 impl EmbeddedHost for Components {
     fn drivers(&self) -> Vec<&'static str> {
-        vec!["wasm"]
+        vec!["app", "driver", "wasm"]
     }
     fn validate(&self, _: &str, params: &Value) -> Result<(), LinkError> {
         match params {
@@ -617,6 +617,121 @@ async fn params_that_a_component_does_not_take() {
     let e = b.act("links", "install", args).await.unwrap_err();
     assert!(e.contains("params.memory_mb"), "{e}");
     assert!(b.state().0.is_empty());
+}
+
+/// `eyes` and `ears`: two components that ask for a grant each.
+fn sense(name: &str, path: &str, version: &str) -> Vec<u8> {
+    let more = json!({
+        "requester": [{ "path": format!("wy/{{site}}/downstream/{path}"), "level": "read" }],
+    });
+    zip(name, version, PackageKind::Wasm, more, "")
+}
+
+/// A link has the asks of each package whose component it runs, and is one of its links.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_has_the_asks_of_each_component() {
+    let here = Here::new("asks-components");
+    here.package(&sense("eyes", "plc", "1.0.0"));
+    here.package(&sense("ears", "meter", "1.0.0"));
+    let b = here.start().await;
+    let runs = |code: &str| map(&[("component", code.into())]);
+    let two = map(&[(
+        "connections",
+        map(&[("a", runs("eyes")), ("b", runs("ears")), ("c", runs("own"))]),
+    )]);
+    let eyes = "package eyes asks for: read on wy/{site}/downstream/plc";
+    let ears = "package ears asks for: read on wy/{site}/downstream/meter";
+    let both = [ears, eyes].join(". ");
+    let grants = [grant("plc", Perm::Read), grant("meter", Perm::Read)];
+    for (id, driver, params, asks, has, on) in [
+        ("a", "app", runs("eyes"), eyes, &grants[..1], "pkg:eyes"),
+        ("d", "driver", runs("eyes"), eyes, &grants[..1], "pkg:eyes"),
+        ("w", "wasm", two, both.as_str(), &grants[..], "wasm"),
+    ] {
+        let args = |accept: bool| {
+            map(&[
+                ("id", id.into()),
+                ("driver", driver.into()),
+                ("params", params.clone()),
+                ("accept", accept.into()),
+            ])
+        };
+        let refused = format!(
+            "{asks}. Nothing is installed: read it, then install again with Accept Requested \
+             Rights"
+        );
+        assert_eq!(b.asks("links", "install", args(false)).await, refused);
+        // another operation has one of them
+        let held = b.ctl.claim_package("eyes").unwrap();
+        let e = b.act("links", "install", args(true)).await.unwrap_err();
+        assert!(e.contains("eyes"), "{e}");
+        drop(held);
+        b.act("links", "install", args(true)).await.unwrap();
+        let l = b.state().0[id].clone();
+        assert_eq!(l.driver, on);
+        let mut has = has.to_vec();
+        has.sort();
+        assert_eq!(l.grants, has, "{id}");
+    }
+    let of = |name: &str| -> Vec<String> {
+        let links = updates::links_of(&b.ctl, name).into_iter();
+        links.map(|l| l.id).collect()
+    };
+    assert_eq!(of("eyes"), ["a", "d", "w"]);
+    assert_eq!(of("ears"), ["w"]);
+    // an operation on the package and one on its link look at each other
+    let held = b.ctl.claim_package("ears").unwrap();
+    assert!(b.ctl.claim_edit("w").is_err());
+    drop(held);
+    let held = b.ctl.claim_edit("w").unwrap();
+    assert!(b.ctl.claim_package("ears").is_err());
+    drop(held);
+    let backup = b.link_backup("w");
+    let held = b.ctl.claim_package("ears").unwrap();
+    let e = b.act("links", "install_backup", backup).await.unwrap_err();
+    assert!(e.contains("ears"), "{e}");
+    drop(held);
+    // a package that a link runs stays
+    let e = b.act("packages/ears", "remove", map(&[])).await;
+    assert_eq!(e.unwrap_err(), "link w runs package ears");
+    // a component that no package has asks for nothing
+    let args = map(&[
+        ("id", "o".into()),
+        ("driver", "app".into()),
+        ("params", runs("own")),
+    ]);
+    b.act("links", "install", args).await.unwrap();
+    assert_eq!(b.state().0["o"].driver, "app");
+}
+
+/// An update of a package gives each link that runs its component what it asks for more, beside
+/// what the link has from its other packages.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_update_of_one_of_two_components() {
+    let here = Here::new("asks-one-of-two");
+    let p = here.package(&sense("eyes", "plc", "1.0.0"));
+    here.package(&sense("ears", "meter", "1.0.0"));
+    let runs = |code: &str| map(&[("component", code.into())]);
+    let two = map(&[("a", runs("eyes")), ("b", runs("ears"))]);
+    let had = vec![grant("meter", Perm::Read), grant("plc", Perm::Read)];
+    here.link("w", &p, &map(&[("connections", two)]), had);
+    let b = here.start().await;
+    let new = |accept: bool| {
+        let Value::Map(mut args) = as_link("e", sense("ears", "pump", "2.0.0")) else {
+            panic!("a map")
+        };
+        args.insert("accept".into(), accept.into());
+        Value::Map(args)
+    };
+    let said = b.asks("links", "install_zip", new(false)).await;
+    let asked = "link w: read on wy/{site}/downstream/pump";
+    assert!(said.contains(asked), "{said}");
+    b.act("links", "install_zip", new(true)).await.unwrap();
+    let mut grants = b.state().0["w"].grants.clone();
+    grants.sort();
+    let mut all = ["meter", "plc", "pump"].map(|p| grant(p, Perm::Read));
+    all.sort();
+    assert_eq!(grants, all);
 }
 
 /// `upstream ▸ add_output` of a driver on a package: the same asks, also when it is not known

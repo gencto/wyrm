@@ -263,6 +263,11 @@ fn params_on_package(
     Ok(params)
 }
 
+/// The manifest or the component of the installed package `p` is not read.
+fn unread(p: &PackageDef, e: &dyn std::fmt::Display) -> LinkError {
+    LinkError::internal(format!("package {}: {e}", p.name))
+}
+
 /// The param with the network list of a link.
 const NET: &str = "net";
 
@@ -404,66 +409,101 @@ impl Admin {
     }
 
     /// `links ▸ install`, and `upstream ▸ add_output` of a driver: a person makes the link `id` on
-    /// `driver` (`mode` left out: what the driver runs as). On a package it gets what a link gets
-    /// that comes with an install of the package, after the same asks; params that the person
-    /// gives are theirs. A driver of the build asks for nothing. A long step, as every install: a
-    /// rebuild of the router waits for it. The package is this install's from the version that is
-    /// read and asked for until the link has started: `busy` while another operation has it.
+    /// `driver` (`mode` left out: what the driver runs as). The link has the asks of each package
+    /// whose component it runs ([`params_reach::packages_in`]), and after the answer the rights of
+    /// each. On a package it gets what a link gets that comes with an install of the package;
+    /// params that the person gives are theirs. What the build has asks for nothing. A long step,
+    /// as every install: a rebuild of the router waits for it. The packages are this install's
+    /// from the versions that are read and asked for until the link has started: `busy` while
+    /// another operation has one.
     pub(super) async fn install_by_driver(
         &self,
         id: String,
         driver: String,
         mode: Option<Mode>,
-        mut params: BTreeMap<String, Value>,
+        params: BTreeMap<String, Value>,
         accept: bool,
         sub: &str,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
         let _busy = self.ctl.busy()?;
         let new = self.ctl.new_link(&id)?;
-        let runs_on = || self.runs_on(&id, driver.clone(), mode, &Value::Map(params.clone()));
-        let _package = match runs_on()?.package {
-            Some(p) => Some(self.ctl.claim_package(&p.name)?),
-            None => None,
+        let mut all = Value::Map(params);
+        let runs_on = || {
+            let driver = self.ctl.of_component(&driver, mode, &all);
+            self.runs_on(&id, driver, mode, &all)
         };
-        // the package as it is under the claim
         let on = runs_on()?;
-        let Some(p) = on.package.clone() else {
-            let rights = LinkRights {
+        let names = params_reach::packages_in(&on.driver, on.mode, &all);
+        let claims = names.iter().map(|name| self.ctl.claim_package(name));
+        let _packages = claims.collect::<Result<Vec<_>, _>>()?;
+        // the packages as they are under the claims
+        let on = runs_on()?;
+        let own = on.package.as_ref().map(|p| p.name.as_str());
+        let mut rights = match own {
+            Some(_) => LinkRights::default(),
+            None => LinkRights {
                 host: host_grants::of_build(&on.driver, on.mode),
                 grants: Vec::new(),
-            };
-            return self
-                .make_link(&new, on, Value::Map(params), rights, sub)
-                .await;
+            },
         };
-        let dir = packages::dir(&self.ctl.packages_root(), &p);
-        let mut caps = packages::capabilities_in(&dir, p.kind)
-            .map_err(|e| LinkError::internal(format!("package {}: {e}", p.name)))?;
-        if let Some(mut c) = caps {
-            // it reads the component
-            let of = p.clone();
-            let read = move |_: &Control| {
-                params_on_package(&dir, &of, params, &mut c).map(|params| (params, c))
-            };
-            let (all, c) = (self.ctl.looks(read).await?)
-                .map_err(|e| LinkError::internal(format!("package {}: {e}", p.name)))?;
-            (params, caps) = (all, Some(c));
+        let reg = self.ctl.registry();
+        let (mut asks, mut said, mut runs) = (Asks::default(), Vec::new(), Vec::new());
+        for p in names.iter().filter_map(|name| reg.packages.get(name)) {
+            let mut caps = self.capabilities_here(p)?;
+            if let Some(c) = caps.take_if(|_| own == Some(p.name.as_str())) {
+                let (with, c) = self.params_on(p, all, c).await?;
+                (all, caps) = (with, Some(c));
+            }
+            let marks = self.ctl.marks_here(p).await;
+            let of_package = asks_of_new_link(p, caps.as_ref(), &marks, Trust::Person);
+            if !of_package.is_empty() {
+                let words = in_words(&of_package).join("; ");
+                said.push(format!("package {} asks for: {words}", p.name));
+            }
+            asks.append(of_package);
+            runs.push((p, caps));
         }
-        let marks = self.ctl.marks_here(&p).await;
-        let accepted = asks_of_new_link(&p, caps.as_ref(), &marks, Trust::Person)
-            .answer(Owner::Package(p.name.clone()), accept)
-            .map_err(|asks| {
+        let accepted = asks
+            .answer(Owner::Link(id.clone()), accept)
+            .map_err(|_said| {
                 LinkError::invalid_parameter(format!(
-                    "package {} asks for: {}. Nothing is installed: read it, then install again \
-                     with Accept Requested Rights",
-                    p.name,
-                    in_words(&asks).join("; ")
+                    "{}. Nothing is installed: read it, then install again with Accept Requested \
+                 Rights",
+                    said.join(". ")
                 ))
             })?;
-        let host = crate::official::host_asked(&p);
-        let rights = given_to_new_link(&accepted, &p, caps.as_ref(), &host)?.into_rights();
-        self.make_link(&new, on, Value::Map(params), rights, sub)
-            .await
+        for (p, caps) in runs {
+            let host = crate::official::host_asked(p);
+            let given = given_to_new_link(&accepted, p, caps.as_ref(), &host)?;
+            rights = rights.and(given.into_rights());
+        }
+        self.make_link(&new, on, all, rights, sub).await
+    }
+
+    /// The capabilities in the manifest of the installed package `p`.
+    fn capabilities_here(&self, p: &PackageDef) -> Result<Option<Capabilities>, LinkError> {
+        let dir = packages::dir(&self.ctl.packages_root(), p);
+        packages::capabilities_in(&dir, p.kind).map_err(|e| unread(p, &e))
+    }
+
+    /// [`params_on_package`] for a link on `p`, with what is left of `caps`.
+    async fn params_on(
+        &self,
+        p: &PackageDef,
+        own: Value,
+        mut caps: Capabilities,
+    ) -> Result<(Value, Capabilities), LinkError> {
+        let dir = packages::dir(&self.ctl.packages_root(), p);
+        let of = p.clone();
+        let own = match own {
+            Value::Map(m) => m,
+            _ => BTreeMap::new(),
+        };
+        // it reads the component
+        let read = move |_: &Control| {
+            params_on_package(&dir, &of, own, &mut caps).map(|all| (Value::Map(all), caps))
+        };
+        self.ctl.looks(read).await?.map_err(|e| unread(p, &e))
     }
 
     /// A new link `id` on `driver` with what is `given`, for an operation that asked for it.
@@ -956,6 +996,10 @@ impl Admin {
             .get(name)
             .cloned()
             .ok_or_else(|| LinkError::not_found(name.to_owned()))?;
+        if let Some(l) = updates::links_of(&self.ctl, name).first() {
+            let why = format!("link {} runs package {name}", l.id);
+            return Err(LinkError::invalid_parameter(why));
+        }
         let files = [
             self.ctl.packages_root().join(name),
             self.ctl.component_store().join(format!("{name}.wasm")),

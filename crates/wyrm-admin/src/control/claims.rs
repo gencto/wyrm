@@ -234,19 +234,19 @@ impl Claims {
         }
     }
 
-    /// Change the definition of link `id`; `busy` while an operation holds it or its package,
-    /// which `package_of` names.
+    /// Change the definition of link `id`; `busy` while an operation holds it or a package of it,
+    /// which `packages_of` names.
     pub fn edit(
         self: &Arc<Self>,
         id: &str,
-        package_of: impl Fn(&str) -> Option<String>,
+        packages_of: impl Fn(&str) -> BTreeSet<String>,
     ) -> Result<Edit, LinkError> {
         *lock(&self.edits).entry(id.to_owned()).or_default() += 1;
         let edit = Edit {
             claims: self.clone(),
             id: id.to_owned(),
         };
-        let package = || self.package_busy(&package_of(id)?);
+        let package = || self.any_package_busy(&packages_of(id));
         match self.link_busy(id).or_else(package) {
             Some(e) => Err(e),
             None => Ok(edit),
@@ -287,18 +287,18 @@ impl Claims {
     }
 
     /// Show the `links` whose data the one running backup copies; `busy` while an operation holds
-    /// one of them or its package, which `package_of` names.
+    /// one of them or a package of it, which `packages_of` names.
     pub fn copying(
         self: &Arc<Self>,
         links: BTreeSet<String>,
-        package_of: impl Fn(&str) -> Option<String>,
+        packages_of: impl Fn(&str) -> BTreeSet<String>,
     ) -> Result<Copying, LinkError> {
         lock(&self.copying).clone_from(&links);
         let claim = Copying {
             claims: self.clone(),
         };
         let held = |id: &String| {
-            let package = || self.package_busy(&package_of(id)?);
+            let package = || self.any_package_busy(&packages_of(id));
             self.link_busy(id).or_else(package)
         };
         match links.iter().find_map(held) {
@@ -381,6 +381,11 @@ impl Claims {
         held.get(name).map(|phase| busy_package(name, phase))
     }
 
+    /// [`Self::package_busy`] of the first of `names` that an operation holds.
+    fn any_package_busy(&self, names: &BTreeSet<String>) -> Option<LinkError> {
+        names.iter().find_map(|name| self.package_busy(name))
+    }
+
     /// The `busy` of an operation that would change one of `links` while
     /// the running backup copies its private data.
     pub fn copied(&self, links: &[String]) -> Option<LinkError> {
@@ -434,12 +439,11 @@ pub(super) fn changed_meanwhile(id: &str) -> LinkError {
     busy(format!("link {id} was changed meanwhile; try again"))
 }
 
-/// The package that link `id` runs from.
-fn package_of(ctl: &Control, id: &str) -> Option<String> {
+/// The packages whose code link `id` runs.
+fn packages_of(ctl: &Control, id: &str) -> BTreeSet<String> {
     let reg = ctl.snapshot();
-    let driver = &reg.links.get(id)?.driver;
-    let name = driver.strip_prefix(packages::DRIVER_PREFIX)?;
-    Some(name.to_owned())
+    let packages = reg.links.get(id).map(params_reach::packages_of);
+    packages.unwrap_or_default()
 }
 
 impl Control {
@@ -456,7 +460,7 @@ impl Control {
 
     /// [`Claims::edit`].
     pub(super) fn claim_edit(&self, id: &str) -> Result<Edit, LinkError> {
-        self.claims.edit(id, |id| package_of(self, id))
+        self.claims.edit(id, |id| packages_of(self, id))
     }
 
     /// [`Claims::edit`] of a link that was read as `def`; `busy` too when it is another one now.
@@ -475,7 +479,7 @@ impl Control {
 
     /// [`Claims::copying`].
     pub(super) fn claim_copying(&self, links: BTreeSet<String>) -> Result<Copying, LinkError> {
-        self.claims.copying(links, |id| package_of(self, id))
+        self.claims.copying(links, |id| packages_of(self, id))
     }
 
     /// [`Claims::long_step`].
@@ -518,7 +522,7 @@ impl Control {
 
     /// The `busy` of a link whose package an operation holds.
     pub(super) fn link_updating(&self, id: &str) -> Option<LinkError> {
-        self.claims.package_busy(&package_of(self, id)?)
+        self.claims.any_package_busy(&packages_of(self, id))
     }
 }
 
@@ -576,7 +580,9 @@ mod tests {
     }
 
     fn copying(c: &Arc<Claims>) -> Result<Copying, LinkError> {
-        c.copying(BTreeSet::from(["l".to_owned()]), |_| Some("p".to_owned()))
+        c.copying(BTreeSet::from(["l".to_owned()]), |_| {
+            BTreeSet::from(["p".to_owned()])
+        })
     }
 
     #[test]
@@ -585,7 +591,7 @@ mod tests {
     }
 
     fn edit(c: &Arc<Claims>) -> Result<Edit, LinkError> {
-        c.edit("l", |_| Some("p".to_owned()))
+        c.edit("l", |_| BTreeSet::from(["p".to_owned()]))
     }
 
     #[test]

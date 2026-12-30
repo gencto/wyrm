@@ -347,6 +347,13 @@ written.
 | `sys/links/<id>` ▸ Remove | The link stops and goes away. A process or external link's id is **retired**: its certificate stays valid until it expires, so the id cannot be used again (ADR 0006). |
 | `sys/packages/<name>` ▸ Remove | Refused while a link runs the package. Otherwise the package files and its WASM component are deleted. |
 
+A link runs a package when it is on it, or when its params name the package as a
+component: `component` of the drivers `app` and `driver`, and of each connection
+of the driver `wasm`. Such a link asks for what each of its packages asks for,
+an update of one of them restarts it, and it is `busy` while an operation has one
+of them. A new link on `app` or `driver` with an installed package as its
+component is made on `pkg:<name>`.
+
 `sys/packages/<name>` shows the version, kind, source and SHA-256 of each
 installed package, and what section 5a adds.
 
