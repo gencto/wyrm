@@ -623,7 +623,7 @@ is the first proposal:
 
 1. Driver components are for 64-bit boards. On ARMv7 a protocol keeps its process package.
 2. CPU: at most 1.5 times the **process form**. Step 3 measures that form for the first time.
-3. Private memory: at most 2 MiB for a link with a component of its own.
+3. Private memory: at most 2 MiB for a link with a component of its own. Withdrawn on 2026-12-30, see "Decided".
 
 The gates for the first value and for missed polls stay as proposed.
 
@@ -751,6 +751,17 @@ The owner accepted the design with each recommended answer (2026-12-28):
 6. Listening for TCP is out. Server kinds stay in the process packages.
 7. Stop after step 5 and review.
 8. `wyrm:app@0.4.0` also gets `on-check` and several values in one event, in step 1.
+
+Decided by the owner on 2026-12-30, after the figures of step 3:
+
+9. The memory gate (2 MiB for a link) is withdrawn. Links stay separate, each a component or a process of its
+   own, and their memory is no gate for now: it is far below what a runtime with a virtual machine takes. The
+   gates for the CPU, for the first value and for missed polls stay.
+10. A site that needs its links to share memory must have a way to do it, with documentation:
+    - Today: several links on one component package share its compiled code. For `mockdev` such a further link
+      cost 0.93 MiB on the Pi 4B, and 1.9 MiB with a component of its own (step 2). SNMP was not measured in
+      this shape. The steps are in `docs/links.md`, "When memory matters".
+    - Planned, not designed and not built: several links in one process.
 
 ## Step 1 as built
 
@@ -1197,7 +1208,7 @@ Memory at rest, `smaps_rollup`, in the container, MiB, 50 points for each connec
 | Gate, decided on 2026-12-29 | Reading here (the board is below) |
 |---|---|
 | CPU at most 1.5 times the process form | Holds here: 0.73 to 1.37, and 0.79 to 1.15 with a subscriber. The case of 20 agents (1.35 and 1.37) is within the noise of the gate |
-| At most 2 MiB for a link with a component of its own | **Not met.** A further link with its own component costs 3.1 to 3.7 MiB, all of it anonymous. As a process it costs 3.2 (anonymous), compiled in 0.8 |
+| At most 2 MiB for a link with a component of its own (withdrawn on 2026-12-30) | **Not met.** A further link with its own component costs 3.1 to 3.7 MiB, all of it anonymous. As a process it costs 3.2 (anonymous), compiled in 0.8 |
 | First value at most 5 s later than the process form | Holds here (0.4 and 2.1 s). A slower core compiles longer |
 | No poll missed | Holds |
 
@@ -1266,7 +1277,7 @@ requests a second, and 102 from the other forms.
 | Gate, decided on 2026-12-29 | Reading on the Pi 4B, 64-bit |
 |---|---|
 | CPU at most 1.5 times the process form | **Holds**: 0.74 to 0.99. The component costs less than the process in each case |
-| At most 2 MiB for a link with a component of its own | **Not met**: 3.3 to 3.7 MiB for a further link, private and anonymous alike. As a process it costs 3.0 (anonymous), compiled in 0.9 |
+| At most 2 MiB for a link with a component of its own (withdrawn on 2026-12-30) | **Not met**: 3.3 to 3.7 MiB for a further link, private and anonymous alike. As a process it costs 3.0 (anonymous), compiled in 0.9 |
 | First value at most 5 s later than the process form | **Holds**: 3.8 s. With 10 000 points it is 4.4 s, near the bound |
 | No poll missed | **Holds**: the same requests in the three forms |
 

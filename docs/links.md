@@ -340,6 +340,42 @@ written.
 `sys/packages/<name>` shows the version, kind, source and SHA-256 of each
 installed package, and what section 5a adds.
 
+### When memory matters
+
+Each link is a process or a component of its own. SNMP on a Raspberry Pi 4B
+(64-bit), 50 points for each connection, anonymous memory:
+
+| | Process package | Component package |
+|---|---|---|
+| The first link | 3.4 MiB | 5.0 MiB |
+| A further link with a package of its own | about 3.0 MiB | 3.3 to 3.7 MiB |
+| A further connection in the same link | 0.9 MiB | 1.1 MiB |
+
+The first component of a broker also brings program code into memory, about
+7 MiB, once. ADR 0086 has all figures.
+
+Two ways to take less:
+
+- **One link with several connections**, when the devices may share a link: its
+  rights, its log and its restarts are then shared too.
+- **Several links on one component package.** They share the compiled code, and
+  each keeps its own tree, rights and id. For the test driver `mockdev` a
+  further link cost 0.93 MiB in this shape and 1.9 MiB with a component of its
+  own. It was not measured for SNMP.
+
+To put several links on one component package:
+
+1. Install the component package (for SNMP: `snmp-wasm`) under the *Name* of the
+   first link.
+2. Install the same version of it again under the *Name* of each further link.
+   The files are reused.
+3. Move a link that runs the process form of the same driver: `sys/links/<id>` ▸
+   Use package, with the component package. Its tree, passwords and grants stay.
+
+An update of the package restarts all its links. Links on one process package
+share only the files: each has a process of its own. Several links in one
+process are not built.
+
 ## 5a. Update a package, roll back, restore points (ADR 0048)
 
 One version of a package is installed, and every link that runs the package
