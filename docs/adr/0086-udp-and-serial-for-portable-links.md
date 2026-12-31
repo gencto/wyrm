@@ -1603,7 +1603,27 @@ for each further one). Only the board says what a further link costs.
 | First value at most 5 s later than the process form | Holds: 0.4 s, 0.5 s with 10 000 points |
 | No poll missed | Holds: `missed_s` is 0.0 in all 72 CPU runs. It leaves out one poll of each device, for the edges of the window. The simulator counted at least 99.1 % of the properties due in each median (3 965 of 4 000 a second, the process form with 20 connections); of the component 99.4 % |
 
-**Raspberry Pi 4B, 64-bit:** not measured yet. The gates are for the board, so they are open until its figures stand here.
+**Raspberry Pi 4B, 64-bit** (Cortex-A72, broker stopped, the whole default run, medians of three, measured on 2026-12-31, binaries of commit 0fa333c6):
+
+| CPU, ms per second | Embedded | Process | Component | Component / process |
+|---|---|---|---|---|
+| 1×1×5×100, 1 000 properties/s | 15.7 | 31.9 | 22.0 | 0.69 |
+| 1×1×10×100, 2 000 properties/s | 29.0 | 58.0 | 41.6 | 0.72 |
+| 1×1×20×100, 4 000 properties/s | 55.2 | 112 | 81.7 | 0.73 |
+| 1×20×1×100, 20 connections | 67.3 | 95.5 | 83.3 | 0.87 |
+| 1×1×100×1, 200 properties/s | 16.7 | 41.8 | 39.4 | 0.94 |
+| with subscribers, 1×1×5×100 | 19.5 | 34.7 | 25.6 | 0.74 |
+| with subscribers, 1×1×20×100 | 70.7 | 122 | 96.5 | 0.79 |
+| with subscribers, 1×1×100×1 | 18.5 | 42.9 | 42.5 | 0.99 |
+
+| Gate on the board | Reading |
+|---|---|
+| CPU at most 1.5 times the process form | Holds: 0.69 to 0.99 |
+| First value at most 5 s later | Holds: 3 680 ms against 58 ms, 3.6 s later; with the code kept 83 ms. With 10 000 points 10.3 s against 6.1 s, 4.2 s later |
+| No poll missed | Holds: `missed_s` is 0.0 in all 72 CPU runs |
+
+`~set`, p50: 2.95 ms embedded, 4.06 ms process, 3.95 ms component. Private memory as the bench prints it, MiB (embedded / process /
+component): one link 9.8 / 6.6 / 18.6, four links 13.4 / 15.2 / 29.9. The compiled-code cache is off in a default installation, so the first start of a component after a start of the broker compiles; within one run of the broker nothing compiles again.
 
 **The same on a board.** Build as in step 2, with `-p wyrm-link-bacnet --example bacnet_forms`, and the component with
 `cargo build --release -p wyrm-link-bacnet --lib --no-default-features --features wasm --target
@@ -1715,8 +1735,26 @@ link), so the board decides. There is no gate for memory since 2026-12-30.
 One case ran in a linux/arm64 container on the same Mac with the static board binary, to see that it starts: first value
 8.1 / 21.0 / 689 ms, with the code kept 34.4 ms.
 
-**On a Raspberry Pi 4B.** *Not measured yet: the figures of the board go here*, in the tables above with a column of their
-own, and the three gates read again for 64-bit. Until then the reading above is of the Mac alone, and the gate is open.
+**On a Raspberry Pi 4B, 64-bit** (Cortex-A72, broker stopped, the whole default run, medians of three, measured on 2026-12-31, binaries of commit 0ed64a64):
+
+| CPU, ms per second | Embedded | Process | Component | Component / process |
+|---|---|---|---|---|
+| 1×1×50 | 2.99 | 7.39 | 3.75 | 0.51 |
+| 1×1×200 | 5.62 | 12.9 | 6.92 | 0.53 |
+| 1×5×50 | 10.8 | 18.1 | 14.6 | 0.81 |
+| 1×5×200 | 25.5 | 49.6 | 32.7 | 0.66 |
+| with subscribers, 1×1×200 | 6.79 | 14.0 | 7.93 | 0.57 |
+| with subscribers, 1×5×50 | 13.4 | 20.2 | 16.6 | 0.82 |
+
+| Gate on the board | Reading |
+|---|---|
+| CPU at most 1.5 times the process form | Holds: 0.51 to 0.82 |
+| First value at most 5 s later | Holds by a little: 4 940 ms against 49 ms, 4.9 s later (200 points: 4 980 against 108); with the code kept 83 ms |
+| No poll missed | Holds: `missed_s` is 0.0 in all 54 CPU runs |
+
+`~set`, p50: 3.03 ms embedded, 4.09 ms process, 3.93 ms component; an action 2.68 / 3.67 / 3.22 ms. Private memory as the bench
+prints it, MiB (embedded / process / component): one link 9.7 / 5.9 / 18.9, four links 12.1 / 13.2 / 29.6, four links of one
+package 12.1 / 13.1 / 22.0. The compiled-code cache is off in a default installation, so the first start of a component after a start of the broker compiles; within one run of the broker nothing compiles again.
 
 **The same on a board.** Build as in step 2, with `-p wyrm-link-enip --example enip_forms`, and the component with
 `cargo build --release -p wyrm-link-enip --lib --no-default-features --features wasm --target
@@ -1797,7 +1835,28 @@ A further link with its own component costs about 2.5 MiB, as a process about 6.
 | First value at most 5 s later than the process form | Holds: 0.5 s, and 4 ms with the code kept |
 | No poll missed | Holds. The bench leaves out one poll of each device, for the edges of the window |
 
-**On a Raspberry Pi 4B:** not measured yet. <!-- s7: the figures of the board go here -->
+**On a Raspberry Pi 4B, 64-bit** (Cortex-A72, broker stopped, the whole default run, medians of three, measured on 2026-12-31, binaries of commit 8a2c247d, before the deadline check of the receive loop):
+
+| CPU, ms per second | Embedded | Process | Component | Component / process |
+|---|---|---|---|---|
+| 1×1×5×100 | 12.6 | 26.1 | 15.3 | 0.59 |
+| 1×1×10×100 | 21.5 | 45.9 | 27.8 | 0.60 |
+| 1×1×20×100 | 40.1 | 85.9 | 52.6 | 0.61 |
+| 1×20×1×100, 20 PLCs | 44.5 | 75.4 | 62.1 | 0.82 |
+| 1×1×100×1 | 15.6 | 38.1 | 35.8 | 0.94 |
+| areas apart, 1×1×20×100 | 46.5 | 97.1 | 70.7 | 0.73 |
+| with subscribers, 1×1×5×100 | 16.5 | 30.8 | 19.3 | 0.63 |
+| with subscribers, 1×1×20×100 | 54.3 | 97.7 | 68.0 | 0.70 |
+| with subscribers, 1×1×100×1 | 16.7 | 39.4 | 38.9 | 0.99 |
+
+| Gate on the board | Reading |
+|---|---|
+| CPU at most 1.5 times the process form | Holds: 0.59 to 0.99 |
+| First value at most 5 s later | Holds: 3 280 ms against 49 ms, 3.2 s later; with the code kept 68 ms. With 10 000 points 7.7 s against 4.1 s, 3.6 s later |
+| No poll missed | Holds: `missed_s` is 0.0 in all 81 CPU runs |
+
+`~set`, p50: 2.88 ms embedded, 3.93 ms process, 3.68 ms component. Private memory as the bench prints it, MiB (embedded / process /
+component): one link 9.7 / 6.1 / 18.3, four links 11.8 / 12.9 / 27.0. The compiled-code cache is off in a default installation, so the first start of a component after a start of the broker compiles; within one run of the broker nothing compiles again.
 
 **The same on a board.** Build as in step 2, with `-p wyrm-link-s7 --example s7_forms`, and the component with
 `cargo build --release -p wyrm-link-s7 --lib --no-default-features --features wasm --target
@@ -1935,8 +1994,28 @@ of `tokio-modbus`: an answer of 205 characters is up to 205 turns of the guest. 
 one of the native form, and an adapter that hands over each character by itself is the worst case, not the usual
 one.
 
-**On a Raspberry Pi 4B: not run yet.** <!-- RASPBERRY-PI-MODBUS: put the board's table and the reading of the three
-gates here, as step 4 has them -->
+**On a Raspberry Pi 4B, 64-bit** (Cortex-A72, broker stopped, the whole default run, medians of three, measured on 2026-12-31, binaries of the branch of this step before its last merges of main):
+
+| CPU, ms per second | Embedded | Process | Component | Component / process |
+|---|---|---|---|---|
+| TCP, 1 device | 4.74 | 10.7 | 5.12 | 0.48 |
+| TCP, 10 connections | 26.4 | 43.2 | 33.9 | 0.78 |
+| TCP, 10 units behind one gateway | 22.8 | 47.1 | 28.2 | 0.60 |
+| RTU 9600 Bd, 2 devices, 16 ms | 11.4 | 23.3 | 14.6 | 0.63 |
+| RTU 9600 Bd, each character by itself | 33.7 | 45.6 | 60.6 | **1.33** |
+| RTU 19200 Bd, 4 devices | 20.2 | 44.1 | 24.8 | 0.56 |
+| TCP with subscribers | 34.4 | 52.2 | 41.3 | 0.79 |
+| RTU with subscribers | 24.5 | 49.9 | 29.4 | 0.59 |
+
+| Gate on the board | Reading |
+|---|---|
+| CPU at most 1.5 times the process form | Holds in all eight cases: 0.48 to 1.33 (on the Mac the case of each character by itself read 2.59) |
+| First value at most 5 s later | **Not held on a cold start, by 0.2 s:** 5 300 ms against 85 ms (TCP, 1 device), 5 840 against 592 (10 connections), 5 940 against 703 (RTU): 5.2 s later each time, all of it the compile of the largest of the four components (853 kB). With the code kept: 126, 650 and 768 ms, at most 65 ms later |
+| No poll missed | Holds: `missed_s` is 0.0 in all 72 CPU runs |
+
+An action, p50: 2.66 ms embedded, 3.67 ms process, 3.15 ms component (TCP); 21.1 / 22.1 / 21.6 ms on RTU 19200 Bd. Private memory as
+the bench prints it, MiB (embedded / process / component): one link 11.2 / 8.0 / 21.4, four links 17.0 / 19.4 / 39.0. The compiled-code cache is off in a default installation, so the first start of a component after a start of the broker compiles; within one run of the broker nothing compiles again.
+The gate of the first value is the owner's: `modbus-wasm` stays `prefer: process`, which this reading does not change.
 
 **The same on a board.** The files are `modbus_forms-aarch64` (static, `aarch64-unknown-linux-gnu`) and
 `wyrm_link_modbus.wasm`. Build them as in step 2, with `-p wyrm-link-modbus --example modbus_forms`, and the
