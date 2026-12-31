@@ -709,7 +709,17 @@ pub async fn invoke_rebuilt(
 ) -> Result<Option<Value>, wyrm_client::ClientError> {
     let c = slow_client(env).await;
     let watch = BrokerWatch::new(env).await;
-    let r = c.invoke_one(node, action, args).await?;
+    // The rebuild before this one may be at its end: the new router answers, and the broker
+    // says `busy: the broker is restarting; try again` until it takes long steps again. Such
+    // an answer started nothing, so the call is made again, as the text says.
+    let r = eventually("the broker takes the action", 40, || async {
+        let r = c.invoke_one(node, action, args.clone()).await;
+        let restarting = |e: &wyrm_client::ClientError| {
+            e.is(wyrm_core::Status::Busy) && e.to_string().contains("restarting")
+        };
+        (!r.as_ref().is_err_and(restarting)).then_some(r)
+    })
+    .await?;
     watch
         .rebuilt(&format!("the rebuild after {action} on {node}"))
         .await;

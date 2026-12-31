@@ -2708,8 +2708,8 @@ async fn a_link_goes_from_process_to_component_and_back() {
     call(node.clone(), "update", params).await;
     reads(2, "the component reads the agent with the sealed passwords").await;
 
-    let e = c.invoke_one(&node, "use_package", to("snmp")).await;
-    assert!(e.unwrap_err().to_string().contains("no net list"));
+    let e = refusal_of_the_new_router(&c, &node, "use_package", to("snmp")).await;
+    assert!(e.contains("no net list"), "{e}");
     let back = map(&[("package", "snmp".into()), ("accept", Value::Bool(true))]);
     let r = invoke_rebuilt(&env, &node, "use_package", back).await;
     r.unwrap();
@@ -3088,8 +3088,8 @@ async fn a_tcp_link_goes_from_process_to_component_and_back() {
     reads(2, "the component reads the controller").await;
     assert!(plc.lock().unwrap().c.sessions > sessions);
 
-    let e = c.invoke_one(&node, "use_package", to("enip", false)).await;
-    assert!(e.unwrap_err().to_string().contains("no net list"));
+    let e = refusal_of_the_new_router(&c, &node, "use_package", to("enip", false)).await;
+    assert!(e.contains("no net list"), "{e}");
     let r = invoke_rebuilt(&env, &node, "use_package", to("enip", true)).await;
     r.unwrap();
     let back = env.ctl.registry().links["e1"].clone();
