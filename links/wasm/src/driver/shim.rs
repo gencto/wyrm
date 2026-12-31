@@ -389,6 +389,11 @@ impl Erased for Shim {
         false
     }
 
+    /// An imported address is no grant ([`Self::open`]).
+    fn reads_imported(&self) -> bool {
+        true
+    }
+
     fn folders(&self) -> bool {
         self.table(|t| t.folders, false)
     }

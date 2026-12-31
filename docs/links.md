@@ -228,7 +228,7 @@ messenger and history sync apps check the same.
   [`docs/modbus.md`](modbus.md).
 - **HTTP** (`links/http`, driver `http`): JSON REST APIs polled on the
   driver framework. Guide: [`docs/http.md`](http.md).
-- **BACnet** (`links/bacnet`): BACnet/IP devices (driver `bacnet`, package `bacnet`). Guide: [`docs/bacnet.md`](bacnet.md).
+- **BACnet** (`links/bacnet`): BACnet/IP devices (driver `bacnet`, package `bacnet`). Also as the component `bacnet-wasm`, whose `net` needs the network of the devices (ADR 0086). Guide: [`docs/bacnet.md`](bacnet.md).
 - **KNX** (`links/knx`, driver and package `knx`): group addresses of a KNX installation over KNXnet/IP tunnelling or routing, with datapoint types and an ETS import. Guide: [`docs/knx.md`](knx.md).
 - **DNP3** (`links/dnp3`, driver `dnp3`): outstations as an IEEE 1815 master over TCP or serial, or outstations that dial in to a listener and appear as devices by themselves, over TLS if asked (IEC 62351-3); every event is a sample at the outstation's time; counter freezes; the register book (an integrity poll) becomes points with `create_from_book` (ADR 0059); a `tcp_server` connection is an outstation that serves the tree to DNP3 masters and takes their commands. Guide: [`docs/dnp3.md`](dnp3.md).
 - **IEC 60870-5-104** (`links/iec104`, driver `iec104`): stations as a controlling station over TCP: general and counter interrogation, spontaneous data, commands and set points with select before execute; the register book (a general interrogation) becomes points with `create_from_book`; a `tcp_server` connection serves the tree to a dispatch SCADA as a controlled station; both kinds speak IEC 62351-3 TLS with certificates, and a client keeps a redundancy group of edition 2 with `backup_hosts`; `serial_101` is the controlling station of an IEC 60870-5-101 line (unbalanced or balanced FT1.2, a serial port or a terminal server) (ADR 0064). Guide: [`docs/iec104.md`](iec104.md).
@@ -1040,13 +1040,15 @@ before and after symbolic links are followed. The component names the port by th
 the choices of the field are the serial devices of this host.
 
 **Two forms of one driver.** A driver crate may ship as a process package and as a component
-(`snmp` and `snmp-wasm`, `mbus` and `mbus-wasm`). The crate stays `kind = "process"` and names its component:
+(`snmp` and `snmp-wasm`, `mbus` and `mbus-wasm`, `bacnet` and `bacnet-wasm`). The crate stays `kind = "process"` and names its component:
 
 ```toml
 [package.metadata.wyrm-link.wasm]
 name = "snmp-wasm"
 default-features = false   # its default features are the native form
-capabilities = { serial = 1 }  # only when it uses serial ports
+# only what it needs beside the addresses of its connections: `serial = 1` for serial ports,
+# `net` for entries that are the same on every site (`udp:bind:47808` of BACnet)
+capabilities = { serial = 1 }
 ```
 
 `wyr link pack --kind wasm` builds it. `sys/links/<id>` ▸ **Use package** `{package, accept?}`

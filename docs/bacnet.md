@@ -16,6 +16,7 @@ async BACnet crate with a fitting licence covers this.
 |---|---|
 | Built in | *Install Link ▸ from Driver*, driver `bacnet`; or `wyrmd link bacnet` as a process link. |
 | Package | `bacnet` (`wyr link pack --manifest-path links/bacnet/Cargo.toml`), binary `wyrm-link-bacnet`. |
+| Component | `bacnet-wasm` (`wyr link pack --kind wasm --manifest-path links/bacnet/Cargo.toml`): the same driver in the broker's sandbox, on 64-bit boards (ADR 0086). `sys/links/<id>` ▸ Use package moves a link between the two packages. Section 9 says what it may reach. |
 
 ## 2. Tree
 
@@ -162,7 +163,8 @@ framework has no way for a driver to mark one point `uncertain`. Read the
 
 Invoke ids are counted per remote device, for the life of the link
 process: a connection that reopens on the same port goes on from the last
-id. A reply is taken only from the device's address (and network) with the
+id. The first id to a device is a random one. In the component the count
+starts again, at a random id, also after an edit of the connection. A reply is taken only from the device's address (and network) with the
 request's invoke id and (in an ACK or Error) its service; a reply that
 comes after its timeout is dropped and counted in `late_replies`.
 
@@ -212,7 +214,49 @@ Diagnostics on each connection and device: `requests`, `errors`,
 Ping: ReadProperty of the device object's `system-status`. Any reply, an
 Error too, means the device is alive.
 
-## 9. Simulator
+## 9. As a component
+
+`bacnet-wasm` has everything of this page. What it may reach is in the link's list
+`net` (`sys/links/<id>` ▸ Update), beside the two addresses of a connection (below):
+
+| Entry | For |
+|---|---|
+| `udp:bind:47808` | The local port of BACnet. The package asks for it. Another `bind_port` needs its own entry, `bind_port = 0` none. |
+| `udp:broadcast:47808` | Who-Is to `255.255.255.255`. The package asks for it. |
+| `udp:<network>:47808`, for example `udp:10.0.5.0/24:47808` | The devices. **You add it**: nobody else knows the network. |
+
+- Without the third entry no device is read. A device with an `address` says so in
+  `error` (`udp:10.0.5.7:47808 is not in the link's net list`): an `address` on a
+  device is not a permission. A device without one says `did not answer Who-Is`, and
+  `who_is` returns an empty list: the answers came and were dropped. `udp_dropped` on
+  the root of the link counts them.
+- Each network with devices needs its entry, also one behind a BBMD or a router (for a
+  router, its own address): the permission for `bbmd` is for the BBMD alone.
+- `broadcast` and `bbmd` of a connection are permissions for exactly that address
+  when a person enters them (not as a default, not from an import). A subnet's own
+  broadcast address (`10.0.5.255`) needs `udp:broadcast:47808` too.
+- Without `udp:broadcast:47808` the connection opens and sends to single addresses
+  only. Devices with an `address` need no more, and a BBMD sends Who-Is on by itself.
+- An address on loopback always needs an entry.
+
+Use package puts the first two entries into the list. Add the network there, or the
+points stay without values. The answers of the install and of Use package say so too.
+
+**What each entry gives away.** The host looks at IP addresses and ports, not at what is
+in a BACnet message:
+
+- `udp:broadcast:47808`, also with no network entered: the component may send any
+  datagram to `255.255.255.255:47808`, so to every host of the local segment. It hears
+  only those that are in `net`.
+- `udp:<network>:47808`: any datagram to every host of that network at this port, and
+  datagrams from each of them, from any port. With `udp:broadcast:47808` also to the
+  broadcast address of that network. Every host there can answer Who-Is for any device
+  instance. Enter the smallest network that has your devices, or single addresses.
+- The address of a BACnet router or a BBMD, in `net` or as `bbmd`: every BACnet network
+  behind it. The number of the network is inside the message, and a BBMD sends a
+  broadcast on to all its networks. The list does not bound that.
+
+## 10. Simulator
 
 `src/sim.rs` (feature `sim`) is a BACnet/IP device on its own UDP port:
 device object, analog-input 1, analog-value 1 (commandable), binary-input
@@ -252,7 +296,7 @@ Tests: `cargo test -p wyrm-link-bacnet --all-features` (codec unit tests on
 byte sequences of the standard's examples; the driver against the
 simulator).
 
-## 10. Known limits
+## 11. Known limits
 
 - **Discovery needs the BACnet port.** Many devices answer Who-Is with a
   broadcast I-Am to port 47808 (the simulator answers unicast). Keep
