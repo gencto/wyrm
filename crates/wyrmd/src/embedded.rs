@@ -4,6 +4,7 @@
 use super::*;
 use wyrm_admin::control::{Reach, Typed};
 use wyrm_core::decode::Record;
+use wyrm_link_wasm::NoWorld;
 
 pub(super) struct Running<L: Link>(pub(super) LinkHandle<L>);
 
@@ -208,21 +209,16 @@ impl EmbeddedHost for Drivers {
             // admin does not ask for a process package, whose params its own binary parses
             d if d.starts_with("pkg:") => {
                 let name = &d["pkg:".len()..];
-                match wyrm_link_wasm::package_world(name) {
-                    Some(ComponentWorld::App) => {
-                        <wyrm_link_wasm::App as Link>::Config::from_params(&app_component(
-                            name,
-                            params.clone(),
-                        )?)
-                        .map(|_| ())
-                    }
-                    Some(ComponentWorld::FrameworkDriver) => {
+                match wyrm_link_wasm::read_package_world(name) {
+                    Ok(ComponentWorld::App) => <wyrm_link_wasm::App as Link>::Config::from_params(
+                        &app_component(name, params.clone())?,
+                    )
+                    .map(|_| ()),
+                    Ok(ComponentWorld::FrameworkDriver) => {
                         DriverConfig::from_params(&app_component(name, params.clone())?).map(|_| ())
                     }
-                    Some(_) => Tree::from_params(params).map(|_| ()),
-                    None => Err(LinkError::invalid_parameter(format!(
-                        "package {name}: no WASM component here"
-                    ))),
+                    Ok(_) => Tree::from_params(params).map(|_| ()),
+                    Err(e) => Err(no_world(&e)),
                 }
             }
             d => Err(LinkError::invalid_parameter(format!("unknown driver {d}"))),
@@ -232,7 +228,7 @@ impl EmbeddedHost for Drivers {
     fn components_fit(&self, driver: &str, params: &Value) -> Result<(), LinkError> {
         match builtin_names().contains(&driver) {
             true => Ok(()),
-            false => components_fit(driver, params, &wyrm_link_wasm::package_world),
+            false => components_fit(driver, params, &wyrm_link_wasm::read_package_world),
         }
     }
 
@@ -258,8 +254,11 @@ impl EmbeddedHost for Drivers {
     ) -> wyrm_admin::control::BoxFut<'static, Result<Vec<String>, LinkError>> {
         let name = name.to_owned();
         Box::pin(async move {
-            if wyrm_link_wasm::package_world(&name) != Some(ComponentWorld::App) {
-                return Ok(Vec::new());
+            match wyrm_link_wasm::read_package_world(&name) {
+                Ok(ComponentWorld::App) => {}
+                // no swap of code that cannot be read: the links restart and say it
+                Err(e @ NoWorld::Unreadable { .. }) => return Err(no_world(&e)),
+                Ok(_) | Err(_) => return Ok(Vec::new()),
             }
             // compiles the component: off the async workers
             tokio::task::spawn_blocking(move || wyrm_link_wasm::app::reload_component(&name))
@@ -307,61 +306,89 @@ impl EmbeddedHost for Drivers {
                     ))),
                 };
             }
+            // The world of a package link's own component, read once and off the async workers.
+            // A file that is absent, unreadable or no component refuses the start here, with
+            // the package, the file and the cause: on no driver would its params mean anything.
+            let own = match driver.strip_prefix("pkg:") {
+                Some(name) => {
+                    let name = name.to_owned();
+                    let read = tokio::task::spawn_blocking(move || {
+                        let world = wyrm_link_wasm::read_package_world(&name);
+                        world.map(|w| (name, w))
+                    });
+                    let world = read
+                        .await
+                        .map_err(|e| LinkError::internal(format!("component: {e}")))?;
+                    Some(world.map_err(|e| no_world(&e))?)
+                }
+                None => None,
+            };
             // it reads the components: off the async workers, and the start does not wait for it
-            let (link, on, of) = (cfg.link.clone(), driver.clone(), params.clone());
+            let (link, on, of, known) = (
+                cfg.link.clone(),
+                driver.clone(),
+                params.clone(),
+                own.clone(),
+            );
             tokio::task::spawn_blocking(move || {
-                if let Err(e) = components_fit(&on, &of, &wyrm_link_wasm::package_world) {
+                let world = |name: &str| match &known {
+                    Some((own, world)) if own == name => Ok(*world),
+                    _ => wyrm_link_wasm::read_package_world(name),
+                };
+                if let Err(e) = components_fit(&on, &of, &world) {
                     tracing::warn!(%link, "{}", e.message);
                 }
             });
-            match driver.as_str() {
+            match (driver.as_str(), own) {
                 // a portable link on a WASM component (ADR 0023)
-                "app" => start_boxed::<wyrm_link_wasm::App>(session, cfg, params).await,
+                ("app", _) => start_boxed::<wyrm_link_wasm::App>(session, cfg, params).await,
                 // a driver of the framework in a component (ADR 0086)
-                "driver" => start_boxed::<DriverLink>(session, cfg, params).await,
+                ("driver", _) => start_boxed::<DriverLink>(session, cfg, params).await,
+                ("wasm", _) => start_boxed::<Framework<Wasm>>(session, cfg, params).await,
                 // a `wasm` package link runs in the broker (ADR 0011, 0012); its component's
-                // exports tell an app from a point driver
-                d if d
-                    .strip_prefix("pkg:")
-                    .and_then(wyrm_link_wasm::package_world)
-                    == Some(ComponentWorld::App) =>
-                {
-                    let params = app_component(&d["pkg:".len()..], params)?;
+                // exports tell an app from a driver of the framework and from a point driver
+                (_, Some((name, ComponentWorld::App))) => {
+                    let params = app_component(&name, params)?;
                     start_boxed::<wyrm_link_wasm::App>(session, cfg, params).await
                 }
-                "wasm" => start_boxed::<Framework<Wasm>>(session, cfg, params).await,
-                d => match d.strip_prefix("pkg:") {
-                    // a driver of the framework in a component (ADR 0086)
-                    Some(name)
-                        if wyrm_link_wasm::package_world(name)
-                            == Some(ComponentWorld::FrameworkDriver) =>
-                    {
-                        let params = app_component(name, params)?;
-                        start_boxed::<DriverLink>(session, cfg, params).await
-                    }
-                    Some(_) => start_boxed::<Framework<Wasm>>(session, cfg, params).await,
-                    None => Err(LinkError::invalid_parameter(format!("unknown driver {d}"))),
-                },
+                (_, Some((name, ComponentWorld::FrameworkDriver))) => {
+                    let params = app_component(&name, params)?;
+                    start_boxed::<DriverLink>(session, cfg, params).await
+                }
+                (_, Some((_, ComponentWorld::Driver | ComponentWorld::Point))) => {
+                    start_boxed::<Framework<Wasm>>(session, cfg, params).await
+                }
+                (d, None) => Err(LinkError::invalid_parameter(format!("unknown driver {d}"))),
             }
         })
     }
 }
 
+/// The refusal for a package whose component gives no world: the text of [`NoWorld`], which
+/// names the package, the file and the cause and nothing of the link's params.
+pub(super) fn no_world(e: &NoWorld) -> LinkError {
+    match e {
+        // the disk's fault, not the caller's
+        NoWorld::Unreadable { .. } => LinkError::internal(e.to_string()),
+        _ => LinkError::invalid_parameter(e.to_string()),
+    }
+}
+
 /// Each component that `params` name for a link on `driver` is one that `driver` runs; `world` says
-/// what a component is. One that is not here passes: the link says so when it starts.
+/// what a component is, or why it cannot say. One that is not here (or is no component) passes:
+/// the link says so when it starts. One whose file cannot be read is refused, as nothing was
+/// checked.
 pub(super) fn components_fit(
     driver: &str,
     params: &Value,
-    world: &dyn Fn(&str) -> Option<ComponentWorld>,
+    world: &dyn Fn(&str) -> Result<ComponentWorld, NoWorld>,
 ) -> Result<(), LinkError> {
     let on = driver.strip_prefix("pkg:");
     // an app and a driver of the framework run one component, with params of their own
-    let own = on.and_then(world);
-    if matches!(
-        own,
-        Some(ComponentWorld::App | ComponentWorld::FrameworkDriver)
-    ) {
-        return Ok(());
+    match on.map(world) {
+        Some(Ok(ComponentWorld::App | ComponentWorld::FrameworkDriver)) => return Ok(()),
+        Some(Err(e @ NoWorld::Unreadable { .. })) => return Err(no_world(&e)),
+        _ => {}
     }
     let refuse =
         |at: String, why: String| Err(LinkError::invalid_parameter(format!("params.{at}: {why}")));
@@ -373,12 +400,11 @@ pub(super) fn components_fit(
     }
     for name in wyrm_admin::control::components_in(driver, params) {
         let fits = match world(&name) {
-            None => true,
-            Some(ComponentWorld::App) => driver == "app",
-            Some(ComponentWorld::FrameworkDriver) => driver == "driver",
-            Some(ComponentWorld::Driver | ComponentWorld::Point) => {
-                driver == "wasm" || on.is_some()
-            }
+            Err(e @ NoWorld::Unreadable { .. }) => return Err(no_world(&e)),
+            Err(_) => true,
+            Ok(ComponentWorld::App) => driver == "app",
+            Ok(ComponentWorld::FrameworkDriver) => driver == "driver",
+            Ok(ComponentWorld::Driver | ComponentWorld::Point) => driver == "wasm" || on.is_some(),
         };
         if !fits {
             let why = format!("{name} does not run on driver {driver}; make a link on pkg:{name}");
