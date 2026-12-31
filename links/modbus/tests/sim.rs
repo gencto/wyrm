@@ -178,6 +178,68 @@ forms! {
     a_set_during_a_scan_is_never_written,
     a_serial_line_reads_and_writes,
     a_late_reply_on_a_serial_line_is_not_taken,
+    a_peer_that_never_stops_sending_ends_the_request,
+}
+
+/// A device that answers each request with bytes that never end; `rtu`: for that framing.
+async fn flood(rtu: bool) -> (u16, std::sync::Arc<AtomicU32>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = std::sync::Arc::new(AtomicU32::new(0));
+    let count = asked.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut s, _)) = listener.accept().await else {
+                return;
+            };
+            let count = count.clone();
+            tokio::spawn(async move {
+                let mut request = [0u8; 64];
+                if !matches!(s.read(&mut request).await, Ok(n) if n > 0) {
+                    return;
+                }
+                count.fetch_add(1, Ordering::Relaxed);
+                // No frame of either framing: RTU finds no CRC that fits, and Modbus TCP reads a
+                // frame of another transaction.
+                let noise = match rtu {
+                    true => [0x01u8, 0x03, 0x02, 0x12].repeat(1024),
+                    false => [0x7Fu8, 0x7F, 0, 0, 0, 3, 1, 3, 0].repeat(512),
+                };
+                while s.write_all(&noise).await.is_ok() {}
+            });
+        }
+    });
+    (port, asked)
+}
+
+/// A reply is read once: what does not fit the request ends it with an error, and nothing reads
+/// on for a better one. So a peer that never stops sending cannot hold a request past its time,
+/// in either form: the connection fails, is opened again, and the link goes on answering.
+async fn a_peer_that_never_stops_sending_ends_the_request<F: Form>() {
+    for transport in ["tcp", "rtu_over_tcp"] {
+        let (port, asked) = flood(transport == "rtu_over_tcp").await;
+        let points = map(&[("v", pt("holding", 10, "u16", &[]))]);
+        let conn = [("transport", Value::from(transport))];
+        let tree = conn_tree(port, &conn, &[("ping", "none".into())], points);
+        let h = start::<F>(tree).await;
+        let error = || match h.ctx().last("c1/error").map(|s| s.v) {
+            Some(Value::Str(e)) if !e.is_empty() => Some(e),
+            _ => None,
+        };
+        wait("the request ends", || error().is_some()).await;
+        let said = error().unwrap();
+        assert!(
+            !said.contains("component") && !said.contains("timed out"),
+            "{transport}: {said}"
+        );
+        // it is opened again and asked again, and the link answers meanwhile
+        wait("asked again", || asked.load(Ordering::Relaxed) >= 2).await;
+        let (_, meta) = h.meta("c1/d1").await;
+        assert!(meta.is_some(), "{transport}");
+        assert!(val(&h, "v").is_none(), "{transport}");
+        h.stop().await;
+    }
 }
 
 /// A serial connection `c1` on `line` with `devices`.
