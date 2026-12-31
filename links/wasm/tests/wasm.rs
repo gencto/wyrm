@@ -111,6 +111,14 @@ async fn without_the_network_the_point_goes_bad() {
     h.stop().await;
 }
 
+/// A disk that does not tell `Ping` from `ping` has the file of the one as that of the other.
+#[test]
+fn a_component_is_known_by_its_own_name() {
+    let name = component();
+    assert!(wyrm_link_wasm::package_world(name).is_some());
+    assert!(wyrm_link_wasm::package_world("Ping").is_none());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unknown_component_fails_the_connection() {
     let _ = component();

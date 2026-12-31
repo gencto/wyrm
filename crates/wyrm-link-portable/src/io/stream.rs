@@ -155,11 +155,14 @@ pub struct DirectStream {
 
 impl DirectStream {
     /// Connect to the first of `all` that answers, before `end`. `all` comes from
-    /// [`IoTable::tcp_addresses`].
+    /// [`IoTable::tcp_addresses`]. The time that is left is shared by the addresses that are left,
+    /// so a silent one does not take it all.
     pub fn connect(all: &[SocketAddr], end: Instant, pause: Pause<'_>) -> Result<Self, AppError> {
         let mut last = err(Status::Disconnected, "connect: no address");
-        for to in all {
-            match Self::dial(*to, end, pause) {
+        for (to, left) in all.iter().zip((1..=all.len()).rev()) {
+            let now = Instant::now();
+            let share = end.saturating_duration_since(now) / u32::try_from(left).unwrap_or(1);
+            match Self::dial(*to, now + share, pause) {
                 Ok(s) => return Ok(s),
                 Err(e) => last = e,
             }

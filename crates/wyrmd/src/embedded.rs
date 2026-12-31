@@ -229,6 +229,13 @@ impl EmbeddedHost for Drivers {
         }
     }
 
+    fn components_fit(&self, driver: &str, params: &Value) -> Result<(), LinkError> {
+        match builtin_names().contains(&driver) {
+            true => Ok(()),
+            false => components_fit(driver, params, &wyrm_link_wasm::package_world),
+        }
+    }
+
     fn slow_start(&self, driver: &str) -> bool {
         // every other driver runs a component
         !builtin_names().contains(&driver)
@@ -300,6 +307,13 @@ impl EmbeddedHost for Drivers {
                     ))),
                 };
             }
+            // it reads the components: off the async workers, and the start does not wait for it
+            let (link, on, of) = (cfg.link.clone(), driver.clone(), params.clone());
+            tokio::task::spawn_blocking(move || {
+                if let Err(e) = components_fit(&on, &of, &wyrm_link_wasm::package_world) {
+                    tracing::warn!(%link, "{}", e.message);
+                }
+            });
             match driver.as_str() {
                 // a portable link on a WASM component (ADR 0023)
                 "app" => start_boxed::<wyrm_link_wasm::App>(session, cfg, params).await,
@@ -331,6 +345,47 @@ impl EmbeddedHost for Drivers {
             }
         })
     }
+}
+
+/// Each component that `params` name for a link on `driver` is one that `driver` runs; `world` says
+/// what a component is. One that is not here passes: the link says so when it starts.
+pub(super) fn components_fit(
+    driver: &str,
+    params: &Value,
+    world: &dyn Fn(&str) -> Option<ComponentWorld>,
+) -> Result<(), LinkError> {
+    let on = driver.strip_prefix("pkg:");
+    // an app and a driver of the framework run one component, with params of their own
+    let own = on.and_then(world);
+    if matches!(
+        own,
+        Some(ComponentWorld::App | ComponentWorld::FrameworkDriver)
+    ) {
+        return Ok(());
+    }
+    let refuse =
+        |at: String, why: String| Err(LinkError::invalid_parameter(format!("params.{at}: {why}")));
+    if let (Some(name), Value::Map(p)) = (on, params) {
+        if Record::of(p.clone()).any("component").is_some() {
+            let why = format!("package {name} runs in a connection: name it there");
+            return refuse("component".into(), why);
+        }
+    }
+    for name in wyrm_admin::control::components_in(driver, params) {
+        let fits = match world(&name) {
+            None => true,
+            Some(ComponentWorld::App) => driver == "app",
+            Some(ComponentWorld::FrameworkDriver) => driver == "driver",
+            Some(ComponentWorld::Driver | ComponentWorld::Point) => {
+                driver == "wasm" || on.is_some()
+            }
+        };
+        if !fits {
+            let why = format!("{name} does not run on driver {driver}; make a link on pkg:{name}");
+            return refuse("component".into(), why);
+        }
+    }
+    Ok(())
 }
 
 /// The params of a `pkg:<name>` app link: its component is the package's own (the world was
@@ -366,16 +421,20 @@ pub(super) fn app_component(name: &str, params: Value) -> Result<Value, LinkErro
 /// Links edited at runtime keep their own tree and are not looked at.
 pub(super) fn check_links(cfg: &Config) -> Result<Vec<String>, Error> {
     let links = cfg.config_links();
+    let host = Drivers::default();
     // a start gives process links their listener (`Config::listen_for_links`)
-    wyrm_admin::control::check_config_links(&Drivers::default(), &links, true)?;
+    wyrm_admin::control::check_config_links(&host, &links, true)?;
+    wyrm_link_wasm::set_component_root(wyrm_admin::control::component_store(&cfg.data_dir));
     let mut wrong = Vec::new();
     for l in links.iter().filter(|l| l.mode != Mode::External) {
         if let Some(r) = builtin_check(&l.driver, &l.params) {
             wrong.extend(r?.into_iter().map(|w| format!("links.{}: {w}", l.id)));
+        } else if let Err(e) = host.components_fit(&l.driver, &l.params) {
+            wrong.push(format!("links.{}: {}", l.id, e.message));
         }
     }
     wrong.extend(wyrm_admin::control::providers::not_here_yet(
-        &Drivers::default().drivers(),
+        &host.drivers(),
         &links,
         &cfg.package_apps(),
         &std::env::current_exe()?,

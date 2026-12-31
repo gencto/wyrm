@@ -348,6 +348,29 @@ written.
 | `sys/links/<id>` ▸ Remove | The link stops and goes away. A process or external link's id is **retired**: its certificate stays valid until it expires, so the id cannot be used again (ADR 0006). |
 | `sys/packages/<name>` ▸ Remove | Refused while a link runs the package. Otherwise the package files and its WASM component are deleted. |
 
+A link runs a package when it is on it, or when its params name the package as a
+component: `component` of the drivers `app` and `driver`, and of each connection
+of the driver `wasm`. The broker reads the params that it has for the link
+(`sys/links/<id>`), not the tree that the link keeps of its own.
+
+- A new link asks for what each of its packages asks for, and an edit (Update,
+  Rollback) for what each package asks whose component the link did not run
+  before: **Accept requested rights**. The name is written as the package has it.
+- An update of one of the packages restarts the link.
+- One operation at a time has the packages of a link: while one of them is
+  updated and checked, an update of another one is `busy`, and so is an edit onto
+  its component.
+- A new link on `app` or `driver` with an installed package as its component is
+  made on `pkg:<name>`. A component that the driver does not run (an app in a
+  connection of `wasm`, for example) is refused in an install and in an edit. In
+  a stored link or one of `wyrmd.json5` that connection fails by itself: the log
+  and `wyrmd check` say it.
+- A package that the params of a link still name is not removed, also when its
+  connection is gone from the link's own tree: take it out of the params (Update)
+  or remove the link. CAUTION: new params replace the link's own tree. Connections,
+  devices and points that were added in it are lost, unless the new params have
+  them: export the tree first.
+
 `sys/packages/<name>` shows the version, kind, source and SHA-256 of each
 installed package, and what section 5a adds.
 
@@ -484,8 +507,11 @@ What the broker does, in this order:
 While the check runs, the package and its links are the check's: another
 install of the package, a new link on it (`links ▸ install` too),
 `sys/packages/<name>` ▸ Remove and a link's Start, Stop, Remove, Update,
-Grant, Accept grants and `log_level` answer `busy`. A new link by the name of a driver
-holds its package in the same way until it has started, and is `busy` while a
+Grant and Accept grants answer `busy`. `log_level` of a process link does too, since the
+process restarts for it; that of any other link can be changed during the check (steps 1–6
+refuse it). A new link by the name of a driver
+holds its packages in the same way until a link in the broker has started, or until the
+start of a process link is asked for, and is `busy` while a
 backup copies the data of another link of the package. A rebuild of the router (another link was
 installed, a grant changed) does not wait for the check and is not held up
 by it: the check steps aside and goes on with the new router, with the time

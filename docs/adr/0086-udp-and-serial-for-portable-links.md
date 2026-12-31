@@ -1483,11 +1483,30 @@ interfaces and the trait `Driver` did not change. No link has the new form by th
 | The transport | An address opens the one that its param says. `reach = "tcp"` lets no datagram out or in, and the other way round |
 | An action | Its arguments grant nothing |
 
+A name that a person entered may lead to a private address, and so also to an address of the broker's own host on the
+local network, on the entered port. Loopback and link-local addresses need an entry of `net`, also by such a name.
+
 **Bounds.** Connections count with the sockets and the serial port: four handles for a connection of the link. One
 send or receive has at most 64 KiB, and the host keeps none of it: what nobody reads yet waits in the kernel. The lookup,
 the connect and the send end at the time that the guest gave, at the end of the call, or at most 50 ms after a cut; a
 receive waits with the cut itself. The host closes a connection when the guest does, when the connection of the link
 closes or is opened again, when `open` failed, and after a trap.
+
+**The close.** A component has 250 ms (`wyrm_wasm_host::CLOSE`) to close its connection, on TCP, UDP and serial lines.
+It may send in this time, on what is open; it opens nothing more. Some devices keep a place for a connection until
+they are told that it is over, and they have few places. Before this, every call of `wyrm:io` in `close` was refused.
+After 250 ms the host ends what still runs, and the component cannot make that later. A component that is ended so
+gets a new instance with the next open. Then the host closes what is left open, as before.
+
+- A driver sends in the `Drop` of its transport, with one poll of the write. A task that it spawns there does not run:
+  nothing drives the tasks of a closed connection.
+- Nobody waits for the close: it runs on the thread of the connection. So a stop, an edit, `use_package`, an update, a
+  remove and the shutdown of the broker take no longer than before. Only the next open of the same connection waits,
+  250 ms at most.
+- The grants are those that the connection was opened with. After an edit that takes an address away, the old
+  connection says its last word to the old address in these 250 ms, and then the new one opens.
+- When the process of the broker ends sooner than that, the last message may be lost. The device then frees the place at
+  its own time, as after a loss of power.
 
 **Where it differs from tokio natively, and why:**
 
@@ -1497,6 +1516,16 @@ closes or is opened again, when `open` failed, and after a trap.
 | After a failed write the connection sends no more | The interface does not say how much went out |
 | `shutdown` closes both ways | There is no half-close in the interface. The links of this step close after it |
 | `TCP_NODELAY` is always on | The host sets it: requests are short, and each waits for its answer |
+
+**Known limits.**
+
+- The addresses of a name share the time of a connect: each gets an equal part of what is left, so a silent one does not
+  take all of it.
+- Nothing bounds how often a component connects and closes, or how many datagrams it sends, inside one call. It
+  reaches granted addresses only.
+- There is no TCP keepalive. A driver finds a dead device by its own requests, which have their timeouts.
+- A lookup that the system does not answer holds one of the four places for lookups until the system gives it up, also
+  after the call was cut. It is the same for datagrams.
 
 **What breaks.** Nothing that is installed. A component that imports `wyrm:io/tcp` needs a broker of this version.
 

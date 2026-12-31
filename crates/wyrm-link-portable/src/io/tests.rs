@@ -1243,6 +1243,18 @@ fn a_connect_ends_with_its_time_and_with_its_call() {
     assert!(begun.elapsed() < Duration::from_secs(20), "{asked}");
 }
 
+/// Of the addresses of a name a silent one takes its part of the time, and the next one is dialled.
+#[test]
+fn a_silent_address_leaves_time_for_the_next() {
+    let (_l, silent, _held) = deaf();
+    let l = std::net::TcpListener::bind((LO, 0)).unwrap();
+    let to = l.local_addr().unwrap();
+    let begun = Instant::now();
+    let s = DirectStream::connect(&[silent, silent, to], soon(900), &mut |_| true).unwrap();
+    assert_eq!(s.s.peer_addr().unwrap(), to);
+    assert!(begun.elapsed() >= Duration::from_millis(550));
+}
+
 /// The next address is tried after one that refuses, and nothing but the addresses given.
 #[test]
 fn a_refused_address_is_passed_over() {
