@@ -109,6 +109,9 @@ both_forms! {
     rates_wrap_and_start_again,
     silent_agent_degrades_quality,
     a_late_reply_is_never_taken,
+    the_bookkeeping_of_dropped_replies_is_bounded,
+    a_flood_does_not_hold_the_discovery,
+    strangers_do_not_hold_a_request,
     unreachable_agent_then_reconnect,
     localhost_reaches_an_ipv4_agent,
     an_ipv6_only_agent_is_reached_after_ipv4,
@@ -764,6 +767,147 @@ async fn silent_agent_degrades_quality<F: Form>() {
     agent.lock().unwrap().silent = false;
     wait("good again", || qual(&h, "name") == Some(Quality::Good)).await;
     h.stop().await;
+}
+
+/// Held by a test whose simulator sends without end: such tests take turns, because each keeps
+/// several cores busy.
+static FLOODS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The number in the diagnostics leaf `name` of the connection.
+fn count<L: Link>(h: &TestHarness<L>, name: &str) -> u64 {
+    match h.ctx().last(&format!("c1/{name}")).map(|s| s.v) {
+        Some(Value::UInt(n)) => n,
+        _ => 0,
+    }
+}
+
+/// The diagnostics have a timeout and, in `name`, every message that was dropped for it: more
+/// than one operation of a component may tell one by one.
+async fn all_drops_are_counted<L: Link>(h: &TestHarness<L>, name: &str) {
+    // the leaves are published every 10 s, one after another
+    let t0 = std::time::Instant::now();
+    while (count(h, "timeouts") == 0 || count(h, name) == 0)
+        && t0.elapsed() < Duration::from_secs(15)
+    {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (timeouts, dropped) = (count(h, "timeouts"), count(h, name));
+    assert!(
+        timeouts > 0,
+        "the timeout is counted beside {dropped} {name}"
+    );
+    let one_by_one = wyrm_driver_api::wire::MAX_OUTCOMES as u64;
+    assert!(
+        dropped > one_by_one * (timeouts + 1),
+        "{dropped} {name}, {timeouts} timeouts"
+    );
+}
+
+/// Dropped datagrams are counted, not kept, for a timeout of seconds, and the request ends at its
+/// own time: the connection stays, and the diagnostics have them all.
+async fn the_bookkeeping_of_dropped_replies_is_bounded<F: Form>() {
+    let _alone = FLOODS.lock().await;
+    for (flood, leaf) in [
+        (sim::Flood::Late, "late_replies"),
+        (sim::Flood::Garbage, "undecodable_replies"),
+    ] {
+        let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
+        let points = map(&[("name", scalar(SYS_NAME, &[]))]);
+        let conn = v2c(addr.port(), &[("timeout_ms", Value::UInt(3000))]);
+        let h = start::<F>(tree(&conn, &[], points)).await;
+        wait("good", || qual(&h, "name") == Some(Quality::Good)).await;
+        agent.lock().unwrap().flood = Some(flood);
+        let mut left = false;
+        wait("a request timed out", || {
+            left |= state(&h, "c1").as_deref() != Some("connected");
+            qual(&h, "name").is_some_and(|q| q != Quality::Good)
+        })
+        .await;
+        agent.lock().unwrap().flood = None;
+        wait("good again", || {
+            left |= state(&h, "c1").as_deref() != Some("connected");
+            qual(&h, "name") == Some(Quality::Good)
+        })
+        .await;
+        assert!(!left, "{flood:?}: the connection stays");
+        all_drops_are_counted(&h, leaf).await;
+        h.stop().await;
+    }
+}
+
+/// What one operation tells of thousands of dropped replies is a few entries, not one for each.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operation_tells_few_outcomes() {
+    let _alone = FLOODS.lock().await;
+    use wyrm_driver_api::{Driver, DriverError, Outcome, Params};
+    use wyrm_link_snmp::SnmpDriver;
+    let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
+    let mut params = v2c(addr.port(), &[("timeout_ms", Value::UInt(2000))]);
+    params.retain(|(k, _)| *k != "kind");
+    let schema = <SnmpDriver as Driver>::Conn::kind_schema("snmp_v2c").unwrap();
+    let params = wyrm_driver_api::params::normalize(&schema, &map(&params)).unwrap();
+    let conn = Params::from_kind_map("snmp_v2c", &params).unwrap();
+    let mut t = SnmpDriver::open(&conn).await.unwrap();
+    SnmpDriver::take_outcomes(&mut t);
+    agent.lock().unwrap().flood = Some(sim::Flood::Late);
+    let dev = Params::from_value(&map(&[])).unwrap();
+    let r = SnmpDriver::ping(&mut t, &dev).await;
+    assert!(matches!(r, Err(DriverError::Device(_))), "{r:?}");
+    let all: Vec<Outcome> = SnmpDriver::take_outcomes(&mut t).into_iter().collect();
+    let [Outcome::Count(_, dropped), Outcome::Timeout] = all[..] else {
+        panic!("{} outcomes", all.len());
+    };
+    assert!(dropped > 4096, "{dropped}");
+}
+
+/// What others send to the port of the connection is not looked at, and a request ends at its own
+/// time while it does not stop.
+async fn strangers_do_not_hold_a_request<F: Form>() {
+    let _alone = FLOODS.lock().await;
+    let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
+    let points = map(&[("name", scalar(SYS_NAME, &[]))]);
+    let h = start::<F>(tree(&v2c(addr.port(), &[]), &[], points)).await;
+    wait("good", || qual(&h, "name") == Some(Quality::Good)).await;
+    agent.lock().unwrap().flood = Some(sim::Flood::Strangers);
+    let mut left = false;
+    wait("the device failed", || {
+        left |= state(&h, "c1").as_deref() != Some("connected");
+        state(&h, "c1/d1").as_deref() == Some("failed")
+    })
+    .await;
+    agent.lock().unwrap().flood = None;
+    wait("good again", || {
+        left |= state(&h, "c1").as_deref() != Some("connected");
+        qual(&h, "name") == Some(Quality::Good)
+    })
+    .await;
+    assert!(!left, "the connection stays");
+    assert_eq!(count(&h, "undecodable_replies"), 0);
+    h.stop().await;
+}
+
+/// The discovery of the engine ends at its own time as well: the connection fails for the want of
+/// an answer, and opens when the agent answers.
+async fn a_flood_does_not_hold_the_discovery<F: Form>() {
+    let _alone = FLOODS.lock().await;
+    for flood in [sim::Flood::Late, sim::Flood::Garbage] {
+        let (addr, agent, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
+        agent.lock().unwrap().flood = Some(flood);
+        let points = map(&[("name", scalar(SYS_NAME, &[]))]);
+        let mut conn = v3(addr.port(), "sha256user", "sha256", "aes128");
+        conn.retain(|(k, _)| *k != "timeout_ms");
+        conn.push(("timeout_ms", Value::UInt(3000)));
+        let h = start::<F>(tree(&conn, &[], points)).await;
+        wait(&format!("{flood:?}: failed"), || {
+            state(&h, "c1").as_deref() == Some("failed")
+        })
+        .await;
+        let said = error(&h, "c1").unwrap_or_default();
+        assert!(said.contains("no answer"), "{flood:?}: {said}");
+        agent.lock().unwrap().flood = None;
+        wait("good", || qual(&h, "name") == Some(Quality::Good)).await;
+        h.stop().await;
+    }
 }
 
 /// A reply after its timeout is dropped (request ids), counted, and its

@@ -56,7 +56,7 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::ParamSpec;
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Counters, Driver, DriverError, Framework, Level, Outcome, Params, PointId, Target,
+    Counters, Driver, DriverError, Framework, Level, Outcomes, Params, PointId, Target,
 };
 use wyrm_link_sdk::LinkError;
 use wyrm_link_sdk::{Args, ParamEnum, Params};
@@ -1915,7 +1915,7 @@ impl Driver for HttpDriver {
     const DIAG_EXTRA: Counters = Counters::of::<client::Diag>();
     const FOLDERS: bool = true;
 
-    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+    fn take_outcomes(t: &mut Transport) -> Outcomes {
         std::mem::take(&mut t.client.outcomes)
     }
 

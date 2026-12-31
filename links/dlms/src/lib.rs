@@ -73,7 +73,7 @@ use wyrm_core::{ActionMeta, NodeMeta, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
-    Arrival, Driver, DriverError, FolderImport, Framework, Level, Outcome, Params, PointId, Target,
+    Arrival, Driver, DriverError, FolderImport, Framework, Level, Outcomes, Params, PointId, Target,
 };
 use wyrm_link_sdk::{LinkError, ParamEnum, Params, Secret};
 use xdlms::AttrRef;
@@ -866,11 +866,14 @@ impl Transport {
 
     /// The outcomes of every session; a listener closes the sessions it
     /// no longer keeps first.
-    fn take_outcomes(&mut self) -> Vec<Outcome> {
+    fn take_outcomes(&mut self) -> Outcomes {
         match &mut self.line {
             Line::Session(s) => s.take_outcomes(),
             Line::Listener(l) => {
-                let out = l.sessions_mut().flat_map(Session::take_outcomes).collect();
+                let mut out = Outcomes::default();
+                for s in l.sessions_mut() {
+                    out.append(s.take_outcomes());
+                }
                 l.prune();
                 out
             }
@@ -1354,7 +1357,7 @@ impl Driver for DlmsDriver {
         conn.timeout() * requests.saturating_mul(2).saturating_add(3) + Duration::from_secs(1)
     }
 
-    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+    fn take_outcomes(t: &mut Transport) -> Outcomes {
         t.take_outcomes()
     }
 

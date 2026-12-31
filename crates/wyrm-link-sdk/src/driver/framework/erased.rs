@@ -289,7 +289,7 @@ pub trait Erased: Send + Sync + 'static {
     ) -> Fut<'a, std::result::Result<Came, DriverError>>;
     fn apply_remote(&self, t: &mut Port, since: tokio::time::Instant) -> Remote;
     fn take_changed(&self, t: &mut Port) -> Vec<Changed>;
-    fn take_outcomes(&self, t: &mut Port) -> Vec<Outcome>;
+    fn take_outcomes(&self, t: &mut Port) -> Outcomes;
     fn serve(&self, t: &mut Port, devs: &[ServedDev<'_>]) -> Vec<(String, String)>;
     fn status_note(&self, t: &Port) -> Option<String>;
     /// The driver has work on `t` between two operations that runs only
@@ -621,7 +621,7 @@ impl<D: Driver> Erased for Shim<D> {
         Self::port(t).map(D::take_changed).unwrap_or_default()
     }
 
-    fn take_outcomes(&self, t: &mut Port) -> Vec<Outcome> {
+    fn take_outcomes(&self, t: &mut Port) -> Outcomes {
         Self::port(t).map(D::take_outcomes).unwrap_or_default()
     }
 

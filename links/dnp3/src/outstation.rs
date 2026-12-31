@@ -55,7 +55,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 use tracing::{debug, info};
 use wyrm_core::Value;
-use wyrm_link_sdk::driver::{Changed, DriverError, PointId, Remote, Served};
+use wyrm_link_sdk::driver::{Changed, DriverError, Outcome, Outcomes, PointId, Remote, Served};
 
 /// Requests waiting for the owner task.
 const QUEUE: usize = 64;
@@ -761,11 +761,12 @@ impl Server {
     }
 
     /// The SAv5 counters' increases since the last call, as diagnostics.
-    pub fn take_outcomes(&self) -> Vec<wyrm_link_sdk::driver::Outcome> {
-        let mut out = Vec::new();
+    pub fn take_outcomes(&self) -> Outcomes {
+        let mut out = Outcomes::default();
         for (name, n) in self.sav5_stats.take() {
-            for _ in 0..n.min(1024) {
-                out.push(wyrm_link_sdk::driver::Outcome::count(name));
+            if n > 0 {
+                let n = u32::try_from(n).unwrap_or(u32::MAX);
+                out.push(Outcome::count_n(name, n));
             }
         }
         out

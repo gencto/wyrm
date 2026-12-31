@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::Instant;
-use wyrm_link_sdk::driver::Outcome;
+use wyrm_link_sdk::driver::{Outcome, Outcomes};
 
 /// The longest word taken from the router (a script's source, a long
 /// comment).
@@ -278,18 +278,13 @@ pub struct Api {
     /// A write was cut off: the stream holds half a sentence.
     cut: bool,
     timeout: Duration,
-    outcomes: Vec<Outcome>,
-    /// Late answers skipped since the last [`Api::take_outcomes`].
-    late: u32,
+    outcomes: Outcomes,
     /// The tags of `/cancel` commands: their answers are not late ones.
     cancels: Vec<String>,
 }
 
 /// How long a cancelled stream may take to end.
 const CANCEL_GRACE: Duration = Duration::from_secs(2);
-
-/// Late answers counted per [`Api::take_outcomes`] at most.
-const MAX_LATE_COUNTED: u32 = 1024;
 
 wyrm_core::name_enum! {
     /// The driver's diagnostics counters beside the standard ones.
@@ -307,21 +302,13 @@ impl Api {
             tag: 0,
             cut: false,
             timeout,
-            outcomes: Vec::new(),
-            late: 0,
+            outcomes: Outcomes::default(),
             cancels: Vec::new(),
         }
     }
 
-    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
-        let mut o = std::mem::take(&mut self.outcomes);
-        // bounded: a skipped stream may have sent many
-        o.extend(std::iter::repeat_n(
-            Outcome::count(Diag::Late),
-            usize::try_from(self.late.min(MAX_LATE_COUNTED)).unwrap_or(0),
-        ));
-        self.late = 0;
-        o
+    pub fn take_outcomes(&mut self) -> Outcomes {
+        std::mem::take(&mut self.outcomes)
     }
 
     /// Log in (RouterOS 6.43 and later: name and password in one
@@ -423,7 +410,7 @@ impl Api {
             if reply.tag.as_deref() != Some(tag.as_str()) {
                 if !reply.tag.as_ref().is_some_and(|t| self.cancels.contains(t)) {
                     // an answer to a command that timed out before
-                    self.late = self.late.saturating_add(1);
+                    self.outcomes.push(Outcome::count(Diag::Late));
                 }
                 continue;
             }

@@ -22,7 +22,7 @@ use wyrm_core::{Status, Value};
 use wyrm_driver_api::wire::{self, Answer, Done, Readings, Reply, Tier};
 use wyrm_link_sdk::driver::erased::{Came, Known};
 use wyrm_link_sdk::driver::framework::{valid_name, MAX_DISPLAY};
-use wyrm_link_sdk::driver::{DriverError, Outcome, PointId, Reading};
+use wyrm_link_sdk::driver::{DriverError, Outcome, Outcomes, PointId, Reading};
 use wyrm_link_sdk::{LinkError, Result};
 use wyrm_wasm_host::{DriverRunner, Error, Op, Signal};
 
@@ -415,7 +415,7 @@ pub struct HostPort {
     /// The driver has tasks that run only during a call.
     tasks: Arc<AtomicBool>,
     left: Arc<Mutex<Left>>,
-    outcomes: Arc<Mutex<Vec<Outcome>>>,
+    outcomes: Arc<Mutex<Outcomes>>,
     pub note: Option<String>,
 }
 
@@ -437,7 +437,7 @@ impl Drop for HostPort {
 #[derive(Clone)]
 struct Told {
     tasks: Arc<AtomicBool>,
-    outcomes: Arc<Mutex<Vec<Outcome>>>,
+    outcomes: Arc<Mutex<Outcomes>>,
     names: &'static [&'static str],
 }
 
@@ -462,7 +462,8 @@ impl Told {
         let room = wire::MAX_OUTCOMES.saturating_sub(out.len());
         let cut = reply.cut.then_some(Outcome::Timeout);
         let new = reply.outcomes.iter().filter_map(|o| o.read(self.names));
-        out.extend(cut.into_iter().chain(new).take(room));
+        let new = cut.into_iter().chain(new).take(room);
+        new.for_each(|o| out.push(o));
         Ok(reply)
     }
 }
@@ -488,7 +489,7 @@ impl HostPort {
         listens: bool,
     ) -> DriverResult<Self> {
         let tasks = Arc::new(AtomicBool::new(false));
-        let outcomes: Arc<Mutex<Vec<Outcome>>> = Arc::default();
+        let outcomes: Arc<Mutex<Outcomes>> = Arc::default();
         let (t, o) = (tasks.clone(), outcomes.clone());
         // From here on the port closes what is opened, also when its caller leaves.
         let mut port = Self {
@@ -614,7 +615,7 @@ impl HostPort {
         self.tasks.load(Ordering::Acquire)
     }
 
-    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
+    pub fn take_outcomes(&mut self) -> Outcomes {
         std::mem::take(&mut *self.outcomes.lock().unwrap_or_else(|p| p.into_inner()))
     }
 

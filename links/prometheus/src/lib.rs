@@ -50,7 +50,8 @@ use wyrm_core::meta::{ActionResult, Editor, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, ParamSpec};
 use wyrm_link_sdk::driver::{
-    Counters, Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
+    Counters, Driver, DriverError, Framework, Level, Outcome, Outcomes, ParamEnum, Params, PointId,
+    Target,
 };
 use wyrm_link_sdk::{Args, LinkError, Secret};
 
@@ -484,7 +485,7 @@ pub struct Transport {
     /// Plans (device groups) that got the last attempt's failure.
     served: HashSet<u64>,
     rates: HashMap<(u64, PointId), RateState>,
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
     pending: Option<Pending>,
     /// Tests: extra time each parse takes.
     #[cfg(test)]
@@ -525,7 +526,7 @@ impl Transport {
             fails: 0,
             served: HashSet::new(),
             rates: HashMap::new(),
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
             pending: None,
             #[cfg(test)]
             parse_delay: Duration::ZERO,
@@ -702,9 +703,8 @@ impl Transport {
                     "exposition lines skipped: {why}"
                 );
             }
-            for _ in 0..parsed.bad_lines.min(10_000) {
-                self.outcomes.push(Outcome::count(Diag::ParseErrors));
-            }
+            let n = u32::try_from(parsed.bad_lines).unwrap_or(u32::MAX);
+            self.outcomes.push(Outcome::count_n(Diag::ParseErrors, n));
         }
         (at, Ok(Arc::new(parsed)))
     }
@@ -1008,7 +1008,7 @@ impl Driver for PrometheusDriver {
     const DIAGNOSTICS: bool = true;
     const DIAG_EXTRA: Counters = Counters::of::<Diag>();
 
-    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+    fn take_outcomes(t: &mut Transport) -> Outcomes {
         std::mem::take(&mut t.outcomes)
     }
 

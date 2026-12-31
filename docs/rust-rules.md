@@ -11,7 +11,7 @@ Two checks run in CI job `check`:
    has `lints.workspace = true`. `cargo clippy --workspace --all-targets
    --all-features -- -D warnings` fails on one hit.
 2. **Baselined rules.** `python3 tool/check_rust_rules.py` counts the patterns
-   C1–C14, the exceptions A1–A6 and seven costly clippy lints per file against
+   C1–C15, the exceptions A1–A6 and seven costly clippy lints per file against
    `tool/rust_rules_baseline.json`. **A count may only go down. A file that is
    not in the baseline starts at zero.** The check fails on a count above its
    baseline and also on a count below it: after you remove hits, run
@@ -846,6 +846,13 @@ whose `None` has a second cause after it (`.ok().and_then(|i|
 names.get(i)).ok_or(…)`: a lookup that can miss too) is not this form. C14
 `dropped-cause` counts the form per file, as the lint is counted (added
 2026-11-30, issue #182).
+
+**A list of outcomes of its own in a driver.** A driver keeps its outcomes in
+`wyrm_driver_api::Outcomes`, where the events of one counter are one entry
+with a number; the return type of `Driver::take_outcomes` asks for it. A
+`Vec<Outcome>` or `VecDeque<Outcome>` beside it has an entry for each message
+that is dropped. C15 `hand-made-outcomes` counts them in `links/*/src`; its
+baseline is 0 (added 2026-12-31).
 
 **The cause of an error (decided 2026-11-30; issues #180, #203, #205).** One
 convention for every `thiserror` type of the workspace:

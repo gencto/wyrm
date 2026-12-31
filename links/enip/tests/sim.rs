@@ -103,6 +103,7 @@ both_forms! {
     a_bad_route_fails_the_device,
     a_silent_target_goes_stale_then_bad,
     a_target_that_never_stops_sending_is_a_timeout,
+    the_bookkeeping_of_dropped_replies_is_bounded,
     a_lost_target_fails_the_connection_and_reconnects,
     a_late_reply_is_dropped,
     a_reply_of_another_connection_is_dropped,
@@ -210,6 +211,10 @@ fn pt(tag: &str, extra: &[(&str, Value)]) -> Value {
 /// `c1/d1` on the simulator at `port`: a 500 ms timeout, ping every
 /// 100 ms, `dev` params beside (or over) those.
 fn tree(port: u16, dev: &[(&str, Value)], points: Value) -> Tree {
+    tree_with(port, 500, dev, points)
+}
+
+fn tree_with(port: u16, timeout_ms: u64, dev: &[(&str, Value)], points: Value) -> Tree {
     let mut d: Vec<(&str, Value)> = vec![("ping_s", Value::Float(0.1))];
     for (k, v) in dev {
         d.retain(|(n, _)| n != k);
@@ -219,7 +224,7 @@ fn tree(port: u16, dev: &[(&str, Value)], points: Value) -> Tree {
     let c: Vec<(&str, Value)> = vec![
         ("host", "127.0.0.1".into()),
         ("port", Value::UInt(port.into())),
-        ("timeout_ms", Value::UInt(500)),
+        ("timeout_ms", Value::UInt(timeout_ms)),
         ("devices", map(&[("d1", map(&d))])),
     ];
     Tree(map(&[("connections", map(&[("c1", map(&c))]))]))
@@ -887,6 +892,82 @@ async fn a_target_that_never_stops_sending_is_a_timeout<F: Form>() {
     dev.lock().unwrap().flood = false;
     wait("good again", || q(&h, "v") == Some(Quality::Good)).await;
     h.stop().await;
+}
+
+/// The number in the diagnostics leaf `name` of the connection.
+fn count<L: Link>(h: &TestHarness<L>, name: &str) -> u64 {
+    match h.ctx().last(&format!("c1/{name}")).map(|s| s.v) {
+        Some(Value::UInt(n)) => n,
+        _ => 0,
+    }
+}
+
+/// The diagnostics have a timeout and, in `name`, every message that was dropped for it: more
+/// than one operation of a component may tell one by one.
+async fn all_drops_are_counted<L: Link>(h: &TestHarness<L>, name: &str) {
+    // the leaves are published every 10 s, one after another
+    let t0 = std::time::Instant::now();
+    while (count(h, "timeouts") == 0 || count(h, name) == 0)
+        && t0.elapsed() < Duration::from_secs(15)
+    {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (timeouts, dropped) = (count(h, "timeouts"), count(h, name));
+    assert!(
+        timeouts > 0,
+        "the timeout is counted beside {dropped} {name}"
+    );
+    let one_by_one = wyrm_driver_api::wire::MAX_OUTCOMES as u64;
+    assert!(
+        dropped > one_by_one * (timeouts + 1),
+        "{dropped} {name}, {timeouts} timeouts"
+    );
+}
+
+/// Dropped replies are counted, not kept, for a timeout of seconds: the session stays, and the
+/// diagnostics have them all.
+async fn the_bookkeeping_of_dropped_replies_is_bounded<F: Form>() {
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    demo(&dev);
+    let points = map(&[("v", pt("D", &[]))]);
+    let h = start::<F>(tree_with(addr.port(), 3000, &[], points)).await;
+    wait("good", || q(&h, "v") == Some(Quality::Good)).await;
+    let sessions = dev.lock().unwrap().c.sessions;
+    dev.lock().unwrap().flood = true;
+    wait("a request timed out", || {
+        q(&h, "v").is_some_and(|q| q != Quality::Good)
+    })
+    .await;
+    dev.lock().unwrap().flood = false;
+    wait("good again", || q(&h, "v") == Some(Quality::Good)).await;
+    assert_eq!(dev.lock().unwrap().c.sessions, sessions, "one session");
+    all_drops_are_counted(&h, "late_replies").await;
+    h.stop().await;
+}
+
+/// What one operation tells of thousands of dropped replies is a few entries, not one for each.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operation_tells_few_outcomes() {
+    use wyrm_driver_api::{Driver, DriverError, Outcome, Params};
+    use wyrm_link_enip::EnipDriver;
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    let conn = Params::from_value(&map(&[
+        ("host", "127.0.0.1".into()),
+        ("port", Value::UInt(addr.port().into())),
+        ("timeout_ms", Value::UInt(2000)),
+    ]))
+    .unwrap();
+    let mut t = EnipDriver::open(&conn).await.unwrap();
+    EnipDriver::take_outcomes(&mut t);
+    dev.lock().unwrap().flood = true;
+    let d1 = Params::from_value(&map(&[])).unwrap();
+    let r = EnipDriver::ping(&mut t, &d1).await;
+    assert!(matches!(r, Err(DriverError::Device(_))), "{r:?}");
+    let all: Vec<Outcome> = EnipDriver::take_outcomes(&mut t).into_iter().collect();
+    let [Outcome::Count(_, dropped), Outcome::Timeout] = all[..] else {
+        panic!("{} outcomes", all.len());
+    };
+    assert!(dropped > 4096, "{dropped}");
 }
 
 /// The driver compiled in holds a tag's integer as it decoded it, signed;

@@ -2685,9 +2685,27 @@ process form ended its requests by tokio's timing, not by the driver.
   (`crates/wyrm-link-io/CLAUDE.md`).
 - **Done:** `enip`, `bacnet` and `s7` had the shape and are fixed in step
   5, each with a peer that never stops sending in both forms; `modbus`
-  has no such loop.
+  has no such loop. `snmp` had it twice (`wait` and the discovery of the
+  engine) and is fixed, with an agent that never stops sending in both
+  forms. `recv` of a connected `UdpSocket` in a component
+  (`wyrm-link-io`) had it too and is fixed there.
 - **Open:** the other protocol links were not read for it: `opcua`,
-  `snmp`, `knx`, `dnp3`, `iec104`, `dlms`, `mbus`, `wmbus`, `can`,
-  `lorawan`, `mqtt`, `mikrotik`. For each: find the loops that drop and
-  read again, add a simulator that never stops sending and a test that the
-  request ends as a timeout.
+  `knx`, `dnp3`, `iec104`, `dlms`, `mbus`, `wmbus`, `can`, `lorawan`,
+  `mqtt`, `mikrotik`. For each: find the loops that drop and read again,
+  add a simulator that never stops sending and a test that the request
+  ends as a timeout.
+
+**A second shape: one entry for each dropped message.** A driver counts the
+messages it drops, and each was an entry in the list of outcomes that the
+framework takes after the operation.
+
+- **Rule:** a transport keeps its outcomes in `wyrm_driver_api::Outcomes`:
+  one entry with a number for each counter, one for each request.
+  `Driver::take_outcomes` returns that type, and rule C15 allows no list of
+  outcomes beside it (`docs/rust-rules.md`).
+- **Done:** every link that has outcomes uses it: `bacnet`, `dlms`, `dnp3`,
+  `enip`, `http`, `iec104`, `mbus`, `mikrotik`, `modbus`, `opcua`,
+  `prometheus`, `s7`, `snmp`, and the host of a component (`links/wasm`).
+  `bacnet`, `enip`, `s7` and `snmp` have a test of it in both forms.
+- **No outcomes:** `knx`, `wmbus`, `can`, `lorawan`, `mqtt` and the others
+  keep no such list. What else they keep for a dropped message was not read.

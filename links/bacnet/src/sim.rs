@@ -104,6 +104,10 @@ pub struct Sim {
     pub vendor_id: u32,
     /// Answer nothing at all.
     pub silent: bool,
+    /// Answer a request with its reply under another invoke id, without end.
+    pub flood: bool,
+    /// The frame of the flood and where it goes; the senders run while it is there.
+    flooding: Option<(Vec<u8>, SocketAddrV4)>,
     /// Leave the next `n` confirmed requests unanswered.
     pub drop_next: u32,
     /// Leave every read that names this object unanswered.
@@ -239,6 +243,8 @@ impl Sim {
             max_apdu: codec::MAX_APDU,
             vendor_id: 999,
             silent: false,
+            flood: false,
+            flooding: None,
             drop_next: 0,
             drop_object: None,
             delay: Duration::ZERO,
@@ -594,13 +600,37 @@ impl Sim {
 
 pub type Device = Arc<Mutex<Sim>>;
 
+/// Send the flood of `dev` from its own socket, on threads of their own: the queue of the
+/// receiver must never be empty.
+fn flood(sock: &Arc<UdpSocket>, dev: &Device) {
+    for _ in 0..4 {
+        let (sock, dev) = (sock.clone(), dev.clone());
+        std::thread::spawn(move || loop {
+            let (frame, to) = {
+                let Ok(mut s) = dev.lock() else { return };
+                if !s.flood {
+                    s.flooding = None;
+                }
+                let Some(now) = s.flooding.clone() else {
+                    return;
+                };
+                now
+            };
+            for _ in 0..64 {
+                // a full buffer of the receiver is what it is for
+                let _full = sock.try_send_to(&frame, to.into());
+            }
+        });
+    }
+}
+
 /// Run a simulated device with `instance` on `addr` (`127.0.0.1:0` for a
 /// free port).
 pub async fn spawn(
     addr: &str,
     instance: u32,
 ) -> std::io::Result<(SocketAddr, Device, tokio::task::JoinHandle<()>)> {
-    let sock = UdpSocket::bind(addr).await?;
+    let sock = Arc::new(UdpSocket::bind(addr).await?);
     let local = sock.local_addr()?;
     let SocketAddr::V4(me) = local else {
         return Err(std::io::Error::other("the simulator is IPv4 only"));
@@ -618,6 +648,18 @@ pub async fn spawn(
             let (replies, delay) = {
                 let Ok(mut s) = d.lock() else { return };
                 let replies = s.handle(&buf[..n], from, me);
+                if s.flood {
+                    if let Some((mut frame, to)) = replies.into_iter().next() {
+                        // BVLC 4 octets, NPDU 2, then the type and the invoke id
+                        if let Some(id) = frame.get_mut(7) {
+                            *id ^= 0x80;
+                        }
+                        if s.flooding.replace((frame, to)).is_none() {
+                            flood(&sock, &d);
+                        }
+                    }
+                    continue;
+                }
                 let delay = if replies.is_empty() {
                     Duration::ZERO
                 } else {

@@ -967,8 +967,7 @@ async fn a_plc_that_never_stops_sending_is_a_timeout<F: Form>() {
 }
 
 /// Dropped replies are counted, not kept, for a timeout of seconds: the connection stays, the
-/// diagnostics have each timeout and a bounded number of late replies for it, and
-/// `connection_info` has them all.
+/// diagnostics have the timeout and every late reply, as `connection_info` has.
 async fn the_bookkeeping_of_dropped_replies_is_bounded<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().db(1, 1000)[1] = 5;
@@ -1010,14 +1009,38 @@ async fn the_bookkeeping_of_dropped_replies_is_bounded<F: Form>() {
     }
     let (timeouts, late) = (count("timeouts"), count("late_replies"));
     assert!(timeouts > 0, "the timeout is counted beside {late} replies");
-    let most = u64::from(wyrm_link_s7::client::MAX_LATE_COUNTED);
-    // the request that was on its way when the PLC stopped may add its own
+    // more than one operation of a component may tell one by one
+    let one_by_one = wyrm_driver_api::wire::MAX_OUTCOMES as u64;
     assert!(
-        (1..=most * (timeouts + 1)).contains(&late),
+        late > one_by_one * (timeouts + 1) && late <= *all,
         "{late} late replies of {all} in the diagnostics, {timeouts} timeouts"
     );
-    assert!(*all > most, "{all} in all");
     h.stop().await;
+}
+
+/// What one operation tells of thousands of dropped replies is a few entries, not one for each.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operation_tells_few_outcomes() {
+    use wyrm_driver_api::{Driver, DriverError, Outcome, Params};
+    use wyrm_link_s7::S7Driver;
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    let conn = Params::from_value(&map(&[
+        ("host", "127.0.0.1".into()),
+        ("port", Value::UInt(addr.port().into())),
+        ("timeout_ms", Value::UInt(2000)),
+    ]))
+    .unwrap();
+    let mut t = S7Driver::open(&conn).await.unwrap();
+    S7Driver::take_outcomes(&mut t);
+    dev.lock().unwrap().flood = Some(sim::Flood::Late);
+    let d1 = Params::from_value(&map(&[])).unwrap();
+    let r = S7Driver::ping(&mut t, &d1).await;
+    assert!(matches!(r, Err(DriverError::Device(_))), "{r:?}");
+    let all: Vec<Outcome> = S7Driver::take_outcomes(&mut t).into_iter().collect();
+    let [Outcome::Count(_, dropped), Outcome::Timeout] = all[..] else {
+        panic!("{} outcomes", all.len());
+    };
+    assert!(dropped > 4096, "{dropped}");
 }
 
 /// The PLC goes away: the connection fails with an `error` leaf, its

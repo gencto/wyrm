@@ -15,7 +15,7 @@ use wyrm_link_sdk::driver::erased::{
 use wyrm_link_sdk::driver::framework::params_of;
 use wyrm_link_sdk::driver::params::{normalize, Kind, ParamSpec, Reach};
 use wyrm_link_sdk::driver::{
-    Changed, Converted, DriverError, FolderImport, Later, Level, Outcome, Reading, Remote,
+    Changed, Converted, DriverError, FolderImport, Later, Level, Outcomes, Reading, Remote,
 };
 use wyrm_link_sdk::{LinkError, Result};
 
@@ -698,7 +698,7 @@ impl Erased for Shim {
         Vec::new()
     }
 
-    fn take_outcomes(&self, t: &mut Port) -> Vec<Outcome> {
+    fn take_outcomes(&self, t: &mut Port) -> Outcomes {
         port(t).map(HostPort::take_outcomes).unwrap_or_default()
     }
 

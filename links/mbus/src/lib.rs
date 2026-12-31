@@ -60,8 +60,8 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_driver_api::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_driver_api::{
-    branch, Args, Arrival, Driver, DriverError, FolderImport, Level, LinkError, Outcome, ParamEnum,
-    Params, PointId, Target,
+    branch, Args, Arrival, Driver, DriverError, FolderImport, Level, LinkError, Outcomes,
+    ParamEnum, Params, PointId, Target,
 };
 use wyrm_link_io::{Instant, SerialPort, SerialSettings};
 
@@ -1100,7 +1100,7 @@ impl Driver for MbusDriver {
         conn.request() * (u32::from(plan.max_telegrams) + 2) + Duration::from_secs(1)
     }
 
-    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+    fn take_outcomes(t: &mut Transport) -> Outcomes {
         t.bus.take_outcomes()
     }
 

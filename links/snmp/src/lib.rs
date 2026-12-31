@@ -58,7 +58,7 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_driver_api::params::{field, ParamSpec, Reach, ReachPort};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_driver_api::{
-    Args, Counters, Driver, DriverError, Level, LinkError, Outcome, ParamEnum, Params, PointId,
+    Args, Counters, Driver, DriverError, Level, LinkError, Outcomes, ParamEnum, Params, PointId,
     Target,
 };
 use wyrm_link_io::Instant;
@@ -1390,7 +1390,7 @@ impl Driver for SnmpDriver {
     const DIAGNOSTICS: bool = true;
     const DIAG_EXTRA: Counters = Counters::of::<client::Diag>();
 
-    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+    fn take_outcomes(t: &mut Transport) -> Outcomes {
         t.s.take_outcomes()
     }
 

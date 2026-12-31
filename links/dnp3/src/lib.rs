@@ -94,7 +94,7 @@ use wyrm_link_sdk::driver::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
     Arrival, Changed, Counters, Driver, DriverError, FolderImport, Framework, Later, Level,
-    Outcome, ParamEnum, Params, PointId, Reading, Remote, Served, Target,
+    Outcomes, ParamEnum, Params, PointId, Reading, Remote, Served, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
 
@@ -2239,7 +2239,7 @@ impl Driver for Dnp3Driver {
         Some(later)
     }
 
-    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+    fn take_outcomes(t: &mut Transport) -> Outcomes {
         match t {
             Transport::Master(m) => m.shared.lock().take_outcomes(),
             Transport::Outstation(s) => s.take_outcomes(),

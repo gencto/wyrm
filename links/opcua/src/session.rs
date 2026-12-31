@@ -33,7 +33,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
 use wyrm_core::{Status, Value};
-use wyrm_link_sdk::driver::{DriverError, Outcome, PointId};
+use wyrm_link_sdk::driver::{DriverError, Outcome, Outcomes, PointId};
 use wyrm_link_sdk::LinkError;
 
 /// The server's `MaxNodesPerRead` by endpoint ([`endpoint_key`]), as the
@@ -73,7 +73,7 @@ pub struct ClientSession {
     request_timeout: Duration,
     /// Write target types by node: (type, array).
     types: HashMap<NodeId, (VariantScalarTypeId, bool)>,
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
     note: Option<String>,
     /// Subscriptions and monitored items of subscribed devices (ADR 0066).
     subs: Subs,
@@ -613,7 +613,7 @@ impl ClientSession {
             url: p.endpoint.clone(),
             request_timeout,
             types: HashMap::new(),
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
             note,
             subs,
         })
@@ -623,7 +623,7 @@ impl ClientSession {
         self.note.clone()
     }
 
-    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
+    pub fn take_outcomes(&mut self) -> Outcomes {
         std::mem::take(&mut self.outcomes)
     }
 

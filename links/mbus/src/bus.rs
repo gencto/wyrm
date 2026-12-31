@@ -24,7 +24,7 @@ use crate::records::{self, Header, Ident, RecordError, Telegram};
 use std::io;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use wyrm_driver_api::Outcome;
+use wyrm_driver_api::{Outcome, Outcomes};
 use wyrm_link_io::{Instant, SerialPort};
 
 /// A byte stream to the bus.
@@ -429,7 +429,7 @@ pub struct Bus {
     /// RS-485: direction control and echo.
     half: Option<HalfDuplex>,
     /// Requests and their fate since the last [`Bus::take_outcomes`].
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
 }
 
 fn io_error(e: io::Error) -> BusError {
@@ -445,7 +445,7 @@ impl Bus {
             retries,
             next_fcb: [true; 256],
             half: None,
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
         }
     }
 
@@ -460,7 +460,7 @@ impl Bus {
     }
 
     /// The outcomes since the last call.
-    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
+    pub fn take_outcomes(&mut self) -> Outcomes {
         std::mem::take(&mut self.outcomes)
     }
 

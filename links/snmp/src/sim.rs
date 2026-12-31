@@ -33,6 +33,17 @@ pub const OTHER_ENGINE_ID: &[u8] = b"\x80\x00\xfd\xe7\x04other-engine";
 /// RFC 3414: a message more than 150 s off the agent's clock is refused.
 const TIME_WINDOW: u32 = 150;
 
+/// What an agent sends without end, in place of its answers ([`Agent::flood`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flood {
+    /// Answers to another request.
+    Late,
+    /// Datagrams that are no SNMP message.
+    Garbage,
+    /// The same, from other addresses than the agent's.
+    Strangers,
+}
+
 /// How a v3 response is forged (every other part of it is right, and it
 /// carries the request's msgID): the link must never take it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +99,10 @@ pub struct Agent {
     started: Instant,
     /// Answer nothing.
     pub silent: bool,
+    /// Answer a request with this, without end, and never with its answer.
+    pub flood: Option<Flood>,
+    /// The datagram of the flood and where it goes; the senders run while it is there.
+    flooding: Option<(Vec<u8>, SocketAddr)>,
     /// Answer the next request after this long, every value replaced by
     /// the marker (a late reply), v2c and v3.
     pub late_next: Option<(Duration, SnmpValue)>,
@@ -251,6 +266,8 @@ impl Agent {
             boots: 1,
             started: Instant::now(),
             silent: false,
+            flood: None,
+            flooding: None,
             late_next: None,
             forge: None,
             clock_offset: 0,
@@ -553,6 +570,23 @@ impl Agent {
         }
     }
 
+    /// The datagram of a flood for the request `datagram`. An answer to another request is long,
+    /// so that the receiver takes longer to read it than the senders to send the next one.
+    fn flood_of(&mut self, datagram: &[u8], what: Flood) -> Option<Vec<u8>> {
+        const OTHER: i32 = 0x4000_0000;
+        if what != Flood::Late {
+            return Some(vec![0xFF; 8]);
+        }
+        let asked = match msg::decode(datagram).ok()? {
+            Message::Community { pdu, .. } => pdu.request_id,
+            Message::V3(m) => m.msg_id,
+        };
+        let one = (Oid(SYS_CONTACT.to_vec()), SnmpValue::Counter32(1));
+        let mut late = Pdu::request(msg::RESPONSE, asked ^ OTHER, []);
+        late.varbinds = vec![one; 300];
+        Some(msg::encode_community(b"public", &late))
+    }
+
     fn report(&mut self, msg_id: i32, kind: ReportKind, user: Option<&User>) -> Vec<u8> {
         self.report_as(msg_id, kind, user, ENGINE_ID)
     }
@@ -785,6 +819,14 @@ pub async fn spawn_with(
             };
             let (pre, reply, late) = {
                 let mut a = agent.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(what) = a.flood {
+                    let running = a.flooding.is_some();
+                    a.flooding = a.flood_of(&buf[..n], what).map(|f| (f, peer));
+                    if !running {
+                        flood(&sock, &agent, what);
+                    }
+                    continue;
+                }
                 // A late reply's values are the marker (it must never be
                 // published).
                 let late = a.late_next.take();
@@ -820,6 +862,44 @@ pub async fn spawn_with(
         }
     });
     Ok((local, task))
+}
+
+/// A socket on another port of the address of `sock`.
+fn bind_near(sock: &UdpSocket) -> std::io::Result<UdpSocket> {
+    let s = std::net::UdpSocket::bind((sock.local_addr()?.ip(), 0))?;
+    s.set_nonblocking(true)?;
+    UdpSocket::from_std(s)
+}
+
+/// Send the flood of `agent`, on threads of their own: the queue of the
+/// receiver must never be empty.
+fn flood(sock: &Arc<UdpSocket>, agent: &Shared, what: Flood) {
+    for _ in 0..4 {
+        let sock = match what {
+            Flood::Strangers => match bind_near(sock) {
+                Ok(s) => Arc::new(s),
+                Err(e) => return tracing::error!("snmp sim: a socket for the flood: {e}"),
+            },
+            Flood::Late | Flood::Garbage => sock.clone(),
+        };
+        let agent = agent.clone();
+        std::thread::spawn(move || loop {
+            let (frame, to) = {
+                let mut a = agent.lock().unwrap_or_else(|p| p.into_inner());
+                if a.flood.is_none() {
+                    a.flooding = None;
+                }
+                let Some(now) = a.flooding.clone() else {
+                    return;
+                };
+                now
+            };
+            for _ in 0..64 {
+                // a full buffer of the receiver is what it is for
+                let _full = sock.try_send_to(&frame, to);
+            }
+        });
+    }
 }
 
 /// A new [`Agent`] on `addr`.

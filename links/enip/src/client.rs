@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tracing::debug;
-use wyrm_driver_api::{DriverError, Outcome};
+use wyrm_driver_api::{DriverError, Outcome, Outcomes};
 use wyrm_link_io::{Instant, TcpStream};
 
 wyrm_core::name_enum! {
@@ -112,7 +112,7 @@ pub struct Session {
     originator: u32,
     /// Late replies dropped so far.
     pub late: u64,
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
 }
 
 fn io(what: &str, e: std::io::Error) -> DriverError {
@@ -170,7 +170,7 @@ impl Session {
             next_serial: u16::try_from(s & 0xFFFF).unwrap_or(1),
             originator: s.rotate_left(7),
             late: 0,
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
         };
         let p = Packet::new(encap::REGISTER_SESSION, 0, [0; 8], encap::register_data());
         c.send(&p).await?;
@@ -199,7 +199,7 @@ impl Session {
         Ok(c)
     }
 
-    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
+    pub fn take_outcomes(&mut self) -> Outcomes {
         std::mem::take(&mut self.outcomes)
     }
 

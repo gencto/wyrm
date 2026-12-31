@@ -39,7 +39,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, Notify};
 use tokio::time::Instant;
 use tracing::{debug, trace};
-use wyrm_link_sdk::driver::{Arrival, Outcome};
+use wyrm_link_sdk::driver::{Arrival, Outcome, Outcomes};
 
 wyrm_core::name_enum! {
     /// The driver's diagnostics counters beside the standard ones.
@@ -65,8 +65,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Io for T {}
 
 /// Requests waiting for a channel at most.
 const QUEUE: usize = 32;
-/// Outcomes kept for the diagnostics at most (the oldest go first).
-const MAX_OUTCOMES: usize = 1024;
 /// The DNP3 broadcast addresses (0xFFFD–0xFFFF): never an outstation's own.
 const BROADCAST: u16 = 0xFFFD;
 /// Points of one outstation's image at most: as many as a register book
@@ -207,7 +205,7 @@ pub struct State {
     pub sessions: BTreeMap<Identity, SessionInfo>,
     /// Why the channel of a client connection ended.
     pub dead: Option<End>,
-    outcomes: VecDeque<Outcome>,
+    outcomes: Outcomes,
 }
 
 impl State {
@@ -236,14 +234,11 @@ impl State {
     }
 
     pub fn record(&mut self, o: Outcome) {
-        if self.outcomes.len() >= MAX_OUTCOMES {
-            self.outcomes.pop_front();
-        }
-        self.outcomes.push_back(o);
+        self.outcomes.push(o);
     }
 
-    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
-        Vec::from(std::mem::take(&mut self.outcomes))
+    pub fn take_outcomes(&mut self) -> Outcomes {
+        std::mem::take(&mut self.outcomes)
     }
 }
 
@@ -1562,18 +1557,5 @@ mod tests {
             out.image[&(PointType::AnalogInput, 0)].value.raw,
             Raw::Int(n)
         );
-    }
-
-    #[test]
-    fn outcomes_keep_the_newest() {
-        let mut st = State::default();
-        for _ in 0..MAX_OUTCOMES {
-            st.record(Outcome::Timeout);
-        }
-        st.record(Outcome::count(Diag::Dropped));
-        let all = st.take_outcomes();
-        assert_eq!(all.len(), MAX_OUTCOMES);
-        assert!(all.last().is_some_and(|o| o.counts(Diag::Dropped)));
-        assert!(st.take_outcomes().is_empty());
     }
 }

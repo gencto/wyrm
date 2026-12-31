@@ -58,7 +58,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::Instant;
 use tracing::trace;
-use wyrm_link_sdk::driver::Outcome;
+use wyrm_link_sdk::driver::{Outcome, Outcomes};
 
 /// A byte stream the link talks over.
 pub trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -454,7 +454,7 @@ pub struct Session {
     assocs: HashMap<Key, Assoc>,
     invoke: u8,
     pub stats: Stats,
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
     /// Why the stream is gone, once it is.
     dead: Option<Broken>,
     /// The type of the last value a poll read of each writable point's
@@ -480,7 +480,7 @@ impl Session {
             assocs: HashMap::new(),
             invoke: 0,
             stats: Stats::default(),
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
             dead: None,
             types: HashMap::new(),
             tx: Vec::new(),
@@ -501,7 +501,7 @@ impl Session {
         self.dead.as_ref()
     }
 
-    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
+    pub fn take_outcomes(&mut self) -> Outcomes {
         std::mem::take(&mut self.outcomes)
     }
 

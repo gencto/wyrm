@@ -73,7 +73,7 @@ use wyrm_link_sdk::driver::params::ParamSpec;
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_link_sdk::driver::{
     Changed, Counters, Driver, DriverError, FolderImport, Framework, Later, Level, Outcome,
-    ParamEnum, Params, PointId, Remote, Served, Target,
+    Outcomes, ParamEnum, Params, PointId, Remote, Served, Target,
 };
 use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
 
@@ -964,7 +964,7 @@ pub struct ClientTransport {
     active: group::Active,
     group: Option<group::Group>,
     /// Outcomes of connections no longer active, and switchovers.
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
 }
 
 /// The open connection as the driver holds it.
@@ -1038,7 +1038,7 @@ impl ClientTransport {
         info!(from = %self.active.addr, to = %next.addr, "switchover: {why}");
         let old = std::mem::replace(&mut self.active, next);
         let mut was = old.shared.lock();
-        self.outcomes.extend(was.take_outcomes());
+        self.outcomes.append(was.take_outcomes());
         self.outcomes
             .push(Outcome::count(channel::Diag::Switchovers));
         let mut now = self.active.shared.lock();
@@ -1666,7 +1666,7 @@ impl Driver for Iec104Driver {
                         addr: s.p.serial_port.trim().to_owned(),
                     },
                     group: None,
-                    outcomes: Vec::new(),
+                    outcomes: Outcomes::default(),
                 }));
             }
         };
@@ -1692,7 +1692,7 @@ impl Driver for Iec104Driver {
             return Ok(Transport::Client(ClientTransport {
                 active,
                 group: Some(group),
-                outcomes: Vec::new(),
+                outcomes: Outcomes::default(),
             }));
         }
         let io = group::connect(&first, &dial).await?;
@@ -1708,7 +1708,7 @@ impl Driver for Iec104Driver {
                     addr: first.to_string(),
                 },
                 group: None,
-                outcomes: Vec::new(),
+                outcomes: Outcomes::default(),
             })),
             Ok(Err(why)) => Err(DriverError::Transport(why.to_string())),
             Err(_gone) => Err(DriverError::Transport("the connection ended".into())),
@@ -2010,11 +2010,11 @@ impl Driver for Iec104Driver {
         Some(later)
     }
 
-    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+    fn take_outcomes(t: &mut Transport) -> Outcomes {
         match t {
             Transport::Client(c) => {
                 let mut all = std::mem::take(&mut c.outcomes);
-                all.extend(c.active.shared.lock().take_outcomes());
+                all.append(c.active.shared.lock().take_outcomes());
                 all
             }
             Transport::Server(s) => s.take_outcomes(),

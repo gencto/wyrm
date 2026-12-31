@@ -35,7 +35,7 @@ use tokio::sync::{mpsc, oneshot, Notify};
 use tokio::time::Instant;
 use tracing::{debug, trace};
 use wyrm_core::Value;
-use wyrm_link_sdk::driver::Outcome;
+use wyrm_link_sdk::driver::{Outcome, Outcomes};
 
 wyrm_core::name_enum! {
     /// The driver's diagnostics counters beside the standard ones.
@@ -57,8 +57,6 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Io for T {}
 
 /// Requests waiting for a connection at most.
 const QUEUE: usize = 32;
-/// Outcomes kept for the diagnostics at most.
-const MAX_OUTCOMES: usize = 1024;
 /// Points of one station's image at most (a register book's rows).
 pub const MAX_IMAGE: usize = book::MAX_ROWS;
 
@@ -118,7 +116,7 @@ pub struct State {
     pub links: BTreeMap<u16, u16>,
     /// Why the connection ended.
     pub dead: Option<End>,
-    outcomes: VecDeque<Outcome>,
+    outcomes: Outcomes,
 }
 
 impl State {
@@ -128,14 +126,11 @@ impl State {
     }
 
     pub fn record(&mut self, o: Outcome) {
-        if self.outcomes.len() >= MAX_OUTCOMES {
-            self.outcomes.pop_front();
-        }
-        self.outcomes.push_back(o);
+        self.outcomes.push(o);
     }
 
-    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
-        Vec::from(std::mem::take(&mut self.outcomes))
+    pub fn take_outcomes(&mut self) -> Outcomes {
+        std::mem::take(&mut self.outcomes)
     }
 }
 
