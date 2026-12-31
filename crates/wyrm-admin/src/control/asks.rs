@@ -891,6 +891,57 @@ async fn the_first_install_of_a_component_that_a_link_names() {
     assert_eq!(b.state().0["e"].grants, [grant("plc", Perm::Read)]);
 }
 
+/// A link that names the component of a package has params that take no network entry: the install
+/// and the restore that bring the package go on, and their results say what was not given.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_right_that_is_not_applied_is_in_the_result() {
+    let here = Here::new("asks-not-given");
+    let more = json!({ "capabilities": { "net": ["api.example:443"] }, "host": {} });
+    let zip = zip("eyes", "1.0.0", PackageKind::Process, more, "");
+    let p = here.package(&zip);
+    here.link("e", &p, &map(&[]), Vec::new());
+    let mut w = here.ctl.registry().links["e"].clone();
+    (w.id, w.driver, w.mode) = ("w".into(), "app".into(), Mode::Embedded);
+    w.token_hash = String::new();
+    w.params = encode_params(&map(&[
+        ("component", "eyes".into()),
+        ("net", Value::UInt(5)),
+    ]))
+    .unwrap();
+    let b = here.start().await;
+    let Value::Map(mut backup) = b.link_backup("e") else {
+        panic!("a map")
+    };
+    backup.insert("id".into(), "m".into());
+    let Value::Map(install) = as_link("n", zip) else {
+        panic!("a map")
+    };
+    for (action, mut args, id) in [
+        ("install_zip", install, "n"),
+        ("install_backup", backup, "m"),
+    ] {
+        for id in ["e", "n", "w"] {
+            if b.ctl.registry().links.contains_key(id) {
+                b.ctl.apply(Op::Remove(id.into())).unwrap();
+            }
+        }
+        b.ctl.apply(Op::RemovePackage("eyes".into())).unwrap();
+        std::fs::remove_dir_all(b.ctl.packages_root().join("eyes")).unwrap();
+        b.ctl.apply(Op::Install(w.clone())).unwrap();
+        args.insert("accept".into(), Value::Bool(true));
+        let done = b.act("links", action, Value::Map(args)).await.unwrap();
+        let Value::Map(done) = done else {
+            panic!("a map")
+        };
+        let said = text(&done["message"]);
+        let why = "links that name it: w; the accepted rights were not all applied: ";
+        assert!(said.contains(why), "{action}: {said}");
+        let (links, packages) = b.state();
+        assert!(links.contains_key(id) && packages.contains_key("eyes"));
+        assert_eq!(links["w"].params, w.params);
+    }
+}
+
 /// The backup of a link names a component that the link here does not run: its package asks, as in
 /// an edit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1156,7 +1207,7 @@ async fn an_output_by_the_name_of_its_package() {
 
 /// The manifest of a package cannot be read, so nobody knows what it asks for: no link is made.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_driver_whose_package_has_mo_manifest() {
+async fn a_driver_whose_package_has_no_manifest() {
     let here = Here::new("asks-driver-manifest");
     let p = here.package(&relay(1));
     let dir = packages::dir(&here.ctl.packages_root(), &p);

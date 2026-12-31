@@ -1553,8 +1553,10 @@ impl Admin {
 
     /// The links of an update on the new version `def`: the rights the
     /// installer accepted, then a start (a hot start where it may) of each.
-    /// What did not go is added to the result `m`. Returns whether a link was hot started, and
-    /// why the rights were not all applied: the update then ends as one that failed.
+    /// What did not go is added to the result `m`, for a first install and a restore as for an
+    /// update: the package is in place, and a person gives the rest (`links/<id> ▸ grant`, an
+    /// edit). Returns whether a link was hot started, and why the rights were not all applied: the
+    /// report of an update then says that it failed.
     pub(super) async fn links_on_new_version(
         &self,
         links: &[LinkDef],
@@ -1568,6 +1570,7 @@ impl Admin {
             Ok(changed) => (changed, None),
             Err(e) => {
                 let why = format!("the accepted rights were not all applied: {e}");
+                warn!(package = %def.name, "{why}");
                 m.push_str(&format!("; {why}"));
                 (true, Some(why))
             }
