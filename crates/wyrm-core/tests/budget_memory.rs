@@ -1,5 +1,7 @@
 //! What a budgeted decode takes from the heap: never more than it charged, and little when it
-//! refuses. One test, in a binary of its own: the allocator counts for the whole process.
+//! refuses. The counts are those of the test's own thread (`Allocs::thread`). A count of the
+//! whole process also has what the test harness takes on its main thread just after it starts
+//! the test (72 bytes on a 32-bit board, 208 on a 64-bit one), in whichever measure it falls.
 
 #![allow(
     clippy::unwrap_used,
@@ -36,13 +38,13 @@ fn map(n: u32, step: u32, value: &[u8]) -> Vec<u8> {
 }
 
 fn live(before: Allocs) -> usize {
-    usize::try_from(Allocs::read().since(before).live()).unwrap()
+    usize::try_from(Allocs::thread().since(before).live()).unwrap()
 }
 
 /// The heap that `T` holds is within what was charged for it.
 fn charged<T: for<'b> Decode<'b, DecodeBudget>>(what: &str, input: &[u8]) {
     let mut budget = DecodeBudget::answer();
-    let before = Allocs::read();
+    let before = Allocs::thread();
     let v: T = budget.decode(input).unwrap();
     let held = live(before);
     drop(v);
@@ -57,15 +59,15 @@ where
     T: for<'b> Decode<'b, ()> + for<'b> Decode<'b, DecodeBudget>,
 {
     assert!(input.len() < 2 << 20, "{what}: {} bytes", input.len());
-    let before = Allocs::read();
+    let before = Allocs::thread();
     let v: T = from_slice(input).unwrap();
     let held = live(before);
     drop(v);
     assert!(held > MAX_DECODED_BYTES, "{what}: {held}");
 
-    let before = Allocs::read();
+    let before = Allocs::thread();
     let r = DecodeBudget::answer().decode::<T>(input);
-    let took = Allocs::read().since(before);
+    let took = Allocs::thread().since(before);
     let spent = [
         Spent::Bytes(MAX_DECODED_BYTES),
         Spent::Items(MAX_DECODED_ITEMS),
@@ -125,9 +127,9 @@ fn a_budget_bounds_the_heap() {
     // the nesting of what is skipped takes nothing at all
     let mut deep = vec![0xa1, 0x18, 99];
     deep.extend([0x82, 0x9f].repeat(500_000));
-    let before = Allocs::read();
+    let before = Allocs::thread();
     let r = DecodeBudget::answer().decode::<NodeMeta>(&deep);
     assert!(matches!(r, Err(CodecError::Budget(Spent::Depth(_)))));
-    let took = Allocs::read().since(before).bytes;
+    let took = Allocs::thread().since(before).bytes;
     assert!(took < 4096, "{took}");
 }

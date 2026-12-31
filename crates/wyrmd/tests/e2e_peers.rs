@@ -831,8 +831,9 @@ async fn a_live_list_from_above_never_lists_an_empty_link() {
         .subscribe("wy/central/downstream/edge/connected")
         .await
         .unwrap();
-    // per `false → true`: did a query to edge sent at once answer?
-    let probes: Arc<Mutex<Vec<Result<Duration, String>>>> = Arc::default();
+    // per `false → true`: when, and did a query to edge sent at once answer?
+    type Probe = (std::time::Instant, Result<Duration, String>);
+    let probes: Arc<Mutex<Vec<Probe>>> = Arc::default();
     let probe_task = {
         let (probes, session) = (probes.clone(), c.session().clone());
         tokio::spawn(async move {
@@ -857,7 +858,7 @@ async fn a_live_list_from_above_never_lists_an_empty_link() {
                         },
                         Err(e) => Err(e.to_string()),
                     };
-                    probes.lock().unwrap().push(first);
+                    probes.lock().unwrap().push((started, first));
                 }
                 was = now;
             }
@@ -876,6 +877,11 @@ async fn a_live_list_from_above_never_lists_an_empty_link() {
     }));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let mut gone_with_keys = false;
+    // The list's events before edge left, and the moment it left. Edge is there about 0.4 s
+    // before it rebuilds: on a loaded runner the first read of its link, or the first probe
+    // behind `connected`, may have no answer by then. So the link may not be listed, and
+    // `connected` may not be true, before the rebuild; both are a must only after it.
+    let (mut before, mut left) = (0, None);
     loop {
         let s = tokio::time::timeout_at(deadline, edge_token.recv_async())
             .await
@@ -883,13 +889,18 @@ async fn a_live_list_from_above_never_lists_an_empty_link() {
             .unwrap();
         let learned = edge_ctl.registry().signers.contains_key("central");
         match s.kind() {
-            zenoh::sample::SampleKind::Delete if learned => gone_with_keys = true,
+            zenoh::sample::SampleKind::Delete if learned => {
+                gone_with_keys = true;
+                before = events.lock().unwrap().len();
+                left = Some(std::time::Instant::now());
+            }
             zenoh::sample::SampleKind::Put if gone_with_keys => break,
             _ => {}
         }
     }
     drop(edge_token);
-    // the link is listed again after the reconnect, and `connected` is back
+    // The link is listed again after the reconnect, and `connected` is back. A link that the
+    // list had before edge left is removed first; one that it did not have yet is only added.
     eventually("mock listed again after edge's rebuild", 30, || async {
         let evs = events.lock().unwrap();
         let removed = evs
@@ -898,11 +909,20 @@ async fn a_live_list_from_above_never_lists_an_empty_link() {
         let added = evs
             .iter()
             .rposition(|e| matches!(e, ListEvent::Added(ch) if ch.name == "mock"));
-        matches!((removed, added), (Some(r), Some(a)) if a > r).then_some(())
+        match (removed, added) {
+            (Some(r), Some(a)) => a > r,
+            (None, Some(a)) => a >= before,
+            _ => false,
+        }
+        .then_some(())
     })
     .await;
-    eventually("connected twice", 30, || async {
-        (probes.lock().unwrap().len() >= 2).then_some(())
+    eventually("connected after edge's rebuild", 30, || async {
+        let probes = probes.lock().unwrap();
+        probes
+            .iter()
+            .any(|(at, _)| left.is_some_and(|left| *at > left))
+            .then_some(())
     })
     .await;
 
@@ -926,7 +946,7 @@ async fn a_live_list_from_above_never_lists_an_empty_link() {
     }
     let probes = probes.lock().unwrap().clone();
     assert!(
-        probes.iter().all(|p| p.is_ok()),
+        probes.iter().all(|(_, p)| p.is_ok()),
         "`connected` true before queries reach edge: {probes:?}"
     );
 
