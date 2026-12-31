@@ -204,7 +204,71 @@ fn read_all(
         .collect()
 }
 
-fn component_path(name: &str) -> Result<PathBuf, DriverError> {
+/// Why package `name` has no component that this host tells the world of. The text names the
+/// package, the file and the cause; it holds nothing of a link's params.
+#[derive(Debug)]
+pub enum NoWorld {
+    /// `name` is no name of a package.
+    Name { name: String },
+    /// No store has `<name>.wasm`; `path` is where the first store would have it.
+    Absent { name: String, path: Option<PathBuf> },
+    /// The file, or the store it is in, is there and cannot be read (a damaged disk, a
+    /// directory in its place, no right to it).
+    Unreadable {
+        name: String,
+        path: PathBuf,
+        error: std::io::Error,
+    },
+    /// The file was read and is no component of a world of this host.
+    NotComponent {
+        name: String,
+        path: PathBuf,
+        error: wyrm_wasm_host::Error,
+    },
+}
+
+impl NoWorld {
+    /// No file at all, which is no fault of the disk: the package is not installed here.
+    pub fn is_absent(&self) -> bool {
+        matches!(self, Self::Absent { .. })
+    }
+}
+
+impl std::fmt::Display for NoWorld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Name { name } => write!(f, "package {name:?}: a package name"),
+            Self::Absent {
+                name,
+                path: Some(path),
+            } => write!(
+                f,
+                "package {name}: no WASM component here ({} is absent)",
+                path.display()
+            ),
+            Self::Absent { name, path: None } => write!(
+                f,
+                "package {name}: no WASM component here (no component store)"
+            ),
+            Self::Unreadable { name, path, error } => write!(
+                f,
+                "package {name}: its component {} cannot be read: {error}",
+                path.display()
+            ),
+            Self::NotComponent { name, path, error } => write!(
+                f,
+                "package {name}: its component {} is not one this broker runs: {error}",
+                path.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for NoWorld {}
+
+/// `<name>.wasm` in the first of `roots` that has it. A store that cannot be asked (any error
+/// but "not found") is an answer of its own and never "absent", unless another store has the file.
+fn locate_in(roots: &[PathBuf], name: &str) -> Result<PathBuf, NoWorld> {
     let ok = !name.is_empty()
         && name.len() <= 64
         && !name.starts_with('.')
@@ -212,30 +276,92 @@ fn component_path(name: &str) -> Result<PathBuf, DriverError> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
     if !ok {
-        return Err(DriverError::Transport(format!(
-            "package {name:?}: a package name"
-        )));
+        return Err(NoWorld::Name { name: name.into() });
     }
-    let roots = ROOTS.read().unwrap_or_else(|p| p.into_inner());
     let file = format!("{name}.wasm");
-    // a disk that does not tell `A` from `a` opens the file of another name
-    let has = |r: &PathBuf| {
-        let mut all = std::fs::read_dir(r).into_iter().flatten().flatten();
-        all.any(|e| e.file_name() == file.as_str())
+    let mut unreadable = None;
+    for root in roots {
+        let path = root.join(&file);
+        let fault = match std::fs::metadata(&path) {
+            Ok(m) if m.is_file() => match listed(root, &file) {
+                Ok(true) => return Ok(path),
+                // a disk that does not tell `A` from `a` opens the file of another name
+                Ok(false) => continue,
+                Err(error) => (root.clone(), error),
+            },
+            Ok(_) => (path, std::io::Error::other("not a file")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => (path, error),
+        };
+        unreadable.get_or_insert(fault);
+    }
+    Err(match unreadable {
+        Some((path, error)) => NoWorld::Unreadable {
+            name: name.into(),
+            path,
+            error,
+        },
+        None => NoWorld::Absent {
+            name: name.into(),
+            path: roots.first().map(|r| r.join(&file)),
+        },
+    })
+}
+
+/// `dir` lists an entry of exactly the name `file`.
+fn listed(dir: &std::path::Path, file: &str) -> std::io::Result<bool> {
+    let mut fault = None;
+    for entry in std::fs::read_dir(dir)? {
+        match entry {
+            Ok(e) if e.file_name() == file => return Ok(true),
+            Ok(_) => {}
+            Err(e) => fault = Some(e),
+        }
+    }
+    fault.map_or(Ok(false), Err)
+}
+
+fn world_in(roots: &[PathBuf], name: &str) -> Result<ComponentWorld, NoWorld> {
+    let path = locate_in(roots, name)?;
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(error) => {
+            return Err(NoWorld::Unreadable {
+                name: name.into(),
+                path,
+                error,
+            })
+        }
     };
-    roots
-        .iter()
-        .filter(|r| r.join(&file).is_file() && has(r))
-        .map(|r| r.join(&file))
-        .next()
-        .ok_or_else(|| DriverError::Transport(format!("no component for package {name}")))
+    wyrm_wasm_host::component_world(&bytes).map_err(|error| NoWorld::NotComponent {
+        name: name.into(),
+        path,
+        error,
+    })
+}
+
+fn component_path(name: &str) -> Result<PathBuf, DriverError> {
+    let roots = ROOTS.read().unwrap_or_else(|p| p.into_inner());
+    locate_in(&roots, name).map_err(|e| match e {
+        NoWorld::Absent { .. } => {
+            DriverError::Transport(format!("no component for package {name}"))
+        }
+        e => DriverError::Transport(e.to_string()),
+    })
+}
+
+/// The world of package `name`'s component, or why it has none: the file is not there, it cannot
+/// be read, or it is no component of this host. It reads the file: not on an async worker.
+pub fn read_package_world(name: &str) -> Result<ComponentWorld, NoWorld> {
+    let roots = ROOTS.read().unwrap_or_else(|p| p.into_inner()).clone();
+    world_in(&roots, name)
 }
 
 /// The world of package `name`'s component: `App` runs as driver `app`, `Driver` and `Point` as
-/// driver `wasm`. `None` when there is no such component or it is none of these.
+/// driver `wasm`. `None` when there is no such component or it is none of these; a caller that
+/// must tell "absent" from "cannot be read" takes [`read_package_world`].
 pub fn package_world(name: &str) -> Option<ComponentWorld> {
-    let bytes = std::fs::read(component_path(name).ok()?).ok()?;
-    wyrm_wasm_host::component_world(&bytes).ok()
+    read_package_world(name).ok()
 }
 
 /// Run the instance: init, then reads and writes until the transport drops.
@@ -412,6 +538,97 @@ mod tests {
         assert!(json_cbor("cfg", "{bad").is_err());
         assert!(component_path("../x").is_err());
         assert!(component_path("").is_err());
+    }
+
+    /// A store of its own for one test, empty.
+    fn store(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("wyrm-wasm-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A component file that is not there, one that cannot be read and one that is no component
+    /// are three answers, each with the package and the file in its text.
+    #[test]
+    fn a_component_that_cannot_be_read_is_not_an_absent_one() {
+        let dir = store("world");
+        let roots = [dir.clone()];
+        // absent
+        let e = world_in(&roots, "gone").unwrap_err();
+        assert!(e.is_absent(), "{e}");
+        let text = e.to_string();
+        assert!(
+            text.starts_with("package gone: no WASM component here"),
+            "{text}"
+        );
+        assert!(
+            text.contains(&dir.join("gone.wasm").display().to_string()),
+            "{text}"
+        );
+        assert!(world_in(&[], "gone").unwrap_err().is_absent());
+        // a store that is not there is an absent file, too
+        assert!(world_in(&[dir.join("no-store")], "gone")
+            .unwrap_err()
+            .is_absent());
+        // a directory in place of the file
+        std::fs::create_dir(dir.join("folder.wasm")).unwrap();
+        let e = world_in(&roots, "folder").unwrap_err();
+        assert!(matches!(e, NoWorld::Unreadable { .. }), "{e}");
+        assert!(
+            e.to_string()
+                .contains("folder.wasm cannot be read: not a file"),
+            "{e}"
+        );
+        // the store is a file: stat answers ENOTDIR, which is not "not found"
+        std::fs::write(dir.join("plain"), b"x").unwrap();
+        let e = world_in(&[dir.join("plain")], "under").unwrap_err();
+        let NoWorld::Unreadable { path, error, .. } = &e else {
+            panic!("{e}")
+        };
+        assert_eq!(path, &dir.join("plain").join("under.wasm"));
+        assert_ne!(error.kind(), std::io::ErrorKind::NotFound);
+        assert!(
+            e.to_string().starts_with("package under: its component "),
+            "{e}"
+        );
+        // another store that has the file answers for it
+        std::fs::write(dir.join("under.wasm"), b"not wasm").unwrap();
+        let e = world_in(&[dir.join("plain"), dir.clone()], "under").unwrap_err();
+        // garbage bytes
+        assert!(matches!(e, NoWorld::NotComponent { .. }), "{e}");
+        let text = e.to_string();
+        assert!(
+            text.contains("under.wasm is not one this broker runs: "),
+            "{text}"
+        );
+        // a name is refused before any file is asked for
+        let e = world_in(&roots, "../x").unwrap_err();
+        assert!(matches!(e, NoWorld::Name { .. }), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file that is there and that this user may not open (not as root, who may).
+    #[cfg(unix)]
+    #[test]
+    fn a_component_without_the_right_to_read_it_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = store("mode");
+        let file = dir.join("closed.wasm");
+        std::fs::write(&file, b"x").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&file).is_ok() {
+            // root reads it all the same
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        let e = world_in(std::slice::from_ref(&dir), "closed").unwrap_err();
+        let NoWorld::Unreadable { path, error, .. } = &e else {
+            panic!("{e}")
+        };
+        assert_eq!(path, &file);
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

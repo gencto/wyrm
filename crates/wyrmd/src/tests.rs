@@ -997,12 +997,21 @@ fn a_pkg_app_runs_its_own_package() {
 /// A component on a driver that does not run it is refused before the link is made or changed.
 #[test]
 fn a_component_fits_its_driver() {
+    use wyrm_link_wasm::NoWorld;
     let world = |name: &str| match name {
-        "app" => Some(ComponentWorld::App),
-        "framework" => Some(ComponentWorld::FrameworkDriver),
-        "point" => Some(ComponentWorld::Point),
-        "tcp" => Some(ComponentWorld::Driver),
-        _ => None,
+        "app" => Ok(ComponentWorld::App),
+        "framework" => Ok(ComponentWorld::FrameworkDriver),
+        "point" => Ok(ComponentWorld::Point),
+        "tcp" => Ok(ComponentWorld::Driver),
+        "damaged" => Err(NoWorld::Unreadable {
+            name: name.into(),
+            path: "/store/damaged.wasm".into(),
+            error: std::io::Error::other("bad block"),
+        }),
+        _ => Err(NoWorld::Absent {
+            name: name.into(),
+            path: None,
+        }),
     };
     let map = |k: &str, v: Value| Value::Map([(k.to_owned(), v)].into());
     let own = |name: &str| map("component", name.into());
@@ -1032,6 +1041,17 @@ fn a_component_fits_its_driver() {
             Some("app does not run on driver driver"),
         ),
         ("pkg:point", own("point"), Some("runs in a connection")),
+        // a file that cannot be read was not checked: no "it fits"
+        (
+            "wasm",
+            conn("damaged"),
+            Some("package damaged: its component /store/damaged.wasm cannot be read: bad block"),
+        ),
+        (
+            "pkg:damaged",
+            Value::Null,
+            Some("cannot be read: bad block"),
+        ),
     ] {
         let r = components_fit(driver, &params, &world);
         match (r, why) {
@@ -1040,6 +1060,76 @@ fn a_component_fits_its_driver() {
             (r, why) => panic!("{driver} {params:?}: {r:?}, not {why:?}"),
         }
     }
+}
+
+/// A link on a package whose component file is absent, is no file or is no component does not
+/// start, and the refusal names the package, the file and the cause. It never starts on the
+/// driver `wasm`, which read the params of another driver and said `params.net: unknown field`
+/// (a board whose SD card had damaged the file).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_package_link_without_a_readable_component_is_refused() {
+    use wyrm_core::Status;
+    let dir = std::env::temp_dir().join(format!("wyrmd-noworld-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("nw-folder.wasm")).unwrap();
+    std::fs::write(dir.join("nw-garbage.wasm"), b"\0not a component").unwrap();
+    wyrm_link_wasm::set_component_root(dir.clone());
+    let mut c = zenoh::Config::default();
+    for (k, v) in [
+        ("scouting/multicast/enabled", "false"),
+        ("scouting/gossip/enabled", "false"),
+        ("listen/endpoints", "[]"),
+    ] {
+        c.insert_json5(k, v).unwrap();
+    }
+    let session = zenoh::open(c).await.unwrap();
+    // the params of a driver of the framework, which the driver `wasm` does not know
+    let net = Value::Array(vec![Value::Str("10.0.0.7:502".into())]);
+    let params = Value::Map([("net".to_owned(), net)].into());
+    let host = Drivers::default();
+    for (name, status, cause) in [
+        (
+            "nw-absent",
+            Status::InvalidParameter,
+            "no WASM component here",
+        ),
+        (
+            "nw-folder",
+            Status::InternalError,
+            "cannot be read: not a file",
+        ),
+        (
+            "nw-garbage",
+            Status::InvalidParameter,
+            "is not one this broker runs",
+        ),
+    ] {
+        let driver = format!("pkg:{name}");
+        assert!(host.slow_start(&driver));
+        let cfg = LinkConfig::new("t", "l1");
+        let Err(e) = host
+            .start(session.clone(), cfg, driver.clone(), params.clone())
+            .await
+        else {
+            panic!("{driver} started")
+        };
+        let file = dir.join(format!("{name}.wasm")).display().to_string();
+        assert_eq!(e.status, status, "{}", e.message);
+        for part in [format!("package {name}: ").as_str(), file.as_str(), cause] {
+            assert!(e.message.contains(part), "{}: no {part:?}", e.message);
+        }
+        assert!(!e.message.contains("unknown field"), "{}", e.message);
+        assert!(!e.message.contains("10.0.0.7"), "{}", e.message);
+        // `validate` and the check of a config say the same text
+        let v = host.validate(&driver, &params).unwrap_err();
+        assert_eq!(v.message, e.message);
+    }
+    // the check of what the params name refuses a file it could not read, and no other
+    let fit = |name: &str| host.components_fit(&format!("pkg:{name}"), &params);
+    assert!(fit("nw-absent").is_ok() && fit("nw-garbage").is_ok());
+    assert!(fit("nw-folder").unwrap_err().message.contains("not a file"));
+    session.close().await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Every refusal reads as it did when these errors were strings, and

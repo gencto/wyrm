@@ -321,6 +321,12 @@ operator certificate.
      a `driver` or `point` component on the `wasm` driver with one
      connection `main`; an `app` component on the driver `app` with its
      capabilities as params (section 9).
+     A link whose component file is not there, cannot be read (a damaged
+     disk, for example) or is no component does not start: its error and the
+     log line `embedded start failed: …` say `package <name>: no WASM component
+     here (<file> is absent)`, `package <name>: its component <file> cannot be
+     read: <cause>` or `package <name>: its component <file> is not one this
+     broker runs: <cause>`. Install the package again.
 7. **Answer** `success: true` and a message such as
    `package example-link 1.0.0 installed; link ex1 installed` (an app adds
    `; capabilities net none, store 1 MiB, memory 64 MiB, call 2000 ms`).

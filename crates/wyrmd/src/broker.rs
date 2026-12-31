@@ -49,13 +49,21 @@ fn app_of_package(
     };
     let session = session.clone();
     Box::new(Starts(tokio::spawn(async move {
-        if wyrm_link_wasm::package_world(name).is_none() {
-            tracing::warn!(
-                package = name,
-                "not started: its package is not installed (a release carries {name}-<version>.zip \
-                 beside the binary)"
-            );
-            return None;
+        match wyrm_link_wasm::read_package_world(name) {
+            Ok(_) => {}
+            Err(e) if e.is_absent() => {
+                tracing::warn!(
+                    package = name,
+                    "not started: its package is not installed (a release carries \
+                     {name}-<version>.zip beside the binary)"
+                );
+                return None;
+            }
+            // installed, and its file is damaged: not the text of a missing package
+            Err(e) => {
+                tracing::error!(package = name, "not started: {e}");
+                return None;
+            }
         }
         match wyrm_link_sdk::spawn::<wyrm_link_wasm::App>(session, lcfg, pcfg).await {
             Ok(h) => Some(h),
