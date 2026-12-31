@@ -13,6 +13,15 @@ It runs on the driver framework (ADR 0004), so the tree, the `add_*` /
 polling, read-back writes and the quality ladder work as in the other
 framework links (see [links.md](links.md)). Design: ADR 0067.
 
+Install it with Install Link ▸ *from Driver*, driver `enip` (embedded or
+process), or as the package `enip` (`wyr link pack`, binary
+`wyrm-link-enip`). The package `enip-wasm` is the same driver as a
+component that runs inside the broker, in a sandbox (ADR 0086, 64-bit
+boards): it needs no process of its own. `sys/links/<id>` ▸ Use package
+moves a link between the two; its tree and grants stay. A new link gets
+the process package. See "As a component" for what the component may
+reach.
+
 The codec is part of the crate (`links/enip/src/{encap,cip,path}.rs`):
 the encapsulation layer, the Common Packet Format, CIP requests and
 replies, the Connection Manager and the Logix tag services. The link uses
@@ -395,6 +404,33 @@ The test starts `ab_server` on a free port for each case:
 (`P.y`, `Ps[1].x`) are not part of it. It gives a `BOOL[n]` tag `n`
 DWORDs, so its tag list holds 32 × `n` bits (rows stop at 256).
 
+## As a component
+
+The package `enip-wasm` has every connection, device and point parameter,
+every action and the register book of the process package: the two are
+one source. These things differ:
+
+- **What it may dial.** The component connects only to the `host` and
+  `port` that a person entered in a connection, or to an entry of the
+  link's `net`. The install, an update and ▸ Use package name the param
+  (`host (tcp to the port in port, default 44818)`) and ask for it. A
+  controller on loopback or on another special address needs an entry in
+  `net` too (`127.0.0.1:44818`). The host of a connection that came with
+  an import opens nothing until you enter it with ▸ Edit.
+- **A host name** is resolved by the broker, once for each connect, and
+  the component gets no address of it.
+- **Closing.** A stopped connection sends Forward Close and ends the
+  session, as the process does. The component has 250 ms for it and does
+  not wait for the answers.
+- **One thread and one instance for each connection.** A site with very
+  many controllers on one broker keeps the process package.
+- **32-bit boards** (ARMv7) run a component in an interpreter: keep the
+  process package there.
+
+The component needs a broker of version 0.5.0 or later. The way back
+(▸ Use package with `enip`) always asks: a process is not limited by a
+`net` list.
+
 ## Limits
 
 What this link does not do:
@@ -403,6 +439,8 @@ What this link does not do:
   consumed tags, the scanner role) and the adapter (server) side.
 - PCCC beyond the data files above (PLC-5 octal I/O, MG/PD/BT files, the
   file directory of an SLC as a register book), and DH+ bridging.
+- **Finding devices** (ListIdentity over UDP) in either form: you enter
+  the address of the module.
 - **CIP Security** (TLS on port 2221).
 - Alarms and events of the controller (`ALARM_DIGITAL`, `ALARM_ANALOG`).
 - Elements of an array of structures past the 100th and bits of a BOOL

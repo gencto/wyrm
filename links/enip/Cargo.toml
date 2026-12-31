@@ -8,12 +8,22 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[lib]
+# cdylib: the driver as a WebAssembly component (`--no-default-features --features wasm`,
+# wasm32-unknown-unknown, ADR 0086); rlib: everything else
+crate-type = ["cdylib", "rlib"]
+
 [features]
+default = ["native"]
+# What runs the driver natively. Without it the crate has what a component has.
+native = ["dep:wyrm-link-sdk", "tokio/rt", "tokio/time"]
+# The component: `wyrm_link_guest::export_driver!(EnipDriver, tcp)`.
+wasm = ["dep:wyrm-link-guest"]
 # In-process Logix-like EtherNet/IP target for tests and demos.
-sim = []
+sim = ["native", "tokio/macros", "tokio/sync", "tokio/net"]
 bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
 # The link as a package binary (ADR 0021).
-process = ["wyrm-link-sdk/process"]
+process = ["native", "wyrm-link-sdk/process"]
 
 [[bin]]
 name = "wyrm-enip-sim"
@@ -24,17 +34,34 @@ name = "wyrm-link-enip"
 required-features = ["process"]
 
 [dependencies]
+# These build for wasm32: keep the others optional.
 wyrm-core.workspace = true
-wyrm-link-sdk.workspace = true
-tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
+wyrm-driver-api.workspace = true
+wyrm-link-io = { workspace = true, features = ["net"] }
+tokio = { workspace = true, features = ["io-util"] }
 tracing.workspace = true
 thiserror.workspace = true
+wyrm-link-sdk = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+wyrm-link-guest = { workspace = true, optional = true }
+
 [dev-dependencies]
-wyrm-link-enip = { path = ".", features = ["sim"] }
-wyrm-link-sdk = { workspace = true, features = ["harness"] }
+wyrm-link-enip = { path = ".", features = ["sim", "process"] }
+wyrm-link-sdk = { workspace = true, features = ["harness", "package"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+# the driver as a component (ADR 0086)
+wyrm-link-wasm.workspace = true
+wyrm-wasm-host.workspace = true
+wit-component.workspace = true
+# `examples/enip_forms.rs`, the bench of ADR 0086
+wyrm-bench.workspace = true
+wyrm-malloc.workspace = true
+wyrm-wasm-cache.workspace = true
+ed25519-dalek.workspace = true
+rcgen.workspace = true
+zenoh = { workspace = true, features = ["transport_tls"] }
 
 # The package (ADR 0021): `wyr link pack`.
 [package.metadata.wyrm-link]
@@ -42,6 +69,11 @@ name = "enip"
 description = "Allen-Bradley Logix, SLC 500, MicroLogix, PLC-5 and other EtherNet/IP devices over CIP explicit messaging: tags by name, PCCC addresses, batched reads, tag lists with UDTs"
 bin = "wyrm-link-enip"
 features = ["process"]
+
+# its component (ADR 0086)
+[package.metadata.wyrm-link.wasm]
+name = "enip-wasm"
+default-features = false
 
 [lints]
 workspace = true
