@@ -2,6 +2,7 @@
 //! grants, log levels, and the watch of their states.
 
 use super::consent::LinkRights;
+use super::definition::{Against, Definition};
 use super::*;
 
 /// Token changes of links queued for [`watch_states`]; past them it reads the tokens again.
@@ -259,31 +260,18 @@ impl Admin {
                 "defined in wyrmd.json5; change it there",
             ));
         }
-        crate::secrets::lint_params(&params, "params")
-            .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
-        if def.driver == AGENT_DRIVER {
-            check_agent_refs(&params)?;
+        let checked = Definition {
+            id,
+            driver: &def.driver,
+            mode: def.mode,
+            params: &params,
+            package: host_grants::package_in(&self.ctl.snapshot(), &def),
+            grants: &[],
         }
-        // A process package's params are its binary's to parse (at `hello`):
-        // the broker cannot know their type, so they are not checked here, as
-        // at install. Every other link is checked by the driver it runs on (a
-        // `wasm` package by its component's world).
-        let process_package = def
-            .driver
-            .strip_prefix(packages::DRIVER_PREFIX)
-            .and_then(|n| self.ctl.registry().packages.get(n).map(|p| p.kind))
-            == Some(PackageKind::Process);
-        let checks = def.mode != Mode::External && !process_package;
-        let checks = checks.then(|| def.driver.clone());
+        .check(&self.ctl.as_ref().into(), Against::Edit)?;
         let (host, new) = (self.ctl.host_of(&def), params.clone());
         self.ctl
-            .looks(move |ctl| {
-                if let Some(driver) = checks {
-                    ctl.host.validate(&driver, &new)?;
-                    ctl.host.components_fit(&driver, &new)?;
-                }
-                ctl.check_roots(&host, &new)
-            })
+            .looks(move |ctl| checked.takes(ctl, &host, &new))
             .await??;
         let added = self.added_by(&def, &params, accept).await?;
         // what was looked at is what is edited, and no operation takes the link until it is

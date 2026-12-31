@@ -2,6 +2,7 @@
 //! repository, upgrades and removal.
 
 use super::consent::LinkRights;
+use super::definition::{Against, Checked, Definition};
 use super::params_reach::Marks;
 use super::*;
 use wyrm_core::named::OrUnknown;
@@ -318,6 +319,7 @@ fn checked_grants(
 struct RunsOn {
     driver: String,
     mode: Mode,
+    checked: Checked,
     /// `None`: a driver of the build, or code that runs elsewhere.
     package: Option<PackageDef>,
 }
@@ -581,52 +583,20 @@ impl Admin {
                 None => Mode::External,
             },
         };
-        if let Some(p) = &package {
-            if mode != p.kind.mode() {
-                return Err(LinkError::invalid_parameter(format!(
-                    "package {} runs as {} links",
-                    p.name,
-                    p.kind.name()
-                )));
-            }
+        // before any side effect (token, secret purge) on an id that is taken
+        let checked = Definition {
+            id,
+            driver: &driver,
+            mode,
+            params,
+            package: package.as_ref(),
+            grants: &[],
         }
-        crate::registry::validate_new_link_id(id).map_err(LinkError::from)?;
-        if ctl.peers().downstream.iter().any(|d| d == id) {
-            return Err(LinkError::invalid_parameter(format!(
-                "link id {id:?} is a downstream site (downstream/{id} is its broker node)"
-            )));
-        }
-        // Before any side effect (token, secret purge) on an existing id.
-        if ctl.registry().links.contains_key(id) {
-            return Err(LinkError::invalid_parameter(format!("link {id} exists")));
-        }
-        crate::secrets::lint_params(params, "params")
-            .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
-        if mode != Mode::External && package.is_none() && !compiled {
-            return Err(LinkError::invalid_parameter(format!(
-                "driver {} is not compiled in",
-                wyrm_core::named::shown(&driver)
-            )));
-        }
-        if mode == Mode::Process && ctl.cfg.link_endpoint.is_none() {
-            return Err(LinkError::not_supported(
-                "process mode needs a tls/ listener",
-            ));
-        }
-        if driver == AGENT_DRIVER && mode == Mode::External {
-            return Err(LinkError::invalid_parameter(
-                "an agent link runs embedded or as a supervised process: its key is trusted by every link",
-            ));
-        }
-        if driver == AGENT_DRIVER {
-            check_agent_refs(params)?;
-        }
-        if ctl.cfg.operators.iter().any(|o| o == id) {
-            return Err(LinkError::invalid_parameter("id is an operator CN"));
-        }
+        .check(&ctl.as_ref().into(), Against::New)?;
         Ok(RunsOn {
             driver,
             mode,
+            checked,
             package,
         })
     }
@@ -648,20 +618,9 @@ impl Admin {
         let LinkRights { host, grants } = rights;
         let grants = checked_grants(grants)?;
         let (of, new) = (host.clone(), params.clone());
-        // as an edit checks them; a process parses its own
-        let checks = match &on.package {
-            Some(p) => p.kind == PackageKind::Wasm,
-            None => mode != Mode::External,
-        };
-        let checks = checks.then(|| driver.clone());
-        ctl.looks(move |ctl| {
-            if let Some(driver) = checks {
-                ctl.host.validate(&driver, &new)?;
-                ctl.host.components_fit(&driver, &new)?;
-            }
-            ctl.check_roots(&of, &new)
-        })
-        .await??;
+        let checked = on.checked;
+        ctl.looks(move |ctl| checked.takes(ctl, &of, &new))
+            .await??;
         ctl.clear_link_dir(&id, sub)?;
         let (token_hash, token) = ctl.new_token_for(&id, mode)?;
         let def = LinkDef {
