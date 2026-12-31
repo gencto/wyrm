@@ -750,9 +750,26 @@ What it may reach is what a person entered:
   needs an entry of the link's `net` too, for example `127.0.0.1:502`.
 - **A serial port.** `serial_port` of a `serial_connection`: one port for a connection, a
   name of a serial device as in the process form.
+- **A gateway is one address.** An address of a TCP-to-RTU gateway opens every unit behind
+  it: a unit id is no address. `scan_units` of such a connection asks each unit of the range
+  you give.
 - **An import grants nothing.** The address or the port of a connection that came with
   `import` or `import_dsa` opens nothing until you enter it with ▸ Edit. The connection
   says so in its `error` meanwhile. A default (`502`) is no grant either.
+
+What an install asks. `modbus-wasm` asks for one serial port, and names the params whose
+value is a grant: `host of ip_connection` and `serial_port of serial_connection, serial_port of
+serial_slave`. The slave is named though the component does not run it: the form of a
+connection lists the ports of the broker for a param name only when every kind marks it.
+
+Where it fits:
+
+- Each connection of a component is one instance on one thread of the broker's process. A
+  site with many connections is better served by the process package, which runs all
+  connections of a link in one process on a few threads.
+- On 32-bit ARMv7 the broker runs a component in an interpreter, which costs several times
+  the CPU of the process form (ADR 0086, the figures of step 4). Use the process package
+  there, and on ARMv6, where no driver component was measured.
 
 Where the component behaves differently:
 

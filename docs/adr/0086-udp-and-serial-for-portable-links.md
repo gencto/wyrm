@@ -1576,7 +1576,7 @@ for Modbus itself are held by the e2e `a_modbus_link_goes_from_process_to_compon
 `modbus-wasm` says `1 serial port`, `host of ip_connection (tcp to the port in port, default 502)` and `serial_port of
 serial_connection, serial_port of serial_slave`; `use_package` to the component says the same and waits for `accept`.
 
-**Tests.** `links/modbus/tests/sim.rs` runs 27 scenarios natively and as a component through the host, two of them
+**Tests.** `links/modbus/tests/sim.rs` runs 28 scenarios natively and as a component through the host, two of them
 on a serial line (a pseudo-terminal in front of the RTU simulator, `sim::spawn_serial`); `tests/sunspec.rs` runs its
 four in both forms. `the_component_lacks_what_the_manifest_says` compares `wasm_lacks` with what the component
 refuses. The slave suites and `tests/dsa.rs` are native. Two scenarios stay native because they call the driver's
@@ -1589,7 +1589,86 @@ loopback need a `net` entry.
 **Not tested:** a real adapter and a real device (as the native form), RS-485 direction control (Modbus has none in
 either form: the adapter turns the line), Windows.
 
-@@FIGURES@@
+**A reply is read once.** No receive loop of the link drops a message and reads again. `mbap.rs` reads one header
+and one PDU; a reply of another transaction, unit or function ends the request with a protocol error. The RTU
+decoder of `tokio-modbus` gives up after 20 dropped bytes. So a peer that never stops sending cannot hold a request
+past its time in either form: the scenario `a_peer_that_never_stops_sending_ends_the_request` runs both framings
+natively and as a component. Nothing had to be fixed. The length of a Modbus TCP reply is the peer's (up to 64 KiB
+for one frame) in both forms: `tokio-modbus` has no other bound, and the component has the same.
+
+**Found on the way, and fixed for all links:** a native driver that marks an address had its imported connection
+opened again by an `edit` without a change, as a component needs it (`Erased::reads_imported`, its own change in
+the framework). With it the process form of Modbus restarts nothing more than before.
+
+#### What was measured for Modbus
+
+`links/modbus/examples/modbus_forms.rs` runs Modbus in its three forms, as `mbus_forms` does for M-Bus. The
+simulator is a process of its own: Modbus TCP on loopback, and RTU on pseudo-terminals where a request and its
+answer take the time of their characters and the answer comes in pieces of `every` ms (16 ms: a USB adapter; 0: each
+character by itself). A case is links × connections × devices × registers; each device is read with one request a
+second (100 holding registers, `ping: none`). The process form is the sum of the host and the link process.
+
+**On this Mac** (Apple silicon, macOS, release build, commit of this change; medians of three runs of 20 s). Four
+other builds ran on the machine, so small differences say little. CPU, ms per second:
+
+| Case | Embedded | Process | Component | of the process |
+|---|---|---|---|---|
+| TCP, 1 device × 100 registers | 0.36 | 1.24 | 0.78 | 0.63 |
+| TCP, 10 devices, a connection each | 6.70 | 9.50 | 9.32 | 0.98 |
+| TCP, 10 units behind one gateway | 2.47 | 7.37 | 4.13 | 0.56 |
+| RTU 9 600 baud, 2 devices, 16 ms | 1.31 | 2.39 | 2.38 | 0.99 |
+| the same, each character by itself | 4.43 | 5.90 | 15.31 | **2.59** |
+| RTU 19 200 baud, 4 devices, 16 ms | 2.86 | 5.32 | 4.54 | 0.85 |
+| TCP, 10 devices, a subscriber on all values | 9.85 | 10.49 | 11.83 | 1.13 |
+| RTU 19 200 baud, 4 devices, a subscriber | 3.43 | 3.66 | 3.18 | 0.87 |
+
+No form missed a poll in any case: the requests that the simulator counted are the polls that were due (1, 10, 10,
+2, 2, 4, 10 and 4 a second).
+
+| Figure | Embedded | Process | Component | Component, code kept |
+|---|---|---|---|---|
+| `read_registers` over TCP, p50 / p99, µs | 201 / 268 | 319 / 509 | 325 / 1 509 | |
+| `read_registers` at 19 200 baud, p50 / p99, ms | 20.4 / 133 | 20.9 / 142 | 20.5 / 125 | |
+| First value, TCP, 1 device, ms | 29 | 29 | 1 061 | 25 |
+| First value of every device, TCP, 10 connections, ms | 52 | 62 | 705 | 72 |
+| First value of every device, RTU 19 200 baud, 4 devices, ms | 473 | 483 | 1 920 | 514 |
+| CPU of the start, TCP, 1 device, ms | 16 | 26 | 766 | 17 |
+| Peak resident memory of that start, MiB | 16.5 | 31.3 | 69.8 | 25.3 |
+
+Private memory at rest (macOS physical footprint, which counts more than Linux does), MiB:
+
+| Links × connections | Embedded | Process | Component |
+|---|---|---|---|
+| no link | 3.6 | 3.7 | 3.6 |
+| 1 × 1 | 6.9 | 12.5 | 54.7 |
+| 2 × 1, two components | 9.1 | 20.1 | 70.3 |
+| 4 × 1, four components | 13.0 | 35.8 | 81.6 |
+| 1 × 10 | 26.5 | 33.4 | 80.5 |
+
+A further link costs 2.0 MiB embedded, 7.8 MiB as a process and 9.0 MiB as a component of its own (from one link to
+four). The first component of a process brings the compiler and its code: 48 MiB more than the embedded form here.
+A board has other figures (step 4 on a Raspberry Pi 4B: 19.9 MiB with one M-Bus component, 10.5 embedded).
+
+| Gate, decided on 2026-12-29 | Reading on the Mac (the gate is for the board) |
+|---|---|
+| CPU at most 1.5 times the process form | **Holds in seven of eight cases** (0.56 to 1.13) and **is passed in one**: 2.59 at 9 600 baud when the adapter hands over each character by itself (15.3 ms per second against 5.9) |
+| First value at most 5 s later than the process form | Holds: 1.03 s, 0.64 s and 1.44 s later; with the code kept 0.00 to 0.03 s |
+| No poll missed | Holds |
+
+Why one case costs more: each piece that the adapter hands over wakes the guest, which gives it to the RTU decoder
+of `tokio-modbus`: an answer of 205 characters is up to 205 turns of the guest. Not changed here. The decoder is the
+one of the native form, and an adapter that hands over each character by itself is the worst case, not the usual
+one.
+
+**On a Raspberry Pi 4B: not run yet.** <!-- RASPBERRY-PI-MODBUS: put the board's table and the reading of the three
+gates here, as step 4 has them -->
+
+**The same on a board.** The files are `modbus_forms-aarch64` (static, `aarch64-unknown-linux-gnu`) and
+`wyrm_link_modbus.wasm`. Build them as in step 2, with `-p wyrm-link-modbus --example modbus_forms`, and the
+component with `cargo build --release -p wyrm-link-modbus --lib --no-default-features --features wasm --target
+wasm32-unknown-unknown`. Stop the broker and run `./modbus_forms-aarch64 --component wyrm_link_modbus.wasm`. It
+needs no adapter and no device. The whole run takes about an hour; `--runs 1` takes a third of it, and `--only
+<word>` a part of the cases (`cpu/`, `cpu-watched/`, `action/`, `memory/`, `start/`, `tcp`, `Bd`).
 
 ## Compiled-code cache as built
 
