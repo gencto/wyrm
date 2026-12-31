@@ -804,7 +804,6 @@ impl Admin {
                 Some(answer_of(&def, asks, accept)?)
             }
         };
-        let mut not_given = None;
         let mut message = match (old, change) {
             (Some(old), Some(change)) => {
                 self.update_package(old, unpacked, change, opts, sub, claim)
@@ -849,8 +848,7 @@ impl Admin {
                 if let (Some(c), Some(accepted)) = (&change, &accepted) {
                     let app = app.as_ref();
                     m.push_str(&c.names());
-                    (_, not_given) = self
-                        .links_on_new_version(&c.links, &def, app, accepted, sub, &mut m)
+                    self.links_on_new_version(&c.links, &def, app, accepted, sub, &mut m)
                         .await;
                 }
                 m
@@ -898,10 +896,7 @@ impl Admin {
                 message.push_str(&format!("; grant {} {}", g.path, g.perm.name()));
             }
         }
-        match not_given {
-            Some(_) => Err(InstallError::NotGiven(message)),
-            None => Ok(message),
-        }
+        Ok(message)
     }
 
     /// After an upgrade, `links`, those of package `def`, run the new version:
