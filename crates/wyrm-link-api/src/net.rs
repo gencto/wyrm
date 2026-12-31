@@ -349,6 +349,11 @@ impl NetPolicy {
         self.udp != UdpPolicy::default()
     }
 
+    /// A `udp:` entry names an address or a host: more than a local port or broadcasts.
+    pub fn has_udp_peer(&self) -> bool {
+        !(self.udp.ips.is_empty() && self.udp.names.is_empty())
+    }
+
     /// A datagram may go to `ip:port`: it is inside a `udp:` address entry with this port, under
     /// the class rule of [`Self::allows`]. `255.255.255.255` needs [`Self::udp_broadcast`].
     pub fn udp_send(&self, ip: IpAddr, port: u16) -> bool {
@@ -594,6 +599,9 @@ mod tests {
         assert!(tcp.udp_name_ports("agent.example.com").is_empty());
         let udp = NetPolicy::parse("udp:10.0.5.0/24:161 udp:agent.example.com:161").unwrap();
         assert!(udp.has_udp() && !udp.is_empty());
+        assert!(udp.has_udp_peer());
+        let own = NetPolicy::parse("udp:bind:161 udp:broadcast:161").unwrap();
+        assert!(own.has_udp() && !own.has_udp_peer());
         assert!(!udp.allows(ip("10.0.5.1"), 161), "UDP never opens TCP");
         assert!(!udp.allows_named("agent.example.com", ip("203.0.113.7"), 161));
         assert!(udp.udp_send(ip("10.0.5.1"), 161));

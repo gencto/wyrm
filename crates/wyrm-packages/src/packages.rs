@@ -559,7 +559,8 @@ fn net_note(path: &Path, caps: &Capabilities) -> Option<String> {
     let imports = std::fs::read(path)
         .ok()
         .and_then(|b| wyrm_wasm_host::component_imports(&b).ok())?;
-    let asked = wyrm_wasm_host::NetPolicy::parse(&caps.net.join(",")).ok();
+    let net = caps.net.join(",");
+    let asked = wyrm_wasm_host::NetPolicy::parse(&net).ok();
     let no = |of: Import, has: fn(&wyrm_wasm_host::NetPolicy) -> bool| {
         imports.contains(&of) && !asked.as_ref().is_some_and(has)
     };
@@ -569,8 +570,23 @@ fn net_note(path: &Path, caps: &Capabilities) -> Option<String> {
         no(Import::IoUdp, wyrm_wasm_host::NetPolicy::has_udp)
             .then_some("it can use UDP, and its net list has no udp: entry"),
     ];
-    let notes: Vec<_> = notes.into_iter().flatten().collect();
+    let mut notes: Vec<_> = notes.into_iter().flatten().map(str::to_owned).collect();
+    if imports.contains(&Import::IoUdp) {
+        notes.extend(peers_note(caps, &net));
+    }
     (!notes.is_empty()).then(|| notes.join("; "))
+}
+
+/// Of a component that asks for a local UDP port or for broadcasts and runs with the list `net`:
+/// that list names nobody it could talk to. No package can know the network of a site.
+pub fn peers_note(caps: &Capabilities, net: &str) -> Option<String> {
+    let read = |s: &str| wyrm_wasm_host::NetPolicy::parse(s).ok();
+    let (asks, has) = (read(&caps.net.join(","))?, read(net)?);
+    (asks.has_udp() && !has.has_udp_peer()).then(|| {
+        "its net list names no address for UDP yet: devices that are not the address of a \
+         connection stay unreachable until you add their network, as udp:<network>:<port>"
+            .to_owned()
+    })
 }
 
 /// The manifest of the installed package in `dir`; `None` when it cannot be read.
@@ -1032,6 +1048,14 @@ mod tests {
         assert!(u.note.as_deref().is_some_and(|n| n.contains("UDP")));
         let u = open(&[UDP], r#""net": ["udp:10.0.0.0/8:161"]"#).unwrap();
         assert_eq!(u.note, None);
+        let own = r#""net": ["udp:bind:161", "udp:broadcast:161"]"#;
+        let u = open(&[UDP], own).unwrap();
+        assert!(u.note.clone().unwrap().contains("udp:<network>:<port>"));
+        // on a link the list of the link counts, whatever the package has
+        let caps = u.app.clone().unwrap();
+        assert!(peers_note(&caps, "udp:bind:161,10.0.0.0/8:161").is_some());
+        assert_eq!(peers_note(&caps, "udp:bind:161,udp:10.0.0.0/8:161"), None);
+        assert_eq!(peers_note(&Capabilities::default(), ""), None);
     }
 
     /// ADR 0086: a driver of the framework is told from the exports, takes capabilities but no

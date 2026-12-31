@@ -13,7 +13,8 @@ use std::task::Poll;
 
 /// The datagrams of the host (`wyrm:io/udp`).
 pub trait Datagrams: Sync {
-    fn bind(&self, at: SocketAddr) -> Result<u32>;
+    /// `broadcast`: the socket may send broadcasts too.
+    fn bind(&self, at: SocketAddr, broadcast: bool) -> Result<u32>;
     fn local_addr(&self, sock: u32) -> Result<SocketAddr>;
     fn send(&self, sock: u32, to: SocketAddr, data: &[u8]) -> Result<()>;
     /// What came, cut to `max` bytes; `None`: nothing. It does not wait.
@@ -85,8 +86,12 @@ fn same(a: SocketAddr, b: SocketAddr) -> bool {
 
 impl UdpSocket {
     pub async fn bind(at: SocketAddr) -> Result<Self> {
+        Self::bound(at, false)
+    }
+
+    fn bound(at: SocketAddr, broadcast: bool) -> Result<Self> {
         Ok(Self {
-            id: host()?.bind(at)?,
+            id: host()?.bind(at, broadcast)?,
             peer: OnceLock::new(),
         })
     }
@@ -145,6 +150,12 @@ impl UdpSocket {
     }
 }
 
+/// A socket at `at` that may send broadcasts. `PermissionDenied`: the link's `net` list has no
+/// `udp:broadcast` entry, or none for the port.
+pub async fn bind_broadcast(at: SocketAddr) -> Result<UdpSocket> {
+    UdpSocket::bound(at, true)
+}
+
 impl Drop for UdpSocket {
     fn drop(&mut self) {
         if let Ok(h) = host() {
@@ -167,6 +178,7 @@ mod tests {
         static NET: RefCell<VecDeque<(u64, SocketAddr, Vec<u8>)>> = RefCell::default();
         static CLOSED: Cell<u32> = const { Cell::new(0) };
         static ASKED_MS: Cell<u32> = const { Cell::new(0) };
+        static CAST: Cell<bool> = const { Cell::new(false) };
     }
 
     struct Fake;
@@ -193,7 +205,8 @@ mod tests {
     }
 
     impl Datagrams for Fake {
-        fn bind(&self, _: SocketAddr) -> Result<u32> {
+        fn bind(&self, _: SocketAddr, broadcast: bool) -> Result<u32> {
+            CAST.set(broadcast);
             Ok(5)
         }
         fn local_addr(&self, _: u32) -> Result<SocketAddr> {
@@ -252,6 +265,17 @@ mod tests {
         assert!(got.unwrap().is_ok());
         assert_eq!(CLOSED.get(), 5);
         assert_eq!(NOW.get(), 8000);
+    }
+
+    #[test]
+    fn only_a_broadcast_socket_asks_for_broadcasts() {
+        install(&Fake);
+        install_udp(&Fake);
+        let at = "0.0.0.0:47808".parse().unwrap();
+        run(UdpSocket::bind(at), LONG).unwrap().unwrap();
+        assert!(!CAST.get());
+        run(bind_broadcast(at), LONG).unwrap().unwrap();
+        assert!(CAST.get());
     }
 
     #[test]
