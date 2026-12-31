@@ -1328,13 +1328,27 @@ fn next_invoke_id(peer: &Peer) -> Result<u8, DriverError> {
     Ok(id)
 }
 
-/// The socket of a port. A component whose link has no `udp:broadcast` entry gets one that sends
-/// to single addresses only: enough for a BBMD and for devices with an address.
-async fn bind_port(at: SocketAddr) -> std::io::Result<UdpSocket> {
+/// The socket of a port.
+#[cfg(not(target_family = "wasm"))]
+async fn bind_port(at: SocketAddr) -> Result<UdpSocket, DriverError> {
+    let sock = UdpSocket::bind(at)
+        .await
+        .map_err(|e| io_err(&format!("bind {at}"), e))?;
+    sock.set_broadcast(true)
+        .map_err(|e| io_err("enable broadcast", e))?;
+    Ok(sock)
+}
+
+/// The socket of a port. Without a `udp:broadcast` entry in the link's `net` the host refuses one
+/// for broadcasts: then one that sends to single addresses only, which is enough for a BBMD and
+/// for devices with an address.
+#[cfg(target_family = "wasm")]
+async fn bind_port(at: SocketAddr) -> Result<UdpSocket, DriverError> {
     match wyrm_link_io::bind_broadcast(at).await {
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => UdpSocket::bind(at).await,
         r => r,
     }
+    .map_err(|e| io_err(&format!("bind {at}"), e))
 }
 
 fn io_err(what: &str, e: std::io::Error) -> DriverError {
@@ -1371,9 +1385,7 @@ impl Transport {
             Some(parse_addr(&conn.bbmd).map_err(|e| DriverError::Transport(format!("bbmd: {e}")))?)
         };
         let bind = SocketAddrV4::new(ip, conn.bind_port);
-        let sock = bind_port(bind.into())
-            .await
-            .map_err(|e| io_err(&format!("bind {bind}"), e))?;
+        let sock = bind_port(bind.into()).await?;
         let mut t = Transport {
             sock,
             conn: conn.clone(),

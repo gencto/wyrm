@@ -1469,11 +1469,13 @@ A new link still gets the process form (`prefer: process`).
 `bacnet-wasm`. No interface, world or trait changed, and no function of the link lacks in the component:
 `wasm_lacks` is empty. The link never had BACnet MS/TP on a serial port, in any form.
 
-- `crates/wyrm-link-io`: `bind_broadcast(at)`, a UDP socket that may send broadcasts. `wyrm:io/udp` had the option
-  from step 1; the drivers had no way to ask for it.
+- `crates/wyrm-link-io`: `bind_broadcast(at)` for wasm32, a UDP socket that may send broadcasts. `wyrm:io/udp` had the
+  option from step 1; the drivers had no way to ask for it.
 - `links/bacnet/src/lib.rs`: time and sockets of `wyrm-link-io`, marks on `broadcast` and `bbmd` of a connection,
   `export_driver!(BacnetDriver, udp)`.
-- The package asks for `udp:bind:47808` and `udp:broadcast:47808`. An install and `use_package` name both.
+- The package asks for `udp:bind:47808` and `udp:broadcast:47808`. An install and `use_package` name both. When they
+  are done, their answer says that devices stay unreachable until the network is added: for each component that asks for a
+  local port or broadcasts while the list names no address (`packages::peers_note`).
 - `links/official.json`: `bacnet` has the form `wasm` (`bacnet-wasm`) and `prefer: process`.
 
 **Decided while building:**
@@ -1481,7 +1483,7 @@ A new link still gets the process form (`prefer: process`).
 | Question | Decision | Why |
 |---|---|---|
 | The address of a device. Section 5 says that one typed into a device is a grant too | It is none. The person adds `udp:<network>:47808` to the link's `net`, and a device with an address says in `error` which entry lacks. One without an address says that it did not answer Who-Is, because the host drops the answer: `udp_dropped` of the link shows it | Marks are for params of a connection only, since step 3. Devices found by Who-Is need the entry of the network in any case (rule 6), so a link has one rule and not two |
-| A link without a `udp:broadcast` entry | The port opens and sends to single addresses | A BBMD and devices with an address need no broadcast. Who-Is to `255.255.255.255` then fails with the text of the host |
+| A link without a `udp:broadcast` entry | In the component the port opens and sends to single addresses. In the process form a refusal stays the error `enable broadcast` | A BBMD and devices with an address need no broadcast. Who-Is to `255.255.255.255` then fails with the text of the host |
 | The first invoke id to a device | A random one, in both forms | The table of ids is empty in each new instance, so after an edit or a trap. A process has the same gap when it restarts |
 
 **What breaks:** nothing that is installed. `bacnet-wasm` needs a broker of this version (`wasm_min_broker`).
@@ -1530,7 +1532,7 @@ for each further one). Only the board says what a further link costs.
 |---|---|
 | CPU at most 1.5 times the process form | Holds: 0.66 to 1.28 |
 | First value at most 5 s later than the process form | Holds: 0.4 s, 0.5 s with 10 000 points |
-| No poll missed | Holds: the same properties read in the three forms, within 1 % |
+| No poll missed | Holds: `missed_s` is 0.0 in all 72 CPU runs. It leaves out one poll of each device, for the edges of the window. The simulator counted at least 99.1 % of the properties due in each median (3 965 of 4 000 a second, the process form with 20 connections); of the component 99.4 % |
 
 **Raspberry Pi 4B, 64-bit:** not measured yet. The gates are for the board, so they are open until its figures stand here.
 

@@ -2897,8 +2897,15 @@ async fn a_bacnet_link_goes_from_process_to_component_and_back() {
         caps,
         "wyrm:driver@0.1.0",
     );
+    let (ok, msg) = install_zip_with(&c, "other", zip.clone(), false).await;
+    assert!(!ok && !env.ctl.registry().links.contains_key("other"));
+    for asks in ["udp:bind:47808", "udp:broadcast:47808"] {
+        assert!(msg.contains(asks), "{asks}: {msg}");
+    }
     let (ok, msg) = install_zip(&c, "other", zip).await;
     assert!(ok, "{msg}");
+    let no_devices = "until you add their network, as udp:<network>:<port>";
+    assert!(msg.contains(no_devices), "{msg}");
     let other = format!("wy/{SITE}/sys/links/other");
     c.invoke_one(&other, "remove", map(&[])).await.unwrap();
     let to = |p: &str, accept: bool| map(&[("package", p.into()), ("accept", Value::Bool(accept))]);
@@ -2913,7 +2920,8 @@ async fn a_bacnet_link_goes_from_process_to_component_and_back() {
         assert!(e.contains(asks), "{asks}: {e}");
     }
     let r = invoke_rebuilt(&env, &node, "use_package", to("bacnet-wasm", true)).await;
-    r.unwrap();
+    let said = format!("{:?}", r.unwrap());
+    assert!(said.contains(no_devices), "{said}");
     let now = env.ctl.registry().links["b1"].clone();
     assert_eq!(
         (now.driver.as_str(), now.mode),

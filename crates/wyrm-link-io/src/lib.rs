@@ -16,12 +16,6 @@ mod native {
     pub use tokio::time::{sleep, sleep_until, timeout, timeout_at, Instant, Sleep, Timeout};
     /// Fill the buffer with random bytes, or fail.
     pub use wyrm_core::rand::fill as random;
-    /// A UDP socket at `at` that may send broadcasts.
-    pub async fn bind_broadcast(at: std::net::SocketAddr) -> std::io::Result<UdpSocket> {
-        let s = UdpSocket::bind(at).await?;
-        s.set_broadcast(true)?;
-        Ok(s)
-    }
     /// Run `f` beside the caller: `tokio::spawn`.
     pub fn spawn<F>(f: F) -> JoinHandle<F::Output>
     where

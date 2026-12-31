@@ -240,7 +240,21 @@ Error too, means the device is alive.
 - An address on loopback always needs an entry.
 
 Use package puts the first two entries into the list. Add the network there, or the
-points stay without values.
+points stay without values. The answers of the install and of Use package say so too.
+
+**What each entry gives away.** The host looks at IP addresses and ports, not at what is
+in a BACnet message:
+
+- `udp:broadcast:47808`, also with no network entered: the component may send any
+  datagram to `255.255.255.255:47808`, so to every host of the local segment. It hears
+  only those that are in `net`.
+- `udp:<network>:47808`: any datagram to every host of that network at this port, and
+  datagrams from each of them, from any port. With `udp:broadcast:47808` also to the
+  broadcast address of that network. Every host there can answer Who-Is for any device
+  instance. Enter the smallest network that has your devices, or single addresses.
+- The address of a BACnet router or a BBMD, in `net` or as `bbmd`: every BACnet network
+  behind it. The number of the network is inside the message, and a BBMD sends a
+  broadcast on to all its networks. The list does not bound that.
 
 ## 10. Simulator
 

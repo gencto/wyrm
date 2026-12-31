@@ -5,7 +5,7 @@ Detail for this directory; the root `CLAUDE.md` holds the rules of the whole rep
 - What a driver uses in place of tokio (ADR 0086). Native: tokio's own items, re-exported. wasm32: `guest`, an executor on one thread over `poll.wait` of the host.
 - `guest::run` ends at the driver's own bound, when the host cuts the call, or when it is asked (`idle` only). Tasks of `spawn` run only while a call runs.
 - `guest_net`: `UdpSocket` and `lookup_host` over the `Datagrams` that `export_driver!(…, udp)` installs. No TCP yet: a driver that names it does not build for wasm32.
-- `bind_broadcast` makes a socket that may send broadcasts: an option of the bind, because the host decides on it there. `PermissionDenied` in a component: no `udp:broadcast` entry.
+- `bind_broadcast` (wasm32 only) makes a socket that may send broadcasts: an option of the bind, because the host decides on it there. `PermissionDenied`: no `udp:broadcast` entry. A native driver calls `set_broadcast` of tokio.
 - `SerialPort` (feature `serial`) has one interface in both forms, `AsyncRead` and `AsyncWrite` included. `KEEPS_LINE` says who turns an RS-485 line: the host for a component, the driver natively. A silent port is no end of the stream.
 - The native port takes a path through `wyrm_link_api::serial::device_of`, as the host does for a component: never open a path beside it. Feature `stand-in` (tests and benches, a dev-dependency only) lets Rust code put a pseudo-terminal behind a device name; no param reaches it.
 - The host tells a component nothing of ICMP errors: a `recv` of a connected socket never fails with `ConnectionRefused` there.
