@@ -216,8 +216,8 @@ Error too, means the device is alive.
 
 ## 9. As a component
 
-`bacnet-wasm` has everything of this page. It reaches the network only through its
-list `net` (`sys/links/<id>` ▸ Update):
+`bacnet-wasm` has everything of this page. What it may reach is in the link's list
+`net` (`sys/links/<id>` ▸ Update), beside the two addresses of a connection (below):
 
 | Entry | For |
 |---|---|
