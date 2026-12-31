@@ -301,7 +301,15 @@ that get ends at once), and no answer, which is `timeout`: the read is sent
 again like any read in the gap, and the list reads the link again until it
 answers or its token goes. With the token declared, 4 of 300 gets with a
 zero timeout ended with `"Timeout"`. Tests: `route_gap.rs`
-`a_token_ask_without_an_answer_*` (hook `testkit::tokens_unanswered`).
+`a_token_ask_without_an_answer_*` (hook `testkit::tokens_unanswered`). The same
+without the hook: a relay that holds the router's bytes
+(`a_router_that_does_not_answer_is_not_a_link_that_is_gone`). A list under
+a link that fell behind had the same end: `Disconnected`, then a wait for a
+token that was there; it now reads again after 1 s
+(`a_list_under_a_link_reads_again_after_a_token_ask_without_an_answer`).
+The cost: a `meta` through a router that answers nothing ends with `timeout`
+after the timeout plus 1 s (11 s by default), where it said `disconnected`
+after half of it plus 1 s (6 s).
 
 **Found (2026-12-21): a panic inside Zenoh while a router runtime closes.**
 One run in three of e2e `flows_configure_brokers_below` printed a panic at
