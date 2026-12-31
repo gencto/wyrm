@@ -269,6 +269,12 @@ impl Session {
         );
     }
 
+    /// The request got no reply in its time: a device error.
+    fn no_reply(&mut self) -> DriverError {
+        self.outcomes.push(Outcome::Timeout);
+        DriverError::Device(format!("no reply within {} ms", self.timeout.as_millis()))
+    }
+
     /// Send an unconnected CIP message (`SendRRData`) and wait for its
     /// reply. No reply in time is a device error; a broken stream or an
     /// encapsulation status a transport error.
@@ -283,15 +289,16 @@ impl Session {
         }
         let sent = Instant::now();
         let deadline = sent + self.timeout;
+        let mut dropped = false;
         loop {
+            // `timeout_at` reads no clock while a packet is ready at once, so
+            // a target that never stops sending would hold this loop
+            if dropped && Instant::now() >= deadline {
+                return Err(self.no_reply());
+            }
+            dropped = true;
             let r = match wyrm_link_io::timeout_at(deadline, self.read_packet()).await {
-                Err(_elapsed) => {
-                    self.outcomes.push(Outcome::Timeout);
-                    return Err(DriverError::Device(format!(
-                        "no reply within {} ms",
-                        self.timeout.as_millis()
-                    )));
-                }
+                Err(_elapsed) => return Err(self.no_reply()),
                 Ok(Err(e)) => {
                     self.error();
                     return Err(e);
@@ -332,15 +339,16 @@ impl Session {
         }
         let sent = Instant::now();
         let deadline = sent + self.timeout;
+        let mut dropped = false;
         loop {
+            // `timeout_at` reads no clock while a packet is ready at once, so
+            // a target that never stops sending would hold this loop
+            if dropped && Instant::now() >= deadline {
+                return Err(self.no_reply());
+            }
+            dropped = true;
             let r = match wyrm_link_io::timeout_at(deadline, self.read_packet()).await {
-                Err(_elapsed) => {
-                    self.outcomes.push(Outcome::Timeout);
-                    return Err(DriverError::Device(format!(
-                        "no reply within {} ms",
-                        self.timeout.as_millis()
-                    )));
-                }
+                Err(_elapsed) => return Err(self.no_reply()),
                 Ok(Err(e)) => {
                     self.error();
                     return Err(e);

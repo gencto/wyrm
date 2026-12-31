@@ -12,6 +12,7 @@ EtherNet/IP (CIP explicit messaging) client on the driver framework (ADR 0067): 
 - `host` of a connection is marked `reach = "tcp", port = "port"`: what a person enters is the grant of the component (`the_host_of_a_connection_is_its_grant`). A new param that holds an address needs the mark too, else the component cannot dial it.
 - The component has every kind: `wasm_lacks` in `links/official.json` is empty (`the_manifest_names_both_forms`). A kind that listens or uses UDP (CIP I/O) would be the process form's alone and go there.
 - `Drop for Session` sends Forward Close and UnregisterSession: natively in a tokio task, in a component with one poll of the write, since no task runs after `close` and the host gives it 250 ms. Never `wyrm_link_io::spawn` there.
+- The reply loops (`unconnected`, `connected`) check their deadline after each dropped packet: `timeout_at` reads no clock while a packet is ready at once, natively and in a component.
 - `seed()` takes the process id natively and random bytes of the host in a component (`std::process::id` panics on wasm32-unknown-unknown).
 - `tests/sim.rs` runs every scenario in both forms (`both_forms!`). A value is compared as it is on the wire (`on_wire`): the driver compiled in may hold a non-negative `Int` in memory, a component's answer has crossed CBOR and is `UInt`.
 - `examples/enip_forms.rs` measures embedded, process and component side by side.

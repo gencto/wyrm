@@ -417,6 +417,12 @@ one source. These things differ:
   controller on loopback or on another special address needs an entry in
   `net` too (`127.0.0.1:44818`). The host of a connection that came with
   an import opens nothing until you enter it with ▸ Edit.
+- **Routes go on from there.** The grant is the module at `host`, and
+  with it everything that this module routes to: a `route` may name an
+  address in another network (`1,2,2,192.168.5.10,1,0`), and the
+  controller opens that connection itself. The broker sees and limits
+  only the connection to `host`, and the component, not the broker,
+  writes the route into its messages.
 - **A host name** is resolved by the broker, once for each connect, and
   the component gets no address of it.
 - **Closing.** A stopped connection sends Forward Close and ends the

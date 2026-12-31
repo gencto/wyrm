@@ -1545,7 +1545,9 @@ from one source (`links/enip`). The driver, its tree, its actions and its status
 **The grant.** One param of a connection is an address: `host`, marked `reach = "tcp", port = "port"`. The install
 and `use_package` ask with "host (tcp to the port in port, default 44818)". A tag, a path of a route (`route`) and the
 arguments of the actions name nothing that the host dials: a route goes inside the CIP messages to the device at
-`host`. A simulator on loopback needs an entry of `net`, so the suite of the simulator cannot see a lost mark; the unit test
+`host`. So the grant on `host` covers in fact everything that this module routes to: a route may have an address
+of another network as a segment, the controller opens that connection itself, and the component builds its own CIP messages, so it can
+send any route and not only the entered one. The host limits the connection to `host` and sees no further. A simulator on loopback needs an entry of `net`, so the suite of the simulator cannot see a lost mark; the unit test
 `the_host_of_a_connection_is_its_grant` reads the mark from the schema, and
 `the_component_dials_only_what_was_granted` gives the component another port than it dials and expects no connection.
 No row of the pinned consent texts (`crates/wyrm-admin`) changed: the rows for a `tcp` mark came with the host side.
@@ -1559,11 +1561,13 @@ No row of the pinned consent texts (`crates/wyrm-admin`) changed: the rows for a
 | The end of a session | A controller has few places for connections, so both forms say Forward Close and UnRegisterSession when a connection stops. Natively a task sends them, with a bound of its own. In a component the `Drop` polls the write once, inside the 250 ms of the close; a request of this size fits the buffer of the socket. Neither form waits for the answer |
 | The first connection serial number | Natively from the id of the process, as before. A component has no process id (the call panics on wasm32), so it takes bytes of `wyrm:io` random. The number only has to differ between the clients of one device |
 | Integers | A value of a component crosses CBOR, so a non-negative integer arrives as an unsigned one. On the wire of the broker both forms send the same bytes; the tests compare numbers, not variants |
+| A target that never stops sending | A request waits for its reply and drops packets that are not it. `timeout_at` reads no clock while a packet is ready at once, in both forms, so such a target held the loop: natively without end, in a component until the host cut the call, with a trap and a new session. Both loops check their deadline now after each dropped packet, and the request ends as with a silent target (`a_target_that_never_stops_sending_is_a_timeout`). This changes the process form too, for this case alone |
 | The bench on ARMv7 | Not run: ARMv7 boards keep process packages, as decided in step 4 |
 
-**Tests.** `links/enip/tests/sim.rs` runs each of its 19 scenarios in both forms against the simulator of the crate
-(`both_forms!`), 38 tests, and three more for the manifest, the imports and the grant. Each new check was broken once to
-see its test fail: without the mark on `host`, without `prefer` in the manifest, with the right port granted, and with
+**Tests.** `links/enip/tests/sim.rs` runs each of its 20 scenarios in both forms against the simulator of the crate
+(`both_forms!`), 40 tests, and four more: the manifest, the imports, the grant, and the variant of an integer in the
+driver compiled in, which the helpers of the suite hide. Each new check was broken once to
+see its test fail: without the mark on `host`, without `prefer` in the manifest, with the right port granted, without the check of the deadline (the flood test fails in both forms), and with
 an empty last message in the component's `Drop` (`a_stopped_connection_closes_its_connections` of the component
 fails, the native one holds).
 
@@ -1572,7 +1576,8 @@ fails, the native one holds).
 `links/enip/examples/enip_forms.rs` runs the link in its three forms, as `snmp_forms` and `mbus_forms` do. The
 simulator (the PLCs) is a process of its own and is not counted. A case is links × PLCs × tags of a PLC, then the
 period of the polls. A poll reads the tags with Multiple Service Packets. Medians of three runs with windows of 20 s,
-on a Mac (M4 Max, macOS, in use by four other builds), with the binaries of this change.
+on a Mac (M4 Max, macOS, in use by four other builds), with the binaries of this change from before the check of the deadline
+after a dropped packet. That check runs no instruction on a request whose first packet is its reply, so the figures stand.
 
 CPU, ms per second:
 

@@ -102,6 +102,7 @@ both_forms! {
     without_multiple_service_and_unconnected,
     a_bad_route_fails_the_device,
     a_silent_target_goes_stale_then_bad,
+    a_target_that_never_stops_sending_is_a_timeout,
     a_lost_target_fails_the_connection_and_reconnects,
     a_late_reply_is_dropped,
     a_reply_of_another_connection_is_dropped,
@@ -860,6 +861,46 @@ async fn a_silent_target_goes_stale_then_bad<F: Form>() {
     assert_eq!(val(&h, "v"), Some(int(0x108)), "the last value is kept");
     dev.lock().unwrap().silent = false;
     wait("good again", || q(&h, "v") == Some(Quality::Good)).await;
+    h.stop().await;
+}
+
+/// The target answers a request with replies to an earlier one, without
+/// end: a packet is always ready, and the request still ends at its own
+/// time, as with a silent target. The session is not opened again.
+async fn a_target_that_never_stops_sending_is_a_timeout<F: Form>() {
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    demo(&dev);
+    let points = map(&[("v", pt("D", &[]))]);
+    let h = start::<F>(tree(addr.port(), &[], points)).await;
+    wait("good", || val(&h, "v") == Some(int(0x108))).await;
+    let sessions = dev.lock().unwrap().c.sessions;
+    dev.lock().unwrap().flood = true;
+    wait("bad", || q(&h, "v") == Some(Quality::Bad)).await;
+    // long enough for a host that cuts the call to open the session again
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        dev.lock().unwrap().c.sessions,
+        sessions,
+        "the requests ended by their own timeout"
+    );
+    assert_eq!(val(&h, "v"), Some(int(0x108)), "the last value is kept");
+    dev.lock().unwrap().flood = false;
+    wait("good again", || q(&h, "v") == Some(Quality::Good)).await;
+    h.stop().await;
+}
+
+/// The driver compiled in holds a tag's integer as it decoded it, signed;
+/// `val` hides that, because a component's value has crossed CBOR.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_driver_compiled_in_keeps_an_integer_signed() {
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    demo(&dev);
+    let h = start::<Native>(tree(addr.port(), &[], map(&[("v", pt("D", &[]))]))).await;
+    wait("good", || val(&h, "v") == Some(int(0x108))).await;
+    assert_eq!(
+        h.ctx().last("c1/d1/v").map(|s| s.v),
+        Some(Value::Int(0x108))
+    );
     h.stop().await;
 }
 
