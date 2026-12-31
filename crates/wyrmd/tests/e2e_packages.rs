@@ -2956,6 +2956,138 @@ async fn a_bacnet_link_goes_from_process_to_component_and_back() {
     env.stop().await;
 }
 
+/// ADR 0086, step 5: the same for a driver on a TCP connection. The address of the controller goes
+/// with the link; the component dials it only when the link's `net` lets it reach loopback, and it
+/// reads the tag that the process read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tcp_link_goes_from_process_to_component_and_back() {
+    use wyrm_link_enip::cip::CipType;
+    use wyrm_link_enip::sim::{self, SimType};
+    let Some(component) = component_with("wyrm-link-enip", &["--no-default-features"]) else {
+        eprintln!("SKIP a_tcp_link_goes_from_process: no wasm32-unknown-unknown target");
+        return;
+    };
+    let map = |kv: &[(&str, Value)]| {
+        let own = |(k, v): &(&str, Value)| ((*k).to_owned(), v.clone());
+        Value::Map(kv.iter().map(own).collect())
+    };
+    let (addr, plc, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
+    let dint = SimType::Atomic(CipType::Dint);
+    plc.lock().unwrap().add(None, "Count", dint, &[]);
+    let tell = |n: i32| {
+        let mut plc = plc.lock().unwrap();
+        plc.tag_mut(None, "Count").unwrap().data = n.to_le_bytes().to_vec();
+    };
+    let env = Env::start("usetcp", "").await;
+    let c = env.client().await.with_timeout(Duration::from_secs(60));
+    let zip = driver_package_with("enip", "1.0.0", "EtherNet/IP as a process", "enip", None);
+    // a new process link rebuilds the router, and an answer on its way then is lost
+    let watch = BrokerWatch::new(&env).await;
+    let (ok, msg) = install_zip(&c, "e1", zip).await;
+    assert!(ok, "{msg}");
+    watch.rebuilt("the rebuild after the install of e1").await;
+    let root = format!("wy/{SITE}/downstream/e1");
+    let call = |path: String, action: &'static str, args: Value| {
+        let c = &c;
+        async move {
+            eventually(action, 30, || {
+                let (args, path) = (args.clone(), path.clone());
+                async move {
+                    let r = c.invoke_one(&path, action, args).await;
+                    r.inspect_err(|e| eprintln!("{path} {action}: {e}")).ok()
+                }
+            })
+            .await
+        }
+    };
+    let conn = map(&[
+        ("name", "c1".into()),
+        ("host", "127.0.0.1".into()),
+        ("port", Value::UInt(addr.port().into())),
+        ("timeout_ms", Value::UInt(777)),
+    ]);
+    call(root.clone(), "add_connection", conn).await;
+    let dev = map(&[("name", "d1".into())]);
+    call(format!("{root}/c1"), "add_device", dev).await;
+    let point = map(&[
+        ("name", "n".into()),
+        ("tag", "Count".into()),
+        ("poll_s", Value::Float(0.05)),
+    ]);
+    call(format!("{root}/c1/d1"), "add_point", point).await;
+    let key = format!("{root}/c1/d1/n");
+    let reads = |n: i32, what: &'static str| {
+        tell(n);
+        let (c, key) = (&c, key.clone());
+        async move {
+            eventually(what, 40, || async {
+                let v = last_val(c, &key).await?.as_f64()?;
+                (v == f64::from(n)).then_some(())
+            })
+            .await
+        }
+    };
+    reads(1, "the process reads the controller").await;
+    let was = env.ctl.registry().links["e1"].clone();
+    let node = format!("wy/{SITE}/sys/links/e1");
+
+    // the package comes with a link of its own, which goes; who installs it reads where an
+    // address is a grant
+    let caps = wyrm_link_sdk::package::Capabilities::default();
+    let zip = echo_app_zip_of_world("enip-wasm", "1.0.0", &component, caps, "wyrm:driver@0.1.0");
+    let (ok, msg) = install_zip(&c, "other", zip).await;
+    assert!(ok, "{msg}");
+    let host = "host (tcp to the port in port, default 44818)";
+    assert!(msg.contains(host), "{msg}");
+    let other = format!("wy/{SITE}/sys/links/other");
+    c.invoke_one(&other, "remove", map(&[])).await.unwrap();
+
+    let to = |p: &str, accept: bool| map(&[("package", p.into()), ("accept", Value::Bool(accept))]);
+    let e = c.invoke_one(&node, "use_package", to("enip-wasm", false));
+    let e = e.await.unwrap_err().to_string();
+    assert!(e.contains(host), "{e}");
+    let r = invoke_rebuilt(&env, &node, "use_package", to("enip-wasm", true)).await;
+    r.unwrap();
+    let now = env.ctl.registry().links["e1"].clone();
+    assert_eq!(
+        (now.driver.as_str(), now.mode),
+        ("pkg:enip-wasm", wyrm_admin::Mode::Embedded)
+    );
+    assert_eq!(now.grants, was.grants);
+    // The typed address is loopback, so the component may not dial it: that is said on the
+    // connection, and the controller sees no new session.
+    let refused = format!("{root}/c1/error");
+    eventually("the component is refused its connection", 40, || async {
+        let v = last_val(&c, &refused).await?;
+        matches!(&v, Value::Str(s) if s.contains("net list")).then_some(())
+    })
+    .await;
+    let sessions = plc.lock().unwrap().c.sessions;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(plc.lock().unwrap().c.sessions, sessions);
+    let net = format!("127.0.0.1:{}", addr.port());
+    let params = map(&[("params", map(&[("net", net.as_str().into())]))]);
+    call(node.clone(), "update", params).await;
+    reads(2, "the component reads the controller").await;
+    assert!(plc.lock().unwrap().c.sessions > sessions);
+
+    let e = c.invoke_one(&node, "use_package", to("enip", false)).await;
+    assert!(e.unwrap_err().to_string().contains("no net list"));
+    let r = invoke_rebuilt(&env, &node, "use_package", to("enip", true)).await;
+    r.unwrap();
+    let back = env.ctl.registry().links["e1"].clone();
+    assert_eq!(
+        (back.driver.as_str(), back.mode),
+        ("pkg:enip", wyrm_admin::Mode::Process)
+    );
+    assert_eq!(back.grants, was.grants);
+    // nothing of the component is left in its params
+    let params: Value = wyrm_core::codec::from_slice(&back.params).unwrap();
+    assert_eq!(params, map(&[]));
+    reads(3, "the process reads the controller again").await;
+    env.stop().await;
+}
+
 /// ADR 0086, step 5: the same for a driver over TCP, with Modbus. The address that a person
 /// entered goes with the link, and the component dials that one alone; a slave of the link stays
 /// in the tree and says that it needs the process package.

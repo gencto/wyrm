@@ -67,16 +67,20 @@ use std::time::Duration;
 use value::{Conv, DType, Shape};
 use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
-use wyrm_link_sdk::driver::params::{field, ParamSpec};
+use wyrm_driver_api::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
-use wyrm_link_sdk::driver::{
-    branch, Counters, Driver, DriverError, FolderImport, Framework, Level, Outcome, ParamEnum,
-    Params, PointId, Target,
+use wyrm_driver_api::{
+    branch, Args, Counters, Driver, DriverError, FolderImport, Level, LinkError, Outcome,
+    ParamEnum, Params, PointId, Target,
 };
-use wyrm_link_sdk::{Args, LinkError, ParamEnum, Params};
 
 /// The `enip` link: the framework running [`EnipDriver`].
-pub type Enip = Framework<EnipDriver>;
+#[cfg(feature = "native")]
+pub type Enip = wyrm_link_sdk::driver::Framework<EnipDriver>;
+
+// Only on wasm32: natively the exports would be bare global `open`/`close`… symbols.
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+wyrm_link_guest::export_driver!(EnipDriver, tcp);
 
 /// The most bytes one tag read by fragments may have.
 pub const MAX_TAG_BYTES: usize = 64 * 1024;
@@ -95,7 +99,13 @@ const UNKNOWN_BYTES: usize = 88;
 /// One encapsulation session.
 #[derive(Debug, Clone, PartialEq, Params)]
 pub struct Conn {
-    #[param(display = "Host", placeholder = "192.168.1.10", dest)]
+    #[param(
+        display = "Host",
+        placeholder = "192.168.1.10",
+        dest,
+        reach = "tcp",
+        port = "port"
+    )]
     pub host: String,
     #[param(default = 44818, min = 1, display = "Port", dest)]
     pub port: u16,
@@ -224,7 +234,7 @@ impl Params for Dev {
         DevParams::schema()
     }
 
-    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_driver_api::LinkResult<Self> {
         let p = DevParams::from_map(m)?;
         let route = client::route(
             &p.route,
@@ -456,7 +466,7 @@ impl Params for Point {
         ]
     }
 
-    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_driver_api::LinkResult<Self> {
         let bad = |e: String| LinkError::invalid_parameter(e);
         let tag = field::string(m, "tag")?.trim().to_owned();
         let addr = Address::parse(&tag).map_err(|e| bad(format!("tag: {e}")))?;
@@ -2041,12 +2051,24 @@ impl Driver for EnipDriver {
 mod tests {
     use super::*;
 
-    fn point(kv: &[(&str, Value)]) -> wyrm_link_sdk::Result<Point> {
+    fn point(kv: &[(&str, Value)]) -> wyrm_driver_api::LinkResult<Point> {
         let m: BTreeMap<String, Value> = kv
             .iter()
             .map(|(k, v)| ((*k).to_owned(), v.clone()))
             .collect();
         Point::from_value(&Value::Map(m))
+    }
+
+    /// What a person enters in `host` is the grant of the component (ADR 0086): without the
+    /// mark it could dial nothing but the entries of `net`.
+    #[test]
+    fn the_host_of_a_connection_is_its_grant() {
+        use wyrm_driver_api::params::{Reach, ReachPort};
+        let marked: Vec<_> = Conn::schema()
+            .into_iter()
+            .filter_map(|p| Some((p.name, p.reach?)))
+            .collect();
+        assert_eq!(marked, [("host", Reach::Tcp(ReachPort::Param("port")))]);
     }
 
     #[test]

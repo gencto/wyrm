@@ -13,8 +13,7 @@ use crate::client::{Route, Session};
 use crate::value::DType;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use wyrm_core::{Status, Value};
-use wyrm_link_sdk::driver::{DriverError, ParamEnum};
-use wyrm_link_sdk::LinkError;
+use wyrm_driver_api::{DriverError, LinkError, ParamEnum};
 
 /// Most rows of one book (the table value's bound).
 pub const MAX_ROWS: usize = 10_000;
@@ -688,7 +687,7 @@ pub fn folder(driver: &str, name: &str, rows: &[&Row], poll_s: f64) -> Value {
     Value::Map(BTreeMap::from([
         (
             "format".to_owned(),
-            Value::from(wyrm_link_sdk::driver::branch::FORMAT),
+            Value::from(wyrm_driver_api::branch::FORMAT),
         ),
         ("driver".to_owned(), Value::from(driver)),
         ("kind".to_owned(), Value::from("folder")),
