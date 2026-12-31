@@ -213,6 +213,14 @@ impl Asks {
         }
     }
 
+    /// These, with the rows of each owner in `made` as [`Asks::by_image`].
+    pub fn made_by_image(mut self, made: impl Fn(&Owner) -> bool) -> Self {
+        let (by_image, rows) = self.rows.into_iter().partition(|r| made(&r.of));
+        self.rows = rows;
+        self.by_image.extend::<Vec<Row>>(by_image);
+        self
+    }
+
     pub fn append(&mut self, more: Asks) {
         self.rows.extend(more.rows);
         self.by_image.extend(more.by_image);

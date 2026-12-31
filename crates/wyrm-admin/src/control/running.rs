@@ -764,7 +764,10 @@ mod tests {
             // the registry takes no grant like this
             let new = unpacked(version, "sys/x");
             let marks = super::super::params_reach::Marks::default();
-            let change = admin.change_to(&old, &new, marks).await.unwrap();
+            let change = admin
+                .change_to(Some(&old), &new, marks, None)
+                .await
+                .unwrap();
             let opts = UpdateOpts {
                 accept: true,
                 auto_rollback_s: back_s,
@@ -822,6 +825,104 @@ mod tests {
         let asks = |trust| super::super::install::asks_of_new_link(def, None, &marks, trust);
         assert_eq!(asks(Trust::Person).rows().len(), 3);
         assert!(asks(Trust::Image).is_empty());
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// Link `id` on the driver `wasm`, whose one connection names the component `acme`.
+    fn names_acme(id: &str) -> LinkDef {
+        let map = |k: &str, v: Value| Value::Map([(k.to_owned(), v)].into());
+        let params = map("connections", map("a", map("component", "acme".into())));
+        LinkDef {
+            params: encode_params(&params).unwrap(),
+            ..def(id, "wasm", 1)
+        }
+    }
+
+    /// The seed of an image installs a package that a link names already: its maker answered for a
+    /// link of `wyrmd.json5`. A stored link is somebody else's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn who_made_the_image_answers_for_the_links_of_its_file() {
+        let none = serde_json::json!({});
+        let zip = super::super::asks::zip("acme", "1.0.0", PackageKind::Wasm, none, "");
+        let seed = r#"{"format": "wyrm-seed/1", "links": [{"link": "n", "file": "acme.zip"}]}"#;
+        for origin in [Origin::Config, Origin::Runtime] {
+            let gate = gate();
+            gate.go.add_permits(20);
+            let name = format!("image-links-{origin:?}");
+            let (ctl, _asks) = control_asking(&name, Arc::new(Slow(gate.clone())));
+            let named = LinkDef {
+                origin,
+                ..names_acme("s")
+            };
+            let b = attached_to(ctl, gate, vec![named]).await;
+            let dir = b.ctl.cfg.data_dir.join("seed");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("acme.zip"), &zip).unwrap();
+            std::fs::write(dir.join(seed::SEED_FILE), seed).unwrap();
+            b.admin().apply_seed(&dir).await;
+            let done = std::fs::read(b.ctl.cfg.data_dir.join(seed::SEED_DONE)).unwrap();
+            let done: serde_json::Value = serde_json::from_slice(&done).unwrap();
+            let said = done["links"]["n"].as_str().unwrap();
+            let is_here = b.ctl.registry().packages.contains_key("acme");
+            if origin == Origin::Config {
+                assert_eq!((said, is_here), ("ok", true));
+            } else {
+                let code = "link s: runs other code: package acme 1.0.0";
+                assert!(said.contains(code), "{said}");
+                assert!(!is_here);
+            }
+            b.at.stop().await;
+            b.session.close().await.unwrap();
+        }
+    }
+
+    /// The package in the backup of a link is the one that the link runs on. Another one is refused
+    /// before anything is asked, also under the name of a component that is installed here.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_package_in_a_backup_that_its_link_does_not_run_on() {
+        let gate = gate();
+        gate.go.add_permits(20);
+        let (ctl, _asks) = control_asking("backup-other-package", Arc::new(Slow(gate.clone())));
+        let b = attached_to(ctl, gate, Vec::new()).await;
+        let admin = b.admin();
+        let zip = |kind| {
+            let more = match kind {
+                PackageKind::Process => serde_json::json!({ "host": {} }),
+                PackageKind::Wasm => serde_json::json!({}),
+            };
+            super::super::asks::zip("acme", "1.0.0", kind, more, "")
+        };
+        let install = |id, kind| {
+            let source = PackageSource::person("zip");
+            admin.install_package(id, zip(kind), source, "t", UpdateOpts::default())
+        };
+        install("e", PackageKind::Process).await.unwrap();
+        let file = b.ctl.cfg.data_dir.join("e.wyrm-link");
+        b.ctl.link_backup_to("e", &file).unwrap();
+        b.ctl.apply(Op::Remove("e".into())).unwrap();
+        b.ctl.apply(Op::RemovePackage("acme".into())).unwrap();
+        let names = names_acme("x");
+        for here in [false, true] {
+            if here {
+                install("c", PackageKind::Wasm).await.unwrap();
+            }
+            for (driver, runs) in [("wasm", "wasm"), ("pkg:other", "other")] {
+                let before = b.ctl.registry();
+                for accept in [false, true] {
+                    let mut r = b.ctl.read_link_backup(&file, None).unwrap();
+                    assert!(r.package.is_some());
+                    (r.def.driver, r.def.mode) = (driver.into(), Mode::Embedded);
+                    r.def.params = names.params.clone();
+                    let e = admin.install_restored(r, "x".into(), accept, "t").await;
+                    assert_eq!(
+                        e.unwrap_err().to_string(),
+                        format!("the backup holds package acme, the link runs {runs}")
+                    );
+                }
+                assert!(b.ctl.registry() == before);
+            }
+        }
         b.at.stop().await;
         b.session.close().await.unwrap();
     }
