@@ -284,6 +284,25 @@ source and `live_tokens` (`*_connected` counts) report tokens, not routes;
 reads of a peer's own sections (`wy/<d>/sys`, `storage`, `dataflows`) have
 no link token, so they keep two tries and can still fail once in the gap.
 
+**Done (2026-12-31): a get of the token without an answer is not "gone".**
+A read under a link that has no reply asks the router for the link's token
+(`no_reply`, a liveliness get of 1 s). A get that timed out ends with Zenoh's
+own `"Timeout"` reply, and the client read that as "no token":
+`disconnected`. For a list of the links root that ended the link's reads
+(`LinkMeta::Gone`, "a `Delete` follows"), but no `Delete` follows a token
+that is there, so the link stayed out of the list until its token changed
+(the link or its broker reconnects) or the list was opened again; a
+snapshot left it out the same way. It takes a router that does not answer
+for a second right in the gap (its tables locked by a burst of declarations,
+§14, or the connection closing), so it is rare; it was found by reading, not
+seen in service. Now the get has three answers: the token, the end without
+it (`disconnected`, as before, also when the client's own router is gone:
+that get ends at once), and no answer, which is `timeout`: the read is sent
+again like any read in the gap, and the list reads the link again until it
+answers or its token goes. With the token declared, 4 of 300 gets with a
+zero timeout ended with `"Timeout"`. Tests: `route_gap.rs`
+`a_token_ask_without_an_answer_*` (hook `testkit::tokens_unanswered`).
+
 **Found (2026-12-21): a panic inside Zenoh while a router runtime closes.**
 One run in three of e2e `flows_configure_brokers_below` printed a panic at
 `zenoh-1.10.2/src/net/routing/dispatcher/resource.rs:491`

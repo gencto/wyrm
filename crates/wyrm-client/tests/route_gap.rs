@@ -148,6 +148,56 @@ async fn the_snapshot_waits_out_the_gap() {
     assert_read(&kids[0]);
 }
 
+/// A read in the gap asks the router for the link's token, and that ask can have no answer
+/// itself (the router is busy for more than its second, or the connection to it closes).
+/// That says nothing of the token: the link is read again and listed. Taken for "the token is
+/// gone", it ended the reads, and the link stayed out of the list until its token changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_ask_without_an_answer_does_not_end_the_reads() {
+    let (s, c) = client().await;
+    let mut list = c.list(&links_root()).await.unwrap();
+    assert_eq!(
+        next(&mut list, Duration::from_secs(3)).await,
+        ListEvent::Refreshed(vec![])
+    );
+    wyrm_client::testkit::tokens_unanswered(&c, 1);
+    let fake = FakeLink::start(&s, 1, 0).await;
+    match next(&mut list, Duration::from_secs(5)).await {
+        ListEvent::Added(child) => assert_read(&child),
+        e => panic!("expected Added, got {e:?}"),
+    }
+    assert_eq!(fake.asked(), 2, "one read in the gap, one answered");
+}
+
+/// The same in a snapshot: the link is in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_ask_without_an_answer_keeps_the_link_in_a_snapshot() {
+    let (s, c) = client().await;
+    let _fake = FakeLink::start(&s, 1, 0).await;
+    wyrm_client::testkit::tokens_unanswered(&c, 1);
+    let kids = c.children(&links_root()).await.unwrap();
+    assert_eq!(kids.len(), 1);
+    assert_read(&kids[0]);
+}
+
+/// A token that is not there is still `disconnected`, at once: only an ask without an
+/// answer is read as "not known".
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_under_a_link_without_a_token_is_disconnected() {
+    let (_s, c) = client().await;
+    let started = std::time::Instant::now();
+    let e = c
+        .meta(&format!("{}/nobody", links_root()))
+        .await
+        .unwrap_err();
+    assert!(e.is(wyrm_core::Status::Disconnected), "{e}");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
 /// A link that keeps silent through a whole read (`LIST_READ_WINDOW`) is
 /// not listed then; it is read again and listed once it answers.
 #[tokio::test(flavor = "multi_thread")]

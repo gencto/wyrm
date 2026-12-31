@@ -51,6 +51,8 @@ use zenoh::Session;
 /// Default `get` timeout (spec 05).
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const LIST_PAGE: usize = 1000;
+/// How long a get of a link's token may take.
+const TOKEN_TIMEOUT: Duration = Duration::from_secs(1);
 /// The wait before a snapshot of children is read again after their `rev` moved
 /// during the last one; doubled per try up to [`QUIET_MAX`] (issue #155).
 const QUIET_FIRST: Duration = Duration::from_millis(1);
@@ -147,6 +149,21 @@ pub struct WyrmClient {
     /// The windows a stored-value read of [`subscribe`](Self::subscribe)
     /// takes a turn in, in this order; none = no bound.
     stored_reads: Vec<Arc<tokio::sync::Semaphore>>,
+    /// Asks for a link's token that get no answer, still to come
+    /// ([`testkit::tokens_unanswered`]).
+    #[cfg(feature = "testkit")]
+    unanswered: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// What a liveliness get says of a link's token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Token {
+    There,
+    /// The get ended without it: the link is not connected.
+    Absent,
+    /// The get had no answer in its time (Zenoh's own `"Timeout"` reply): the router was
+    /// busy, or the connection to it was closing. It says nothing of the token.
+    Unanswered,
 }
 
 /// `wy/<site>/downstream/<link>` that owns `key`, if any.
@@ -263,6 +280,8 @@ impl WyrmClient {
             timeout: DEFAULT_TIMEOUT,
             origin: None,
             stored_reads: Vec::new(),
+            #[cfg(feature = "testkit")]
+            unanswered: Arc::default(),
         }
     }
 
@@ -424,26 +443,51 @@ impl WyrmClient {
         }
     }
 
-    /// Spec 05: no reply is `disconnected` only if the owner's liveliness is gone.
+    /// Spec 05: no reply is `disconnected` only if the owner's liveliness is gone. A get of
+    /// the token that had no answer itself does not say so: it is `timeout`, and a caller that
+    /// reads again (`read_through_gap`, a list's pending links) asks again.
     async fn no_reply(&self, selector: &str) -> ClientError {
         let key = selector.split('?').next().unwrap_or(selector);
         let Some(owner) = owner_key(key) else {
             return ClientError::new(Status::Timeout, "no reply");
         };
-        let alive = match self
+        match self.token(&owner).await {
+            Token::There | Token::Unanswered => ClientError::new(Status::Timeout, "no reply"),
+            Token::Absent => {
+                ClientError::new(Status::Disconnected, format!("{owner} is not connected"))
+            }
+        }
+    }
+
+    async fn token(&self, owner: &str) -> Token {
+        #[cfg(feature = "testkit")]
+        {
+            use std::sync::atomic::Ordering::SeqCst;
+            let mut left = self.unanswered.load(SeqCst);
+            while left > 0 {
+                match self
+                    .unanswered
+                    .compare_exchange(left, left - 1, SeqCst, SeqCst)
+                {
+                    Ok(_) => return Token::Unanswered,
+                    Err(now) => left = now,
+                }
+            }
+        }
+        let Ok(rx) = self
             .session
             .liveliness()
-            .get(&owner)
-            .timeout(Duration::from_secs(1))
+            .get(owner)
+            .timeout(TOKEN_TIMEOUT)
             .await
-        {
-            Ok(rx) => rx.recv_async().await.is_ok_and(|r| r.result().is_ok()),
-            Err(_) => false,
+        else {
+            // the session is closed
+            return Token::Absent;
         };
-        if alive {
-            ClientError::new(Status::Timeout, "no reply")
-        } else {
-            ClientError::new(Status::Disconnected, format!("{owner} is not connected"))
+        match rx.recv_async().await {
+            Ok(r) if r.result().is_ok() => Token::There,
+            Ok(_) => Token::Unanswered,
+            Err(_) => Token::Absent,
         }
     }
 
