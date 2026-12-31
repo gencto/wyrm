@@ -498,19 +498,28 @@ async fn late_answers_are_never_taken_for_the_next() {
 /// The flood tests take turns: one flood is enough for the machine.
 static FLOODS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// A connection to the simulator without the driver, 300 ms for a command, logged in with a
+/// password of this run.
+async fn logged_in(addr: std::net::SocketAddr, r: &sim::Shared) -> wyrm_link_mikrotik::api::Api {
+    let password = format!("port-{}", addr.port());
+    r.lock().unwrap().password.clone_from(&password);
+    let io = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let mut api = wyrm_link_mikrotik::api::Api::new(Box::new(io), Duration::from_millis(300));
+    api.login("wyrm", &password).await.unwrap();
+    api
+}
+
 /// A command ends at its timeout while the router keeps sending, whatever it sends, and the
 /// connection answers again once the router stops.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_ends_while_the_router_keeps_sending() {
-    use wyrm_link_mikrotik::api::{Api, ApiError};
+    use wyrm_link_mikrotik::api::ApiError;
     use wyrm_link_sdk::driver::Outcome;
 
     let _alone = FLOODS.lock().await;
     for what in [sim::Flood::OtherTag, sim::Flood::Rows, sim::Flood::Empty] {
         let (addr, r, task) = sim::spawn("127.0.0.1:0").await.unwrap();
-        let io = tokio::net::TcpStream::connect(addr).await.unwrap();
-        let mut api = Api::new(Box::new(io), Duration::from_millis(300));
-        api.login("wyrm", "wyrm-pass").await.unwrap();
+        let mut api = logged_in(addr, &r).await;
         r.lock().unwrap().flood = Some(what);
         api.take_outcomes();
         // on a task of its own: the bound holds whatever the command does
@@ -548,13 +557,9 @@ async fn a_command_ends_while_the_router_keeps_sending() {
 /// although the router keeps sending.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stream_is_cut_while_the_router_keeps_sending() {
-    use wyrm_link_mikrotik::api::Api;
-
     let _alone = FLOODS.lock().await;
     let (addr, r, task) = sim::spawn("127.0.0.1:0").await.unwrap();
-    let io = tokio::net::TcpStream::connect(addr).await.unwrap();
-    let mut api = Api::new(Box::new(io), Duration::from_millis(300));
-    api.login("wyrm", "wyrm-pass").await.unwrap();
+    let mut api = logged_in(addr, &r).await;
     r.lock().unwrap().flood = Some(sim::Flood::Rows);
     let asked = tokio::spawn(async move {
         let words = ["/interface/monitor-traffic", "=interface=ether1"];
