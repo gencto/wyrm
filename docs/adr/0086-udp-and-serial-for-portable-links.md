@@ -1529,6 +1529,75 @@ gets a new instance with the next open. Then the host closes what is left open, 
 
 **What breaks.** Nothing that is installed. A component that imports `wyrm:io/tcp` needs a broker of this version.
 
+### `s7`
+
+`links/s7` is one source in both forms: the process package `s7` and the component `s7-wasm`, with
+`export_driver!(S7Driver, tcp)`. A new link gets the process (`prefer: process`), and `use_package` moves a link
+between the two.
+
+- `host` is marked `reach = "tcp", port = "port"`. The S7 driver opens nothing else.
+- The component lacks nothing that the process has, so there is no `wasm_lacks`. It writes to the socket by the rules of
+  the table above.
+- The simulator suite runs in both forms from one body, and no scenario differs. It uses loopback, which an entry of `net`
+  opens; `the_entered_host_is_what_the_component_may_dial` runs without one.
+
+**What was measured.** `links/s7/examples/s7_forms.rs`, as `snmp_forms`: the simulator is a process that is not
+counted. A case is links × connections × devices × points of a device, each polled every second. The points of a device merge into one
+read, but in the case "apart", where no two stand in one item. Binaries of commit 08043438, medians of three
+runs. The Mac is an M4 Max on which other builds ran at the same time.
+
+CPU, ms per second:
+
+| Case | Embedded / process / component | Component, of the process |
+|---|---|---|
+| 1×1×5×100 | 1.39 / 2.45 / 1.76 | 0.72 |
+| 1×1×10×100 | 2.40 / 4.08 / 3.00 | 0.74 |
+| 1×1×20×100 | 4.55 / 8.01 / 5.87 | 0.73 |
+| 1×20×1×100, twenty PLCs | 17.27 / 18.96 / 25.50 | 1.34 |
+| 1×1×100×1, a request for each value | 2.61 / 9.19 / 6.54 | 0.71 |
+| 1×1×20×100, apart | 5.85 / 17.88 / 10.21 | 0.57 |
+| 1×1×5×100, a subscriber on all values | 2.58 / 5.20 / 2.94 | 0.57 |
+| 1×1×20×100, a subscriber on all values | 9.94 / 16.09 / 9.35 | 0.58 |
+| 1×1×100×1, a subscriber on all values | 4.48 / 8.33 / 6.79 | 0.81 |
+
+| Figure | Embedded / process / component | Code kept |
+|---|---|---|
+| `~set` with the answer of the PLC, p50, ms | 0.20 / 0.74 / 0.70 | |
+| The same, p99 | 0.5 / 13.4 / 7.2 | |
+| First value, 50 points, ms | 7.2 / 15.6 / 536 | 19.7 |
+| First value of the last of 10 000 points, ms | 338 / 409 / 823 | 463 |
+| CPU of the start with 50 points, ms | 3.8 / 14.3 / 399 | 10.1 |
+| Peak resident memory of that start, MiB | 14.2 / 28.8 / 45.7 | 20.3 |
+
+The row with 10 000 points has medians of seven runs. The first three were 314 / 337 / 791, and 936 with the code kept: the
+other builds held those starts up, since they took no more CPU than the later ones. The p99 of `~set` differs from run
+to run by up to four times (process 3.9 to 18.0) and says little.
+
+Private memory at rest, MiB, one device with 50 points for a connection; the host without a link has 3.5:
+
+| Links × connections | Embedded / process / component |
+|---|---|
+| 1 × 1 | 5.2 / 10.5 / 30.6 |
+| 1 × 4 | 7.8 / 13.4 / 34.0 |
+| 1 × 10 | 12.5 / 18.8 / 36.1 |
+| 2 × 1, two components | 6.0 / 16.5 / 33.0 |
+| 4 × 1, four components | 7.5 / 28.3 / 38.0 |
+
+A further link with its own component costs about 2.5 MiB, as a process about 6.
+
+| Gate, decided on 2026-12-29 | Reading on the Mac (the gate is for the board) |
+|---|---|
+| CPU at most 1.5 times the process form | Holds: 0.57 to 1.34. Twenty connections are the dearest case: each has an instance and a thread |
+| First value at most 5 s later than the process form | Holds: 0.5 s, and 4 ms with the code kept |
+| No poll missed | Holds. The bench leaves out one poll of each device, for the edges of the window |
+
+**On a Raspberry Pi 4B:** not measured yet. <!-- s7: the figures of the board go here -->
+
+**The same on a board.** Build as in step 2, with `-p wyrm-link-s7 --example s7_forms`, and the component with
+`cargo build --release -p wyrm-link-s7 --lib --no-default-features --features wasm --target
+wasm32-unknown-unknown`. Stop the broker and run `./s7_forms --component wyrm_link_s7.wasm`. The whole run took 27 minutes on the
+Mac; `--runs 1` and `--only <word>` make it shorter (`cpu/`, `cpu-watched/`, `set/`, `start/`, `memory/`).
+
 ## Compiled-code cache as built
 
 A start of the broker does not compile a component that it compiled before. The code is in

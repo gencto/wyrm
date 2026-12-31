@@ -111,6 +111,43 @@ both_forms! {
     a_closed_connection_reconnects,
 }
 
+/// Security: with no entry in `net`, the component dials the `host` that a person entered, on its
+/// port. It dials no other: neither one that came with an import, nor loopback. Nothing answers
+/// at an address for documentation, so a dial that is allowed ends as a failed connect.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_entered_host_is_what_the_component_may_dial() {
+    let Some(mut cfg) = Component::config(tree(102, &[], &[], map(&[])), 102) else {
+        eprintln!("SKIP: target wasm32-unknown-unknown is not installed");
+        return;
+    };
+    cfg.net = NetPolicy::default();
+    let h = H::<Component>::start(cfg).await;
+    let error = async |c: &str, has: &str| {
+        wait(&format!("{c}: {has}"), || {
+            let last = h.ctx().last(&format!("{c}/error"));
+            matches!(last.map(|s| s.v), Some(Value::Str(s)) if s.contains(has))
+        })
+        .await;
+    };
+    error("c1", "127.0.0.1:102 is not in the link's net list").await;
+
+    let host = |host: &str| [("host", host.into()), ("timeout_ms", Value::UInt(300))];
+    let mut new = host("192.0.2.1").to_vec();
+    new.push(("name", "typed".into()));
+    let (s, _, e) = act(&h, "", "add_connection", map(&new), Perm::Config).await;
+    assert_eq!(s, Some(Status::Ok), "{e}");
+    error("typed", "connect 192.0.2.1:102").await;
+    let said = h.ctx().last("typed/error").map(|s| s.v);
+    assert!(!format!("{said:?}").contains("net list"), "{said:?}");
+
+    let branch = r#"{"format":"wyrm-driver-branch/1","driver":"s7","kind":"connection","name":"brought","params":{"host":"192.0.2.2","timeout_ms":300}}"#;
+    let import = map(&[("json", branch.into()), ("start", true.into())]);
+    let (s, _, e) = act(&h, "", "import", import, Perm::Config).await;
+    assert_eq!(s, Some(Status::Ok), "{e}");
+    error("brought", "192.0.2.2:102 came with an import").await;
+    h.stop().await;
+}
+
 async fn start<F: Form>(port: u16, tree: Tree) -> H<F> {
     H::<F>::start(F::config(tree, port).expect("the form runs here")).await
 }
