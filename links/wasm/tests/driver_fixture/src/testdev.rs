@@ -129,7 +129,10 @@ impl Drop for Bye {
             while send(&much) {}
             return;
         }
-        std::hint::black_box(send(b"bye"));
+        // `spin` calls the host not once
+        if self.1 != "spin" {
+            std::hint::black_box(send(b"bye"));
+        }
         match self.1.as_str() {
             "again" => {
                 let mut more = std::pin::pin!(wyrm_link_io::TcpStream::connect(&self.2));
@@ -140,9 +143,15 @@ impl Drop for Bye {
                     }
                 }
             }
-            "spin" => loop {
-                std::hint::black_box(&self.1);
-            },
+            // long work for little fuel, so that only the time ends it
+            "spin" => {
+                let mut x = self.1.len() as f64;
+                while x > 0.0 {
+                    // each root waits for the one before
+                    x = (((x + 1.0).sqrt() + 1.0).sqrt() + 1.0).sqrt();
+                }
+                std::hint::black_box(x);
+            }
             "calls" => loop {
                 std::hint::black_box(wyrm_link_io::Instant::now());
             },

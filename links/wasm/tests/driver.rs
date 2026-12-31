@@ -759,7 +759,12 @@ async fn a_component_has_a_short_time_to_close() {
     if !built("a_component_has_a_short_time_to_close") {
         return;
     }
-    for does in ["bye", "again", "spin", "calls"] {
+    for (does, said) in [
+        ("bye", "bye"),
+        ("again", "bye"),
+        ("spin", ""),
+        ("calls", "bye"),
+    ] {
         let p = plc([127, 0, 0, 1].into(), true);
         let mut params = p.typed().to_vec();
         params.push(("leak", does.into()));
@@ -776,8 +781,12 @@ async fn a_component_has_a_short_time_to_close() {
         assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
         wait("closed", 10, || p.ended() == 1).await;
         let took = begun.elapsed();
-        assert!(took < Duration::from_secs(5), "{does}: {took:?}");
-        assert_eq!(p.heard.lock().unwrap().as_slice(), b"bye", "{does}");
+        assert!(took < Duration::from_secs(3), "{does}: {took:?}");
+        assert_eq!(
+            p.heard.lock().unwrap().as_slice(),
+            said.as_bytes(),
+            "{does}"
+        );
         // nothing is opened in a close
         assert_eq!(p.came(), 1, "{does}");
         let a = act(&h, "c", "start", map(&[])).await;
@@ -786,7 +795,8 @@ async fn a_component_has_a_short_time_to_close() {
         up(&h, "c").await;
         h.stop().await;
         wait("closed with the link", 10, || p.ended() == 2).await;
-        assert_eq!(p.heard.lock().unwrap().as_slice(), b"byebye", "{does}");
+        let all = said.repeat(2);
+        assert_eq!(p.heard.lock().unwrap().as_slice(), all.as_bytes(), "{does}");
     }
 }
 
