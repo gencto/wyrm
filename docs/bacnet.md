@@ -225,15 +225,18 @@ Error too, means the device is alive.
 | `udp:broadcast:47808` | Who-Is to `255.255.255.255`. The package asks for it. |
 | `udp:<network>:47808`, for example `udp:10.0.5.0/24:47808` | The devices. **You add it**: nobody else knows the network. |
 
-- Without the third entry no device is read, and Who-Is finds nobody. The device
-  says so in `error` (`udp:10.0.5.7:47808 is not in the link's net list`). An
-  `address` on a device is not a permission. What came from an address outside the
-  list is dropped and counted in `udp_dropped` of the link.
+- Without the third entry no device is read. A device with an `address` says so in
+  `error` (`udp:10.0.5.7:47808 is not in the link's net list`): an `address` on a
+  device is not a permission. A device without one says `did not answer Who-Is`, and
+  `who_is` returns an empty list: the answers came and were dropped. `udp_dropped` on
+  the root of the link counts them.
+- Each network with devices needs its entry, also one behind a BBMD or a router (for a
+  router, its own address): the permission for `bbmd` is for the BBMD alone.
 - `broadcast` and `bbmd` of a connection are permissions for exactly that address
   when a person enters them (not as a default, not from an import). A subnet's own
   broadcast address (`10.0.5.255`) needs `udp:broadcast:47808` too.
 - Without `udp:broadcast:47808` the connection opens and sends to single addresses
-  only. That is enough for devices with an `address` and for a BBMD.
+  only. Devices with an `address` need no more, and a BBMD sends Who-Is on by itself.
 - An address on loopback always needs an entry.
 
 Use package puts the first two entries into the list. Add the network there, or the

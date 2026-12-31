@@ -1480,7 +1480,7 @@ A new link still gets the process form (`prefer: process`).
 
 | Question | Decision | Why |
 |---|---|---|
-| The address of a device. Section 5 says that one typed into a device is a grant too | It is none. The person adds `udp:<network>:47808` to the link's `net`, and the device says in `error` which entry lacks | Marks are for params of a connection only, since step 3. Devices found by Who-Is need the entry of the network in any case (rule 6), so a link has one rule and not two |
+| The address of a device. Section 5 says that one typed into a device is a grant too | It is none. The person adds `udp:<network>:47808` to the link's `net`, and a device with an address says in `error` which entry lacks. One without an address says that it did not answer Who-Is, because the host drops the answer: `udp_dropped` of the link shows it | Marks are for params of a connection only, since step 3. Devices found by Who-Is need the entry of the network in any case (rule 6), so a link has one rule and not two |
 | A link without a `udp:broadcast` entry | The port opens and sends to single addresses | A BBMD and devices with an address need no broadcast. Who-Is to `255.255.255.255` then fails with the text of the host |
 | The first invoke id to a device | A random one, in both forms | The table of ids is empty in each new instance, so after an edit or a trap. A process has the same gap when it restarts |
 
