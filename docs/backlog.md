@@ -2666,3 +2666,23 @@ The design, in one change:
   no way to send a `null` yet: a "clear" control per optional field of an
   `edit` comes with this change.
 - **Docs:** the rule in `docs/links.md` (every `edit`) and `docs/alarm.md`.
+
+## 17. Receive loops that drop a message and read again (2026-12-31)
+
+Found in `links/enip` while it got its component form (ADR 0086 step 5):
+a loop that drops a reply which is not the awaited one and reads again
+never ended while the peer kept sending. `timeout_at` polls its future
+first, and a read that is ready at once never lets the timer be seen, in
+tokio and in a component alike. The process form held the request for
+ever; the component was cut by the host and opened its session again.
+
+- **Rule:** a driver that loops over reads checks its own deadline on
+  each turn; `timeout_at` around the read is not enough
+  (`crates/wyrm-link-io/CLAUDE.md`).
+- **Done:** `enip`, and `s7`, `bacnet`, `modbus` were read for the same
+  shape in step 5 (each ADR subsection says what was found).
+- **Open:** the other protocol links were not read for it: `opcua`,
+  `snmp`, `knx`, `dnp3`, `iec104`, `dlms`, `mbus`, `wmbus`, `can`,
+  `lorawan`, `mqtt`, `mikrotik`. For each: find the loops that drop and
+  read again, add a simulator that never stops sending and a test that the
+  request ends as a timeout.

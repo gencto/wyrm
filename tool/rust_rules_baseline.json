@@ -209,9 +209,10 @@
   "A3-scratch-discard": {
     "crates/wyrm-admin/src/control/backups.rs": 7,
     "crates/wyrm-admin/src/control/broker_update.rs": 3,
+    "crates/wyrm-admin/src/control/replace.rs": 1,
     "crates/wyrm-admin/src/control/restore.rs": 1,
     "crates/wyrm-admin/src/control/restore_broker.rs": 3,
-    "crates/wyrm-admin/src/control/updates.rs": 4,
+    "crates/wyrm-admin/src/control/updates.rs": 3,
     "crates/wyrm-backup/src/backup.rs": 3,
     "crates/wyrm-backup/src/restore_point.rs": 3,
     "crates/wyrm-filestore/src/parts.rs": 3,
