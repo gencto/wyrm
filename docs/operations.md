@@ -609,7 +609,10 @@ packages: { seed_dir: "/usr/share/wyrm/seed" },
   the id of the new link. `file` is a package zip (as for `install_zip`) in the
   same directory. `accept` (default `false`) is the
   *Accept requested rights* of `install_zip`: without it, a package that
-  asks for a network allowlist or grants is not installed.
+  asks for a network allowlist or grants is not installed. A link of
+  `wyrmd.json5` that names the component of the package already needs no
+  `accept`: the image has both files. For a stored link that names it, the
+  package is not installed without `accept`.
 - `file` is a plain name: no `/` or `\`, no leading `.`, not empty. The
   broker opens it without following a symlink. The seed directory itself
   may be a symlink. A zip is bounded as for `install_zip` (64 MiB).

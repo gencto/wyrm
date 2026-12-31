@@ -300,6 +300,9 @@ pub enum BrokerRestoreError {
         .asks.join("; ")
     )]
     Asks { asks: Vec<String> },
+    /// The restore opens more than it asked for: a fault of the restore.
+    #[error("{}", .0.message)]
+    Rights(LinkError),
     /// The secret store of the backup does not open with the key that comes
     /// with it.
     #[error("the secret store of the backup: {0}")]
@@ -405,6 +408,7 @@ impl BrokerRestoreError {
             | BrokerRestoreError::PackageNotRecorded { .. }
             | BrokerRestoreError::PackageNoFiles { .. }
             | BrokerRestoreError::Asks { .. }
+            | BrokerRestoreError::Rights(_)
             | BrokerRestoreError::SecretStore(_)
             | BrokerRestoreError::PlanEncode(_)
             | BrokerRestoreError::Plan(_)
@@ -891,8 +895,8 @@ impl Control {
             Some(restored) => restored.clone(),
             None => self.registry(),
         };
-        st.asks
-            .append(self.new_reach_of(&after, &st.changed, &st.with_ports));
+        let opened = self.new_reach_of(&after, &st.changed, &st.with_ports);
+        st.asks.append(opened.clone());
         st.write_registry()?;
         let Staging {
             data, plan, asks, ..
@@ -908,7 +912,7 @@ impl Control {
                 .map(drop)
                 .map_err(BrokerRestoreError::SecretStore)?;
         }
-        write_plan(tmp, &plan, &accepted)?;
+        write_plan(tmp, &plan, &accepted, &opened)?;
         // as the start that applies it will read it
         read_plan(tmp)?;
         Ok(plan)
@@ -916,9 +920,19 @@ impl Control {
 }
 
 /// The plan makes the staged files a restore that the next start applies, with all the rights in
-/// them.
-fn write_plan(tmp: &Path, plan: &Plan, accepted: &Accepted) -> Result<(), BrokerRestoreError> {
+/// them: `opened`, what its links reach and those here do not, was answered.
+fn write_plan(
+    tmp: &Path,
+    plan: &Plan,
+    accepted: &Accepted,
+    opened: &Asks,
+) -> Result<(), BrokerRestoreError> {
     accepted.check(&Owner::Nobody);
+    for r in opened.rows() {
+        accepted
+            .covers(&r.of, r.asks())
+            .map_err(BrokerRestoreError::Rights)?;
+    }
     let text = serde_json::to_vec_pretty(plan).map_err(BrokerRestoreError::PlanEncode)?;
     secret::write_private(&tmp.join(PLAN), &text).map_err(|e| FileError::new(tmp, e))?;
     Ok(())
@@ -1811,6 +1825,27 @@ mod tests {
     use super::pending::{BEFORE, OLD};
     use super::place::NotPlain;
     use super::*;
+
+    /// A plan is written with an answer for all that it opens, or not at all.
+    #[test]
+    fn a_plan_opens_what_was_answered() {
+        let dir = dir("plan-opens");
+        let of = |id: &str| {
+            let mut asks = Asks::default();
+            asks.each(&Owner::Link(id.into()), [Ask::network("a:1")]);
+            asks
+        };
+        let write = |opened: &Asks| {
+            let accepted = of("x").answer(Owner::Nobody, true).map_err(|_| ()).unwrap();
+            write_plan(&dir, &Plan::default(), &accepted, opened)
+        };
+        let e = write(&of("y")).unwrap_err().to_string();
+        assert!(e.contains("network a:1"), "{e}");
+        assert!(!dir.join(PLAN).exists());
+        write(&of("x")).unwrap();
+        assert!(dir.join(PLAN).exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// Audit of #136: what `restore_apply` takes. A wrong `mode` or `sections` is
     /// refused when the arguments are decoded, before the upload is taken: the

@@ -507,6 +507,13 @@ quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
 - The table test of step 3 covers a rollback and `use_package` too, the latter for a driver and for a
   portable app.
 
+- A backup over a link that is here asks for the packages that the link did not run, as an edit does. Its
+  rights are a `Given` before anything stops. `write_plan` compares what the links of the backup open
+  with the answer.
+- The first install of a package asks for the links that name it already: they are its links from then on.
+  Each has a row for the code itself, whatever rights it has. Who made an image wrote its seed and its
+  `wyrmd.json5`, so a seed asks nothing for a link of that file; a stored link asks as for any install.
+
 **Claims (step 6).**
 
 - `use_package.rs` has a private `struct Claims`; one of the two needs another name.

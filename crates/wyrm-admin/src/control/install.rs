@@ -226,6 +226,37 @@ pub(super) fn asks_of_new_link(
     asks
 }
 
+/// What the links that an install changes ask for. Who made the image wrote its seed and its
+/// `wyrmd.json5`: the first install of a package of the seed asks nothing for a link of that file.
+fn asks_of_links(change: Option<&updates::Change>, old: Option<&PackageDef>, trust: Trust) -> Asks {
+    let Some(c) = change else {
+        return Asks::default();
+    };
+    let of_file = |of: &Owner| match of {
+        Owner::Link(id) => {
+            let mut links = c.links.iter();
+            links.any(|l| l.id == *id && l.origin == Origin::Config)
+        }
+        Owner::Package(_) | Owner::Nobody => false,
+    };
+    match (trust, old) {
+        (Trust::Image, None) => c.asks.clone().made_by_image(of_file),
+        _ => c.asks.clone(),
+    }
+}
+
+/// The answer to `asks` of an install of `def`: only when the installer saw them and said so
+/// (security review WASM-1: a compromised repository or URL could ship egress and PLC writes that
+/// applied unasked). Nothing is installed without it.
+fn answer_of(def: &PackageDef, asks: Asks, accept: bool) -> Result<Accepted, InstallError> {
+    let of = Owner::Package(def.name.clone());
+    asks.answer(of, accept).map_err(|asks| InstallError::Asks {
+        name: def.name.clone(),
+        version: def.version.clone(),
+        asks: in_words(&asks),
+    })
+}
+
 /// With the answer `accepted` a new link of `def` gets its rights, and `host`.
 fn given_to_new_link(
     accepted: &Accepted,
@@ -328,6 +359,9 @@ struct RunsOn {
 /// goes onto the new version with its name.
 fn in_words(asks: &Asks) -> Vec<String> {
     let row = |r: &consent::Row| match &r.of {
+        Owner::Link(id) if matches!(r.asks(), [Ask::OtherCode(_)]) => {
+            format!("link {id}: runs {}", r.words())
+        }
         Owner::Link(id) => format!("link {id}: {}", r.words()),
         Owner::Package(_) | Owner::Nobody => r.words(),
     };
@@ -752,31 +786,25 @@ impl Admin {
                 });
             }
         }
-        // another version is installed: its links go onto this one (ADR 0048)
-        let change = match old.filter(|p| p.version != def.version) {
-            Some(old) => Some(self.change_to(old, &unpacked, marks.clone()).await?),
-            None => None,
-        };
-        // A new link gets the package's network allowlist and grants: only when the installer
-        // saw them and said so (security review WASM-1: a compromised repository or URL could
-        // ship egress and PLC writes that applied unasked). Nothing is installed without it.
-        let accepted = match reg.links.contains_key(link) {
+        // another version is installed, or none: the links that name the package go onto this
+        // one (ADR 0048)
+        let change = match old.is_some_and(|p| p.version == def.version) {
             true => None,
-            false => {
-                let of = Owner::Package(def.name.clone());
-                let mut asks = asks_of_new_link(&def, app.as_ref(), &marks, trust);
-                // one answer for the new link and for those that change with it
-                if let Some(c) = &change {
-                    asks.append(c.asks.clone());
-                }
-                let accepted = asks.answer(of, accept).map_err(|asks| InstallError::Asks {
-                    name: def.name.clone(),
-                    version: def.version.clone(),
-                    asks: in_words(&asks),
-                })?;
-                Some(accepted)
+            false => Some(self.change_to(old, &unpacked, marks.clone(), None).await?),
+        };
+        let change = change.filter(|c| old.is_some() || !c.links.is_empty());
+        let new_link = !reg.links.contains_key(link);
+        let of_link = new_link.then(|| asks_of_new_link(&def, app.as_ref(), &marks, trust));
+        // an update asks for itself; one answer for the new link and for those that change with it
+        let accepted = match new_link || old.is_none() && change.is_some() {
+            false => None,
+            true => {
+                let mut asks = of_link.unwrap_or_default();
+                asks.append(asks_of_links(change.as_ref(), old, trust));
+                Some(answer_of(&def, asks, accept)?)
             }
         };
+        let mut not_given = None;
         let mut message = match (old, change) {
             (Some(old), Some(change)) => {
                 self.update_package(old, unpacked, change, opts, sub, claim)
@@ -794,7 +822,7 @@ impl Admin {
                 }
                 format!("package {} {} is installed", def.name, def.version)
             }
-            (None, _) => {
+            (None, change) => {
                 // no version is installed: a directory of this one is what
                 // an install that ended before its registry record left
                 let left = packages::dir(&root, &def);
@@ -817,11 +845,18 @@ impl Admin {
                 declare_package(&self.ctx, &self.ctl, &def)
                     .await
                     .map_err(InstallError::Declare)?;
-                format!("package {} {} installed", def.name, def.version)
+                let mut m = format!("package {} {} installed", def.name, def.version);
+                if let (Some(c), Some(accepted)) = (&change, &accepted) {
+                    let app = app.as_ref();
+                    m.push_str(&c.names());
+                    (_, not_given) = self
+                        .links_on_new_version(&c.links, &def, app, accepted, sub, &mut m)
+                        .await;
+                }
+                m
             }
         };
-        // a new link
-        if let Some(accepted) = accepted {
+        if let Some(accepted) = accepted.filter(|_| new_link) {
             let no_params = || Value::Map(Default::default());
             let (mode, params) = match def.kind {
                 // a portable app as a process: its capabilities as params, as
@@ -863,7 +898,10 @@ impl Admin {
                 message.push_str(&format!("; grant {} {}", g.path, g.perm.name()));
             }
         }
-        Ok(message)
+        match not_given {
+            Some(_) => Err(InstallError::NotGiven(message)),
+            None => Ok(message),
+        }
     }
 
     /// After an upgrade, `links`, those of package `def`, run the new version:
