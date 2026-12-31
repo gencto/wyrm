@@ -1318,27 +1318,9 @@ impl Admin {
             // a new link: the ids a broker keeps for itself are refused
             crate::registry::validate_new_link_id(&id).map_err(RestoreError::LinkId)?;
         }
-        // what the package asks for counts when this install brings it, or
-        // makes a new link of it
-        let brings = r
-            .package
-            .as_ref()
-            .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
-        let of = Owner::Link(r.def.id.clone());
-        let mut asks = ctl.asks_of_backup(&r.def, brings, existing.as_ref()).await;
-        let others = match brings {
-            Some(p) => self.others_on(p, &id).await?,
-            None => None,
-        };
-        if let Some(o) = &others {
-            asks.append(o.change.asks.clone());
-        }
-        if !r.files.is_empty() {
-            asks.each(&of, [Ask::StoredData]);
-        }
-        asks.each(&of, self.take_host(&mut r, existing.as_ref()).await?);
-        let answer = asks.answer(Owner::Link(id.clone()), accept);
-        let accepted = answer.map_err(|asks| not_accepted(&r.def, &asks))?;
+        let (accepted, others) = self
+            .answered(&mut r, &id, existing.as_ref(), accept)
+            .await?;
         let from = format!("{}@{} of {}", r.def.id, r.manifest.site, r.manifest.created);
         let params = self.check_restored(&r, &id, existing.as_ref())?;
         // a fault of the answer shows here, while nothing has changed
@@ -1523,6 +1505,40 @@ impl Admin {
         let name = r.def.driver.strip_prefix(packages::DRIVER_PREFIX)?;
         let of_backup = r.package.as_ref().map(|p| p.def.clone());
         of_backup.or_else(|| self.ctl.registry().packages.get(name).cloned())
+    }
+
+    /// The answer to all that the backup `r` asks for as link `id`, in place of `existing`, and
+    /// the other links that it was for too.
+    async fn answered(
+        &self,
+        r: &mut LinkRestore,
+        id: &str,
+        existing: Option<&LinkDef>,
+        accept: bool,
+    ) -> Result<(Accepted, Option<Others>), RestoreError> {
+        let ctl = &self.ctl;
+        // what the package asks for counts when this install brings it, or
+        // makes a new link of it
+        let brings = r
+            .package
+            .as_ref()
+            .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
+        let of = Owner::Link(r.def.id.clone());
+        let mut asks = ctl.asks_of_backup(&r.def, brings, existing).await;
+        let others = match brings {
+            Some(p) => self.others_on(p, id).await?,
+            None => None,
+        };
+        if let Some(o) = &others {
+            asks.append(o.change.asks.clone());
+        }
+        if !r.files.is_empty() {
+            asks.each(&of, [Ask::StoredData]);
+        }
+        asks.each(&of, self.take_host(r, existing).await?);
+        let answer = asks.answer(Owner::Link(id.to_owned()), accept);
+        let accepted = answer.map_err(|asks| not_accepted(&r.def, &asks))?;
+        Ok((accepted, others))
     }
 
     /// What the backup of the link `def` gives with the answer `accepted`: of the host what
