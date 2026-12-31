@@ -128,10 +128,6 @@ pub enum InstallError {
     Package(#[from] packages::PackageError),
     #[error("process links need a tls/ listener on the broker")]
     NoListener,
-    /// The package is installed, and its links do not have all that was accepted. The message
-    /// of the install, with the reason in it.
-    #[error("{0}")]
-    NotGiven(String),
     /// The same file was not installed since the broker started ([`Control::install_file`]).
     #[error("this file was not installed before: {0}")]
     FailedBefore(String),
