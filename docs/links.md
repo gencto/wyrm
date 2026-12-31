@@ -171,7 +171,7 @@ messenger and history sync apps check the same.
 - **`snmp`** (built in, from Driver): SNMP v2c/v3 poller; guide [snmp.md](snmp.md).
 - **`mikrotik`** (built in, from Driver): MikroTik routers over the RouterOS API (API-SSL); guide [mikrotik.md](mikrotik.md).
 - **`cloudflare`** (package, process): the gateway on a public name through Cloudflare Tunnel, nodes and routes of Cloudflare Mesh between sites, their state as points (ADR 0080, 0081); guide [cloudflare.md](cloudflare.md).
-- **`s7`** (built in): Siemens S7-300/400/1200/1500 PLCs over S7comm (ISO-on-TCP); guide: [`docs/s7.md`](s7.md).
+- **`s7`** (built in): Siemens S7-300/400/1200/1500 PLCs over S7comm (ISO-on-TCP); also as the component `s7-wasm` (ADR 0086); guide: [`docs/s7.md`](s7.md).
 - **`enip`** (built in): Allen-Bradley Logix and other CIP devices over EtherNet/IP: tags by name, tag lists with UDTs; guide: [`docs/enip.md`](enip.md).
 - **`lorawan`** (built in): LoRaWAN sensors through the MQTT integration of ChirpStack v4 or The Things Stack v3: uplinks as points, downlinks as writes; guide: [`docs/lorawan.md`](lorawan.md).
 - **Link SDK** (`crates/wyrm-link-sdk`): the raw link layer, the driver
@@ -1014,7 +1014,7 @@ before and after symbolic links are followed. The component names the port by th
 the choices of the field are the serial devices of this host.
 
 **Two forms of one driver.** A driver crate may ship as a process package and as a component
-(`snmp` and `snmp-wasm`, `mbus` and `mbus-wasm`). The crate stays `kind = "process"` and names its component:
+(`snmp` and `snmp-wasm`, `mbus` and `mbus-wasm`, `s7` and `s7-wasm`). The crate stays `kind = "process"` and names its component:
 
 ```toml
 [package.metadata.wyrm-link.wasm]

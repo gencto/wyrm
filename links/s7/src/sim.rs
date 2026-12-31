@@ -76,7 +76,9 @@ pub struct Plc {
     pub deny_put_get: bool,
     /// Answer SZL reads with userdata error 0xD401.
     pub no_szl: bool,
-    /// Jobs received, the last [`LOG_MAX`].
+    /// Jobs received since the start.
+    pub requests: u64,
+    /// The last [`LOG_MAX`] of them.
     pub log: VecDeque<Job>,
     /// Remote TSAPs of the connection requests.
     pub tsaps: Vec<u16>,
@@ -107,6 +109,7 @@ impl Default for Plc {
             close_next: false,
             deny_put_get: false,
             no_szl: false,
+            requests: 0,
             log: VecDeque::new(),
             tsaps: Vec::new(),
             connections: 0,
@@ -296,6 +299,7 @@ async fn serve(mut s: TcpStream, dev: Device) {
                     delay += d;
                 }
             }
+            p.requests += 1;
             p.log.push_back(job);
             if p.close_next {
                 p.close_next = false;

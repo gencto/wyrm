@@ -1,5 +1,8 @@
 //! The `s7` driver against its in-process PLC simulator, through the real
-//! wire format (`TestHarness`: in-memory Zenoh session, no network).
+//! wire format (`TestHarness`: in-memory Zenoh session, TCP on loopback). Every test of the link
+//! runs with the driver compiled in and with the driver as a WebAssembly component (ADR 0086),
+//! from one body. The component is built here; its tests skip when the target
+//! wasm32-unknown-unknown is missing.
 
 #![allow(
     clippy::unwrap_used,
@@ -15,9 +18,102 @@ use std::time::Duration;
 use wyrm_core::{Perm, Quality, Sample, Status, Value};
 use wyrm_link_s7::{sim, Conn, Dev, Point, S7};
 use wyrm_link_sdk::driver::{NodeState, Params, Tree};
-use wyrm_link_sdk::TestHarness;
+use wyrm_link_sdk::{Link, TestHarness};
+use wyrm_link_wasm::driver::DriverConfig;
+use wyrm_link_wasm::DriverLink;
+use wyrm_wasm_host::NetPolicy;
 
-type H = TestHarness<S7>;
+#[path = "component/mod.rs"]
+mod component;
+
+/// The driver in one of its forms.
+trait Form {
+    type L: Link;
+    /// The params of a link with this tree, whose PLC is at `port` of loopback; `None`: the form
+    /// cannot run here.
+    fn config(tree: Tree, port: u16) -> Option<<Self::L as Link>::Config>;
+}
+
+type H<F> = TestHarness<<F as Form>::L>;
+
+/// The driver compiled in.
+struct Native;
+
+impl Form for Native {
+    type L = S7;
+    fn config(tree: Tree, _port: u16) -> Option<Tree> {
+        Some(tree)
+    }
+}
+
+/// The driver as a component.
+struct Component;
+
+impl Form for Component {
+    type L = DriverLink;
+    fn config(tree: Tree, port: u16) -> Option<DriverConfig> {
+        component::package().map(|p| DriverConfig {
+            component: p.into(),
+            memory_mb: 16,
+            call_ms: 2000,
+            // loopback needs an entry of `net` beside the typed address
+            net: NetPolicy::parse(&format!("127.0.0.1:{port}")).expect("net"),
+            serial: Default::default(),
+            opener: Default::default(),
+            tree,
+        })
+    }
+}
+
+/// Each test in both forms.
+macro_rules! both_forms {
+    ($($test:ident,)*) => {
+        mod native {
+            $(#[tokio::test(flavor = "multi_thread")]
+            async fn $test() {
+                super::$test::<super::Native>().await;
+            })*
+        }
+        mod wasm {
+            $(#[tokio::test(flavor = "multi_thread")]
+            async fn $test() {
+                if super::component::package().is_none() {
+                    eprintln!(
+                        "SKIP {}: target wasm32-unknown-unknown is not installed \
+                         (rustup target add wasm32-unknown-unknown)",
+                        stringify!($test)
+                    );
+                    return;
+                }
+                super::$test::<super::Component>().await;
+            })*
+        }
+    };
+}
+
+both_forms! {
+    data_types_and_conversions,
+    reads_merge_into_items_and_requests,
+    a_small_pdu_splits_requests,
+    an_item_error_fails_that_point_only,
+    a_whole_span_outage_keeps_merging,
+    a_header_error_does_not_split_merged_items,
+    writes_and_read_back,
+    a_string_write_is_bounded_by_the_plc_max,
+    long_writes_in_parts_and_put_get_refused,
+    a_timed_out_request_marks_its_points_stale,
+    a_silent_plc_goes_stale_then_bad,
+    a_lost_plc_fails_the_connection_and_reconnects,
+    a_late_reply_is_dropped,
+    ping_and_commissioning_actions,
+    rack_slot_and_type_make_the_tsap,
+    add_point_validates_the_address,
+    a_closed_connection_reconnects,
+}
+
+async fn start<F: Form>(port: u16, tree: Tree) -> H<F> {
+    H::<F>::start(F::config(tree, port).expect("the form runs here")).await
+}
 
 fn map(kv: &[(&str, Value)]) -> Value {
     Value::Map(
@@ -63,7 +159,7 @@ fn tree(port: u16, conn: &[(&str, Value)], dev: &[(&str, Value)], points: Value)
 }
 
 /// The `status` enum leaf as a state name (`connected`, `failed`, …).
-fn state(h: &H, base: &str) -> Option<String> {
+fn state<L: Link>(h: &TestHarness<L>, base: &str) -> Option<String> {
     match h.ctx().last(&format!("{base}/status"))?.v {
         Value::UInt(i) => NodeState::NAMES.get(i as usize).map(|s| (*s).to_owned()),
         _ => None,
@@ -79,11 +175,11 @@ async fn wait(what: &str, mut f: impl FnMut() -> bool) {
     }
 }
 
-fn val(h: &H, p: &str) -> Option<Value> {
+fn val<L: Link>(h: &TestHarness<L>, p: &str) -> Option<Value> {
     h.ctx().last(&format!("c1/d1/{p}")).map(|s| s.v)
 }
 
-fn q(h: &H, p: &str) -> Option<Quality> {
+fn q<L: Link>(h: &TestHarness<L>, p: &str) -> Option<Quality> {
     h.ctx().last(&format!("c1/d1/{p}")).map(|s| s.q)
 }
 
@@ -99,7 +195,7 @@ fn err_text(a: &wyrm_core::Attachment) -> String {
 }
 
 /// Every `~val` sample published for `path`, in order.
-async fn samples(h: &H, path: &str) -> Arc<Mutex<Vec<Sample>>> {
+async fn samples<L: Link>(h: &TestHarness<L>, path: &str) -> Arc<Mutex<Vec<Sample>>> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let s = seen.clone();
     h.session()
@@ -116,8 +212,8 @@ async fn samples(h: &H, path: &str) -> Arc<Mutex<Vec<Sample>>> {
 }
 
 /// Invoke `action` on `path` at `perm`: status, value, error text.
-async fn act(
-    h: &H,
+async fn act<L: Link>(
+    h: &TestHarness<L>,
     path: &str,
     action: &str,
     args: Value,
@@ -138,8 +234,7 @@ fn field<'a>(v: &'a Option<Value>, k: &str) -> &'a Value {
 }
 
 /// Every data type and area, through the wire.
-#[tokio::test(flavor = "multi_thread")]
-async fn data_types_and_conversions() {
+async fn data_types_and_conversions<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut p = dev.lock().unwrap();
@@ -197,7 +292,7 @@ async fn data_types_and_conversions() {
         ("cn", pt("C3:COUNTER", &[])),
         ("cw", pt("C3", &[])),
     ]);
-    let h = H::start(tree(addr.port(), &[], &[], points)).await;
+    let h = start::<F>(addr.port(), tree(addr.port(), &[], &[], points)).await;
     wait("all values", || {
         ["x", "lr", "dt", "mw", "ib", "q", "tm", "cn", "scaled"]
             .iter()
@@ -240,8 +335,7 @@ async fn data_types_and_conversions() {
 
 /// Adjacent points merge into one item; DB, M, T and C points share one
 /// request.
-#[tokio::test(flavor = "multi_thread")]
-async fn reads_merge_into_items_and_requests() {
+async fn reads_merge_into_items_and_requests<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     let mut pts: Vec<(String, Value)> = (0..10)
         .map(|k| (format!("w{k}"), pt(&format!("DB1.DBW{}", k * 2), &[])))
@@ -252,7 +346,11 @@ async fn reads_merge_into_items_and_requests() {
     pts.push(("t".into(), pt("T1", &[])));
     pts.push(("c".into(), pt("C2", &[])));
     let points = Value::Map(pts.into_iter().collect());
-    let h = H::start(tree(addr.port(), &[], &[("ping", "none".into())], points)).await;
+    let h = start::<F>(
+        addr.port(),
+        tree(addr.port(), &[], &[("ping", "none".into())], points),
+    )
+    .await;
     wait("polled", || {
         val(&h, "c").is_some() && val(&h, "far").is_some()
     })
@@ -289,8 +387,7 @@ async fn reads_merge_into_items_and_requests() {
 
 /// A small PDU: requests and replies still fit (the simulator refuses any
 /// that does not), a long STRING is read in parts, values are right.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_small_pdu_splits_requests() {
+async fn a_small_pdu_splits_requests<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut p = dev.lock().unwrap();
@@ -315,12 +412,15 @@ async fn a_small_pdu_splits_requests() {
         .collect();
     pts.push(("long".into(), pt("DB1.DBB300:STRING[200]", &[])));
     let points = Value::Map(pts.into_iter().collect());
-    let h = H::start(tree(
+    let h = start::<F>(
         addr.port(),
-        &[("pdu_size", Value::UInt(240))],
-        &[("ping", "none".into())],
-        points,
-    ))
+        tree(
+            addr.port(),
+            &[("pdu_size", Value::UInt(240))],
+            &[("ping", "none".into())],
+            points,
+        ),
+    )
     .await;
     wait("polled", || {
         val(&h, "long").is_some() && val(&h, "b11").is_some()
@@ -357,8 +457,7 @@ async fn a_small_pdu_splits_requests() {
 
 /// An item's return code fails its point only; a failed merged item is
 /// read again point by point, and the bad point is read alone from then on.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_item_error_fails_that_point_only() {
+async fn an_item_error_fails_that_point_only<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut p = dev.lock().unwrap();
@@ -373,7 +472,7 @@ async fn an_item_error_fails_that_point_only() {
         ("near", pt("DB2.DBW96", &[])),
         ("edge", pt("DB2.DBD98", &[])),
     ]);
-    let h = H::start(tree(addr.port(), &[], &[], points)).await;
+    let h = start::<F>(addr.port(), tree(addr.port(), &[], &[], points)).await;
     wait("errors and values", || {
         ["past", "nodb", "edge"]
             .iter()
@@ -418,11 +517,14 @@ async fn an_item_error_fails_that_point_only() {
 /// When every point of a merged item fails alone too (a DB missing for a
 /// while, as during a download), there is nothing to isolate: merging
 /// comes back as soon as the DB answers.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_whole_span_outage_keeps_merging() {
+async fn a_whole_span_outage_keeps_merging<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[("a", pt("DB3.DBW0", &[])), ("b", pt("DB3.DBW2", &[]))]);
-    let h = H::start(tree(addr.port(), &[], &[("ping", "none".into())], points)).await;
+    let h = start::<F>(
+        addr.port(),
+        tree(addr.port(), &[], &[("ping", "none".into())], points),
+    )
+    .await;
     wait("missing DB", || {
         q(&h, "a") == Some(Quality::Bad) && q(&h, "b") == Some(Quality::Bad)
     })
@@ -455,11 +557,14 @@ async fn a_whole_span_outage_keeps_merging() {
 /// A header error (the whole request refused: PUT/GET off) fails the points
 /// of the request without a read point by point, and merging comes back
 /// when the PLC answers again.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_header_error_does_not_split_merged_items() {
+async fn a_header_error_does_not_split_merged_items<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[("a", pt("DB1.DBW0", &[])), ("b", pt("DB1.DBW2", &[]))]);
-    let h = H::start(tree(addr.port(), &[], &[("ping", "none".into())], points)).await;
+    let h = start::<F>(
+        addr.port(),
+        tree(addr.port(), &[], &[("ping", "none".into())], points),
+    )
+    .await;
     wait("good", || {
         q(&h, "a") == Some(Quality::Good) && q(&h, "b") == Some(Quality::Good)
     })
@@ -504,8 +609,7 @@ async fn a_header_error_does_not_split_merged_items() {
 
 /// Write Var per point, read back; a bit with the bit transport size (its
 /// byte's other bits stay); a STRING without its maximum-length byte.
-#[tokio::test(flavor = "multi_thread")]
-async fn writes_and_read_back() {
+async fn writes_and_read_back<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().db(1, 1000)[40] = 20; // STRING[20]: the PLC's max
     dev.lock().unwrap().db(1, 1000)[0] = 0b0000_0001;
@@ -521,7 +625,7 @@ async fn writes_and_read_back() {
         ("q", pt("Q0.1", &w)),
         ("ro", pt("DB1.DBW90", &[])),
     ]);
-    let h = H::start(tree(addr.port(), &[], &[], points)).await;
+    let h = start::<F>(addr.port(), tree(addr.port(), &[], &[], points)).await;
     wait("polled", || {
         val(&h, "ro").is_some() && val(&h, "q").is_some()
     })
@@ -593,8 +697,7 @@ async fn writes_and_read_back() {
 /// A STRING write is bounded by the PLC's own maximum-length byte, not the
 /// configured `[n]`: a text that would run past it is refused before any
 /// Write Var, and the data after the string stays.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_string_write_is_bounded_by_the_plc_max() {
+async fn a_string_write_is_bounded_by_the_plc_max<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut p = dev.lock().unwrap();
@@ -606,7 +709,11 @@ async fn a_string_write_is_bounded_by_the_plc_max() {
         "text",
         pt("DB1.DBB40:STRING[20]", &[("writable", Value::Bool(true))]),
     )]);
-    let h = H::start(tree(addr.port(), &[], &[("ping", "none".into())], points)).await;
+    let h = start::<F>(
+        addr.port(),
+        tree(addr.port(), &[], &[("ping", "none".into())], points),
+    )
+    .await;
     wait("polled", || val(&h, "text").is_some()).await;
     let before = dev.lock().unwrap().dbs[&1][40..60].to_vec();
     let n = dev.lock().unwrap().writes().len();
@@ -633,8 +740,7 @@ async fn a_string_write_is_bounded_by_the_plc_max() {
 
 /// A value longer than one Write Var goes in parts; S7-1200/1500 without
 /// PUT/GET answer 0x8104 and the caller sees the hint.
-#[tokio::test(flavor = "multi_thread")]
-async fn long_writes_in_parts_and_put_get_refused() {
+async fn long_writes_in_parts_and_put_get_refused<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut p = dev.lock().unwrap();
@@ -651,7 +757,7 @@ async fn long_writes_in_parts_and_put_get_refused() {
             pt("DB5.DBB0:STRING[200]", &[("writable", Value::Bool(true))]),
         ),
     ]);
-    let h = H::start(tree(addr.port(), &[], &[], points)).await;
+    let h = start::<F>(addr.port(), tree(addr.port(), &[], &[], points)).await;
     wait("polled", || val(&h, "long").is_some()).await;
     let text: String = (0..150).map(|i| char::from(b'a' + i % 26)).collect();
     let att = h
@@ -704,8 +810,7 @@ async fn long_writes_in_parts_and_put_get_refused() {
 /// points of that request go `uncertain/stale` (the link reports the
 /// timeout as a device error, and the framework takes the ladder per
 /// point), the others stay `good`, and the device stays `connected`.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_timed_out_request_marks_its_points_stale() {
+async fn a_timed_out_request_marks_its_points_stale<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut p = dev.lock().unwrap();
@@ -718,12 +823,15 @@ async fn a_timed_out_request_marks_its_points_stale() {
         ("a", pt("DB1.DBW0", &[("poll_s", Value::Float(0.1))])),
         ("b", pt("DB1.DBW100", &[("poll_s", Value::Float(0.1))])),
     ]);
-    let h = H::start(tree(
+    let h = start::<F>(
         addr.port(),
-        &[],
-        &[("ping", "none".into()), ("max_items", Value::UInt(1))],
-        points,
-    ))
+        tree(
+            addr.port(),
+            &[],
+            &[("ping", "none".into()), ("max_items", Value::UInt(1))],
+            points,
+        ),
+    )
     .await;
     wait("good", || {
         q(&h, "a") == Some(Quality::Good) && q(&h, "b") == Some(Quality::Good)
@@ -754,17 +862,19 @@ async fn a_timed_out_request_marks_its_points_stale() {
 }
 
 /// A silent PLC: `uncertain/stale` first, then `bad/comm_fail`.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_silent_plc_goes_stale_then_bad() {
+async fn a_silent_plc_goes_stale_then_bad<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().db(1, 1000)[1] = 5;
     let points = map(&[("v", pt("DB1.DBW0", &[("poll_s", Value::Float(0.1))]))]);
-    let h = H::start(tree(
+    let h = start::<F>(
         addr.port(),
-        &[("timeout_ms", Value::UInt(150))],
-        &[],
-        points,
-    ))
+        tree(
+            addr.port(),
+            &[("timeout_ms", Value::UInt(150))],
+            &[],
+            points,
+        ),
+    )
     .await;
     wait("good", || q(&h, "v") == Some(Quality::Good)).await;
     let seen = samples(&h, "c1/d1/v").await;
@@ -783,12 +893,11 @@ async fn a_silent_plc_goes_stale_then_bad() {
 /// The PLC goes away: the connection fails with an `error` leaf, its
 /// device is stopped by its parent; the PLC comes back on the same port and
 /// the link reconnects.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_lost_plc_fails_the_connection_and_reconnects() {
+async fn a_lost_plc_fails_the_connection_and_reconnects<F: Form>() {
     let (addr, dev, sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().db(1, 1000)[1] = 1;
     let points = map(&[("v", pt("DB1.DBW0", &[]))]);
-    let h = H::start(tree(addr.port(), &[], &[], points)).await;
+    let h = start::<F>(addr.port(), tree(addr.port(), &[], &[], points)).await;
     wait("good", || val(&h, "v") == Some(Value::UInt(1))).await;
     sim.stop();
     drop(sim);
@@ -819,8 +928,7 @@ async fn a_lost_plc_fails_the_connection_and_reconnects() {
 
 /// A reply that comes after its timeout is dropped by its PDU reference:
 /// it is never taken for the next request (here: another point's).
-#[tokio::test(flavor = "multi_thread")]
-async fn a_late_reply_is_dropped() {
+async fn a_late_reply_is_dropped<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut p = dev.lock().unwrap();
@@ -833,12 +941,15 @@ async fn a_late_reply_is_dropped() {
         ("a", pt("DB1.DBW0", &[("poll_s", Value::Float(0.1))])),
         ("b", pt("DB1.DBW100", &[("poll_s", Value::Float(0.13))])),
     ]);
-    let h = H::start(tree(
+    let h = start::<F>(
         addr.port(),
-        &[("timeout_ms", Value::UInt(200))],
-        &[("ping", "none".into())],
-        points,
-    ))
+        tree(
+            addr.port(),
+            &[("timeout_ms", Value::UInt(200))],
+            &[("ping", "none".into())],
+            points,
+        ),
+    )
     .await;
     wait("both", || val(&h, "a").is_some() && val(&h, "b").is_some()).await;
     let seen_b = samples(&h, "c1/d1/b").await;
@@ -873,11 +984,10 @@ async fn a_late_reply_is_dropped() {
 
 /// Ping by SZL (an answer with an error still means alive) and by a read;
 /// `read_szl` returns the order code.
-#[tokio::test(flavor = "multi_thread")]
-async fn ping_and_commissioning_actions() {
+async fn ping_and_commissioning_actions<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().markers[20..22].copy_from_slice(&0x0102u16.to_be_bytes());
-    let h = H::start(tree(addr.port(), &[], &[], map(&[]))).await;
+    let h = start::<F>(addr.port(), tree(addr.port(), &[], &[], map(&[]))).await;
     wait("connected", || {
         state(&h, "c1/d1").as_deref() == Some("connected")
     })
@@ -957,12 +1067,15 @@ async fn ping_and_commissioning_actions() {
     assert_eq!(state(&h, "c1/d1").as_deref(), Some("connected"));
     h.stop().await;
     // ping by a 1-byte read of a configured address
-    let h = H::start(tree(
+    let h = start::<F>(
         addr.port(),
-        &[],
-        &[("ping", "read".into()), ("ping_address", "DB2.DBB0".into())],
-        map(&[]),
-    ))
+        tree(
+            addr.port(),
+            &[],
+            &[("ping", "read".into()), ("ping_address", "DB2.DBB0".into())],
+            map(&[]),
+        ),
+    )
     .await;
     wait("connected", || {
         state(&h, "c1/d1").as_deref() == Some("connected")
@@ -982,19 +1095,21 @@ async fn ping_and_commissioning_actions() {
 }
 
 /// Rack, slot and connection type make the remote TSAP.
-#[tokio::test(flavor = "multi_thread")]
-async fn rack_slot_and_type_make_the_tsap() {
+async fn rack_slot_and_type_make_the_tsap<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
-    let h = H::start(tree(
+    let h = start::<F>(
         addr.port(),
-        &[
-            ("rack", Value::UInt(1)),
-            ("slot", Value::UInt(3)),
-            ("conn_type", "s7_basic".into()),
-        ],
-        &[],
-        map(&[]),
-    ))
+        tree(
+            addr.port(),
+            &[
+                ("rack", Value::UInt(1)),
+                ("slot", Value::UInt(3)),
+                ("conn_type", "s7_basic".into()),
+            ],
+            &[],
+            map(&[]),
+        ),
+    )
     .await;
     wait("connected", || {
         state(&h, "c1").as_deref() == Some("connected")
@@ -1091,10 +1206,9 @@ fn params_bounds_and_address_errors() {
 
 /// `add_point` refuses a bad address with the parser's text; no secrets
 /// exist in this link, so nothing is hidden from `~meta`.
-#[tokio::test(flavor = "multi_thread")]
-async fn add_point_validates_the_address() {
+async fn add_point_validates_the_address<F: Form>() {
     let (addr, _dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
-    let h = H::start(tree(addr.port(), &[], &[], map(&[]))).await;
+    let h = start::<F>(addr.port(), tree(addr.port(), &[], &[], map(&[]))).await;
     wait("connected", || {
         state(&h, "c1/d1").as_deref() == Some("connected")
     })
@@ -1128,12 +1242,11 @@ async fn add_point_validates_the_address() {
 }
 
 /// The PLC closes the connection: the link reconnects and polls on.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_closed_connection_reconnects() {
+async fn a_closed_connection_reconnects<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().db(1, 1000)[1] = 1;
     let points = map(&[("v", pt("DB1.DBW0", &[]))]);
-    let h = H::start(tree(addr.port(), &[], &[], points)).await;
+    let h = start::<F>(addr.port(), tree(addr.port(), &[], &[], points)).await;
     wait("good", || val(&h, "v") == Some(Value::UInt(1))).await;
     {
         let mut p = dev.lock().unwrap();

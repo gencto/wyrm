@@ -12,10 +12,9 @@
 use crate::proto::{self, Cotp, Item, ItemResult, S7Reply, Setup};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
-use tokio::time::Instant;
 use tracing::debug;
-use wyrm_link_sdk::driver::{DriverError, Outcome};
+use wyrm_driver_api::{DriverError, Outcome};
+use wyrm_link_io::{timeout, timeout_at, Elapsed, Instant, TcpStream};
 
 wyrm_core::name_enum! {
     /// The driver's diagnostics counters beside the standard ones.
@@ -82,11 +81,9 @@ impl Client {
     /// a transport error.
     pub async fn connect(t: &Target) -> Result<Client, DriverError> {
         let target = format!("{}:{}", t.host, t.port);
-        let stream = tokio::time::timeout(t.timeout, TcpStream::connect(&target))
+        let stream = timeout(t.timeout, TcpStream::connect(&target))
             .await
-            .map_err(|tokio::time::error::Elapsed { .. }| {
-                DriverError::Transport(format!("connect {target}: timeout"))
-            })?
+            .map_err(|Elapsed { .. }| DriverError::Transport(format!("connect {target}: timeout")))?
             .map_err(|e| io(&format!("connect {target}"), e))?;
         if let Err(e) = stream.set_nodelay(true) {
             // only latency: requests still go out, a little later
@@ -111,9 +108,9 @@ impl Client {
         };
         c.send(&proto::cotp_cr(t.local_tsap, t.remote_tsap).map_err(protocol)?)
             .await?;
-        let frame = tokio::time::timeout(t.timeout, c.read_frame())
+        let frame = timeout(t.timeout, c.read_frame())
             .await
-            .map_err(|tokio::time::error::Elapsed { .. }| {
+            .map_err(|Elapsed { .. }| {
                 DriverError::Transport("COTP connect: no confirm in time".into())
             })??;
         match proto::cotp(&frame).map_err(protocol)? {
@@ -195,11 +192,9 @@ impl Client {
             ));
         }
         self.dirty = true;
-        tokio::time::timeout(self.timeout, self.stream.write_all(frame))
+        timeout(self.timeout, self.stream.write_all(frame))
             .await
-            .map_err(|tokio::time::error::Elapsed { .. }| {
-                DriverError::Transport("send: timeout".into())
-            })?
+            .map_err(|Elapsed { .. }| DriverError::Transport("send: timeout".into()))?
             .map_err(|e| io("send", e))?;
         self.dirty = false;
         Ok(())
@@ -274,7 +269,7 @@ impl Client {
         let sent = Instant::now();
         let deadline = sent + self.timeout;
         loop {
-            let pdu = match tokio::time::timeout_at(deadline, self.read_pdu()).await {
+            let pdu = match timeout_at(deadline, self.read_pdu()).await {
                 Err(_) => {
                     self.outcomes.push(Outcome::Timeout);
                     return Err(DriverError::Device(format!(
