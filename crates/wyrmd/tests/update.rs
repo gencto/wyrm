@@ -14,6 +14,7 @@
 )]
 #![cfg(unix)]
 
+mod e2e_support;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -79,9 +80,9 @@ fn free_port() -> u16 {
     panic!("no free port");
 }
 
+/// [`e2e_support::temp_dir`], made and by its real path.
 fn temp_dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("wyrmd-update-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
+    let d = e2e_support::temp_dir(name);
     std::fs::create_dir_all(&d).unwrap();
     // the layout is found by real paths (macOS: /var is a link)
     d.canonicalize().unwrap()
