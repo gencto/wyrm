@@ -793,19 +793,26 @@ impl Admin {
                 });
             }
         }
-        // another version is installed: its links go onto this one (ADR 0048)
-        let change = match old.filter(|p| p.version != def.version) {
-            Some(old) => Some(self.change_to(old, &unpacked, marks.clone()).await?),
-            None => None,
+        // another version is installed, or none: the links that name the package go onto this
+        // one (ADR 0048)
+        let change = match old.is_some_and(|p| p.version == def.version) {
+            true => None,
+            false => Some(self.change_to(old, &unpacked, marks.clone(), None).await?),
         };
+        let change = change.filter(|c| old.is_some() || !c.links.is_empty());
+        let new_link = !reg.links.contains_key(link);
         // A new link gets the package's network allowlist and grants: only when the installer
         // saw them and said so (security review WASM-1: a compromised repository or URL could
         // ship egress and PLC writes that applied unasked). Nothing is installed without it.
-        let accepted = match reg.links.contains_key(link) {
-            true => None,
-            false => {
+        let accepted = match new_link || (old.is_none() && change.is_some()) {
+            // an update asks for itself
+            false => None,
+            true => {
                 let of = Owner::Package(def.name.clone());
-                let mut asks = asks_of_new_link(&def, app.as_ref(), &marks, trust);
+                let mut asks = match new_link {
+                    true => asks_of_new_link(&def, app.as_ref(), &marks, trust),
+                    false => Asks::default(),
+                };
                 // one answer for the new link and for those that change with it
                 if let Some(c) = &change {
                     asks.append(c.asks.clone());
@@ -835,7 +842,7 @@ impl Admin {
                 }
                 format!("package {} {} is installed", def.name, def.version)
             }
-            (None, _) => {
+            (None, change) => {
                 // no version is installed: a directory of this one is what
                 // an install that ended before its registry record left
                 let left = packages::dir(&root, &def);
@@ -858,11 +865,16 @@ impl Admin {
                 declare_package(&self.ctx, &self.ctl, &def)
                     .await
                     .map_err(InstallError::Declare)?;
-                format!("package {} {} installed", def.name, def.version)
+                let mut m = format!("package {} {} installed", def.name, def.version);
+                if let (Some(c), Some(accepted)) = (&change, &accepted) {
+                    let app = app.as_ref();
+                    self.links_on_new_version(&c.links, &def, app, accepted, sub, &mut m)
+                        .await;
+                }
+                m
             }
         };
-        // a new link
-        if let Some(accepted) = accepted {
+        if let Some(accepted) = accepted.filter(|_| new_link) {
             let no_params = || Value::Map(Default::default());
             let (mode, params) = match def.kind {
                 // a portable app as a process: its capabilities as params, as

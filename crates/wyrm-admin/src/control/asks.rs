@@ -761,6 +761,122 @@ async fn a_link_has_the_asks_of_each_component() {
     assert_eq!(b.state().0["o"].driver, "app");
 }
 
+/// A link names a component before its package is here: the first install of the package asks for
+/// the link too, whoever brings it, and the link gets what was asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_install_of_a_component_that_a_link_names() {
+    let here = Here::new("asks-named-first");
+    let p = here.package(&sense("eyes", "plc", "1.0.0"));
+    here.link("e", &p, &map(&[]), Vec::new());
+    let runs = |code: &str| map(&[("component", code.into())]);
+    let b = here.start().await;
+    let backup = b.link_backup("e");
+    let gone = || {
+        for id in ["e", "n", "w"] {
+            if b.ctl.registry().links.contains_key(id) {
+                b.ctl.apply(Op::Remove(id.into())).unwrap();
+            }
+        }
+        b.ctl.apply(Op::RemovePackage("eyes".into())).unwrap();
+        std::fs::remove_dir_all(b.ctl.packages_root().join("eyes")).unwrap();
+    };
+    let named = || async {
+        let args = map(&[
+            ("id", "w".into()),
+            ("driver", "wasm".into()),
+            (
+                "params",
+                map(&[("connections", map(&[("a", runs("eyes"))]))]),
+            ),
+        ]);
+        b.act("links", "install", args).await.unwrap();
+        assert_eq!(b.state().0["w"].grants, []);
+    };
+    let accepted = |args: Value| {
+        let Value::Map(mut args) = args else {
+            panic!("a map")
+        };
+        args.insert("accept".into(), Value::Bool(true));
+        Value::Map(args)
+    };
+    let reads = "read on wy/{site}/downstream/plc";
+    let of_w = format!("link w: {reads}");
+
+    gone();
+    named().await;
+    let zip = as_link("n", sense("eyes", "plc", "1.0.0"));
+    assert_eq!(
+        b.asks("links", "install_zip", zip.clone()).await,
+        installs("eyes 1.0.0", &[reads, &of_w])
+    );
+    b.act("links", "install_zip", accepted(zip)).await.unwrap();
+    for id in ["n", "w"] {
+        assert_eq!(b.state().0[id].grants, [grant("plc", Perm::Read)], "{id}");
+    }
+
+    gone();
+    named().await;
+    let of_package = format!("package eyes: {reads}");
+    assert_eq!(
+        b.asks("links", "install_backup", backup.clone()).await,
+        restores_link("e", &[&of_package, &of_w])
+    );
+    b.act("links", "install_backup", accepted(backup))
+        .await
+        .unwrap();
+    assert_eq!(b.state().0["w"].grants, [grant("plc", Perm::Read)]);
+}
+
+/// The backup of a link names a component that the link here does not run: its package asks, as in
+/// an edit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backup_over_a_link_that_adds_a_component() {
+    let here = Here::new("asks-backup-adds");
+    let p = here.package(&sense("eyes", "plc", "1.0.0"));
+    here.package(&sense("ears", "meter", "1.0.0"));
+    here.link("w", &p, &map(&[]), Vec::new());
+    let runs = |codes: &[&str]| {
+        let on = codes
+            .iter()
+            .map(|c| (*c, map(&[("component", (*c).into())])));
+        map(&[("connections", map(&on.collect::<Vec<_>>()))])
+    };
+    let mut def = here.ctl.registry().links["w"].clone();
+    (def.id, def.driver) = ("v".into(), "wasm".into());
+    def.params = encode_params(&runs(&["eyes", "ears"])).unwrap();
+    here.ctl.apply(Op::Install(def)).unwrap();
+    let b = here.start().await;
+    let Value::Map(mut backup) = b.link_backup("v") else {
+        panic!("a map")
+    };
+    let to = |codes: &[&str]| {
+        let (id, mode) = ("v".to_owned(), Mode::Embedded);
+        let params = encode_params(&runs(codes)).unwrap();
+        b.ctl.apply(Op::Update { id, mode, params }).unwrap();
+    };
+    to(&["eyes"]);
+    assert_eq!(
+        b.asks("links", "install_backup", Value::Map(backup.clone()))
+            .await,
+        restores_link(
+            "v",
+            &[
+                "package ears: read on wy/{site}/downstream/meter",
+                "runs other code: driver wasm with ears, eyes",
+            ]
+        )
+    );
+    backup.insert("accept".into(), Value::Bool(true));
+    b.act("links", "install_backup", Value::Map(backup.clone()))
+        .await
+        .unwrap();
+    // what it runs already is not asked for
+    backup.insert("accept".into(), Value::Bool(false));
+    b.act("links", "install_backup", Value::Map(backup))
+        .await
+        .unwrap();
+}
+
 /// An update of a package gives each link that runs its component what it asks for more, beside
 /// what the link has from its other packages.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

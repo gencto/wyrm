@@ -764,7 +764,10 @@ mod tests {
             // the registry takes no grant like this
             let new = unpacked(version, "sys/x");
             let marks = super::super::params_reach::Marks::default();
-            let change = admin.change_to(&old, &new, marks).await.unwrap();
+            let change = admin
+                .change_to(Some(&old), &new, marks, None)
+                .await
+                .unwrap();
             let opts = UpdateOpts {
                 accept: true,
                 auto_rollback_s: back_s,

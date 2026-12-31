@@ -1660,7 +1660,7 @@ impl Admin {
     /// installer accepted, then a start (a hot start where it may) of each.
     /// What did not go is added to the result `m`. Returns whether a link was hot started, and
     /// why the rights were not all applied: the update then ends as one that failed.
-    async fn links_on_new_version(
+    pub(super) async fn links_on_new_version(
         &self,
         links: &[LinkDef],
         def: &PackageDef,
@@ -1687,17 +1687,21 @@ impl Admin {
         (hot, not_given)
     }
 
-    /// The links that run `old`, with what they are asked for on the version `new`.
+    /// The links that run the package of `new` but for `without`, with what they are asked for on
+    /// this version. `old`: the installed one; without it these links name a component that is
+    /// not here yet.
     pub(super) async fn change_to(
         &self,
-        old: &PackageDef,
+        old: Option<&PackageDef>,
         new: &packages::Unpacked,
         marks: Marks,
+        without: Option<&str>,
     ) -> Result<Change, UpdateError> {
-        let links = links_of(&self.ctl, &old.name);
+        let mut links = links_of(&self.ctl, &new.def.name);
+        links.retain(|l| Some(l.id.as_str()) != without);
         let asks = self
             .ctl
-            .asks_of_change(&links, Some(old), &new.def, new.app.as_ref(), marks)
+            .asks_of_change(&links, old, &new.def, new.app.as_ref(), marks)
             .await
             .map_err(UpdateError::Looks)?;
         Ok(Change { links, asks })
