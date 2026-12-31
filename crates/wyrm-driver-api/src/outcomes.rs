@@ -15,6 +15,7 @@ const MAX_REQUESTS: usize = 65_536;
 pub struct Outcomes {
     counts: Vec<(Counter, u32)>,
     requests: VecDeque<Outcome>,
+    lost: u32,
 }
 
 impl Outcomes {
@@ -22,6 +23,7 @@ impl Outcomes {
         let Outcome::Count(counter, n) = o else {
             if self.requests.len() >= MAX_REQUESTS {
                 self.requests.pop_front();
+                self.lost = self.lost.saturating_add(1);
             }
             self.requests.push_back(o);
             return;
@@ -34,6 +36,7 @@ impl Outcomes {
 
     /// The outcomes of `others` after these.
     pub fn append(&mut self, others: Outcomes) {
+        self.lost = self.lost.saturating_add(others.lost);
         others.into_iter().for_each(|o| self.push(o));
     }
 
@@ -42,6 +45,11 @@ impl Outcomes {
     pub fn iter(&self) -> impl Iterator<Item = Outcome> + '_ {
         let counts = self.counts.iter().map(|(c, n)| Outcome::Count(*c, *n));
         counts.chain(self.requests.iter().copied())
+    }
+
+    /// The requests that are no longer here, since newer ones took their place.
+    pub fn lost(&self) -> u32 {
+        self.lost
     }
 
     pub fn len(&self) -> usize {
@@ -117,6 +125,11 @@ mod tests {
         }
         o.push(Outcome::Error);
         assert_eq!(o.len(), MAX_REQUESTS + 1);
+        assert_eq!(o.lost(), 1);
+        let mut all = Outcomes::default();
+        all.append(std::mem::take(&mut o));
+        assert_eq!((all.lost(), o.lost()), (1, 0));
+        let o = all;
         assert_eq!(o.iter().last(), Some(Outcome::Error));
         assert_eq!(o.iter().next(), Some(Outcome::count(Diag::Late)));
     }

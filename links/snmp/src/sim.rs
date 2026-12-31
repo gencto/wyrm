@@ -872,7 +872,7 @@ fn bind_near(sock: &UdpSocket) -> std::io::Result<UdpSocket> {
 }
 
 /// Send the flood of `agent`, on threads of their own: the queue of the
-/// receiver must never be empty.
+/// receiver must never be empty. They end with the agent too: a test that fails drops it.
 fn flood(sock: &Arc<UdpSocket>, agent: &Shared, what: Flood) {
     for _ in 0..4 {
         let sock = match what {
@@ -882,9 +882,12 @@ fn flood(sock: &Arc<UdpSocket>, agent: &Shared, what: Flood) {
             },
             Flood::Late | Flood::Garbage => sock.clone(),
         };
-        let agent = agent.clone();
+        let agent = Arc::downgrade(agent);
         std::thread::spawn(move || loop {
             let (frame, to) = {
+                let Some(agent) = agent.upgrade() else {
+                    return;
+                };
                 let mut a = agent.lock().unwrap_or_else(|p| p.into_inner());
                 if a.flood.is_none() {
                     a.flooding = None;

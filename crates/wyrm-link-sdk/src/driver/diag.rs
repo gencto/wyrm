@@ -163,6 +163,13 @@ pub(crate) fn record(book: &SharedBook, dev: Option<&str>, outcomes: &Outcomes, 
     if outcomes.is_empty() {
         return;
     }
+    if outcomes.lost() > 0 {
+        tracing::debug!(
+            device = dev,
+            "{} requests are not in the diagnostics: too many between two operations",
+            outcomes.lost()
+        );
+    }
     let mut b = lock(book);
     for o in outcomes.iter() {
         b.conn.apply(o, extra);

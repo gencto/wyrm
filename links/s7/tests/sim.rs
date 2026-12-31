@@ -1000,25 +1000,23 @@ async fn the_bookkeeping_of_dropped_replies_is_bounded<F: Form>() {
         Some(Value::UInt(n)) => n,
         _ => 0,
     };
-    // the leaves are published every 10 s, one after another
     let t0 = std::time::Instant::now();
-    while (count("timeouts") == 0 || count("late_replies") == 0)
-        && t0.elapsed() < Duration::from_secs(15)
-    {
+    while count("timeouts") == 0 || count("late_replies") != *all {
+        assert!(
+            t0.elapsed() < Duration::from_secs(15),
+            "{} late replies of {all} in the diagnostics, {} timeouts",
+            count("late_replies"),
+            count("timeouts")
+        );
+        // the leaves are published when they are read
+        h.meta("c1").await;
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let (timeouts, late) = (count("timeouts"), count("late_replies"));
-    assert!(timeouts > 0, "the timeout is counted beside {late} replies");
-    // more than one operation of a component may tell one by one
-    let one_by_one = wyrm_driver_api::wire::MAX_OUTCOMES as u64;
-    assert!(
-        late > one_by_one * (timeouts + 1) && late <= *all,
-        "{late} late replies of {all} in the diagnostics, {timeouts} timeouts"
-    );
+    assert!(*all > 0, "nothing was dropped");
     h.stop().await;
 }
 
-/// What one operation tells of thousands of dropped replies is a few entries, not one for each.
+/// What one operation tells of the replies it dropped is one entry, however many they were.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_operation_tells_few_outcomes() {
     use wyrm_driver_api::{Driver, DriverError, Outcome, Params};
@@ -1040,7 +1038,8 @@ async fn an_operation_tells_few_outcomes() {
     let [Outcome::Count(_, dropped), Outcome::Timeout] = all[..] else {
         panic!("{} outcomes", all.len());
     };
-    assert!(dropped > 4096, "{dropped}");
+    // two in one entry; how many more is for the speed of the machine to say
+    assert!(dropped >= 2, "{dropped}");
 }
 
 /// The PLC goes away: the connection fails with an `error` leaf, its

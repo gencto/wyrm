@@ -601,12 +601,13 @@ impl Sim {
 pub type Device = Arc<Mutex<Sim>>;
 
 /// Send the flood of `dev` from its own socket, on threads of their own: the queue of the
-/// receiver must never be empty.
+/// receiver must never be empty. They end with the device too: a test that fails drops it.
 fn flood(sock: &Arc<UdpSocket>, dev: &Device) {
     for _ in 0..4 {
-        let (sock, dev) = (sock.clone(), dev.clone());
+        let (sock, dev) = (sock.clone(), Arc::downgrade(dev));
         std::thread::spawn(move || loop {
             let (frame, to) = {
+                let Some(dev) = dev.upgrade() else { return };
                 let Ok(mut s) = dev.lock() else { return };
                 if !s.flood {
                     s.flooding = None;

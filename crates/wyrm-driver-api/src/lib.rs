@@ -121,10 +121,18 @@ impl Outcome {
 /// One of a driver's own diagnostics counters, made from a name of its set
 /// by [`Outcome::count`] and by nothing else: the set and the name's place
 /// in it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Eq)]
 pub struct Counter {
     set: &'static [&'static str],
     slot: usize,
+}
+
+/// The names are read last: [`Outcomes`] compares the counters of each outcome, and those of one
+/// driver are of one set.
+impl PartialEq for Counter {
+    fn eq(&self, other: &Self) -> bool {
+        self.slot == other.slot && (std::ptr::eq(self.set, other.set) || self.set == other.set)
+    }
 }
 
 impl Counter {
