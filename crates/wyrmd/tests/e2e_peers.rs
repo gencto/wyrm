@@ -831,11 +831,13 @@ async fn a_live_list_from_above_never_lists_an_empty_link() {
         .subscribe("wy/central/downstream/edge/connected")
         .await
         .unwrap();
-    // per `false → true`: when, and did a query to edge sent at once answer?
-    type Probe = (std::time::Instant, Result<Duration, String>);
-    let probes: Arc<Mutex<Vec<Probe>>> = Arc::default();
+    // per `false → true`: did a query to edge sent at once answer?
+    let probes: Arc<Mutex<Vec<Result<Duration, String>>>> = Arc::default();
+    // every value of `connected` in the order central set it, each after its probe is done
+    let values: Arc<Mutex<Vec<bool>>> = Arc::default();
     let probe_task = {
         let (probes, session) = (probes.clone(), c.session().clone());
+        let values = values.clone();
         tokio::spawn(async move {
             let mut was = false;
             while let Some(ev) = connected.next().await {
@@ -858,8 +860,9 @@ async fn a_live_list_from_above_never_lists_an_empty_link() {
                         },
                         Err(e) => Err(e.to_string()),
                     };
-                    probes.lock().unwrap().push((started, first));
+                    probes.lock().unwrap().push(first);
                 }
+                values.lock().unwrap().push(now);
                 was = now;
             }
         })
@@ -872,16 +875,22 @@ async fn a_live_list_from_above_never_lists_an_empty_link() {
         .history(true)
         .await
         .unwrap();
+    // `connected` as it is before edge runs: the values after these are edge's
+    let before = eventually("central's `connected` of edge", 20, || async {
+        let n = values.lock().unwrap().len();
+        (n > 0).then_some(n)
+    })
+    .await;
     let e_task = tokio::spawn(edge.run_until(async {
         let _ = e_rx.await;
     }));
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let mut gone_with_keys = false;
-    // The list's events before edge left, and the moment it left. Edge is there about 0.4 s
-    // before it rebuilds: on a loaded runner the first read of its link, or the first probe
-    // behind `connected`, may have no answer by then. So the link may not be listed, and
-    // `connected` may not be true, before the rebuild; both are a must only after it.
-    let (mut before, mut left) = (0, None);
+    // Edge is there about 0.4 s before it rebuilds: on a loaded runner the first read of its
+    // link, or the first probe behind `connected`, may have no answer by then. So the link
+    // may not be listed, and `connected` may not be true, before the rebuild; both are a must
+    // only after it, and each is judged in the order of its own stream, not by a clock.
+    let mut gone = 0;
     loop {
         let s = tokio::time::timeout_at(deadline, edge_token.recv_async())
             .await
@@ -889,39 +898,52 @@ async fn a_live_list_from_above_never_lists_an_empty_link() {
             .unwrap();
         let learned = edge_ctl.registry().signers.contains_key("central");
         match s.kind() {
-            zenoh::sample::SampleKind::Delete if learned => {
-                gone_with_keys = true;
-                before = events.lock().unwrap().len();
-                left = Some(std::time::Instant::now());
+            zenoh::sample::SampleKind::Delete => {
+                gone += 1;
+                gone_with_keys |= learned;
             }
             zenoh::sample::SampleKind::Put if gone_with_keys => break,
-            _ => {}
+            zenoh::sample::SampleKind::Put => {}
         }
     }
     drop(edge_token);
-    // The link is listed again after the reconnect, and `connected` is back. A link that the
-    // list had before edge left is removed first; one that it did not have yet is only added.
+    // A mark in the list's own stream. Edge's new token came to this session after the old
+    // tokens of its links went, and this `~meta` comes after it: when the list has added the
+    // mark, it has taken the old tokens away, and with them every read from before the
+    // rebuild (a read that ends later is not reported). So a link that is listed then, or
+    // later, is listed by a read that edge answered after its rebuild.
+    let mark = wyrm_core::NodeMeta {
+        rev: Some(1),
+        ..wyrm_core::NodeMeta::folder().display("mark")
+    };
+    c.session()
+        .put(
+            "wy/edge/downstream/mark/~meta",
+            wyrm_core::codec::to_vec(&mark).unwrap(),
+        )
+        .await
+        .unwrap();
     eventually("mock listed again after edge's rebuild", 30, || async {
         let evs = events.lock().unwrap();
-        let removed = evs
+        let marked = evs
             .iter()
-            .rposition(|e| *e == ListEvent::Removed("mock".into()));
-        let added = evs
-            .iter()
-            .rposition(|e| matches!(e, ListEvent::Added(ch) if ch.name == "mock"));
-        match (removed, added) {
-            (Some(r), Some(a)) => a > r,
-            (None, Some(a)) => a >= before,
-            _ => false,
-        }
-        .then_some(())
+            .any(|e| matches!(e, ListEvent::Added(ch) if ch.name == "mark"));
+        let listed = evs.iter().rev().find_map(|e| match e {
+            ListEvent::Added(ch) if ch.name == "mock" => Some(true),
+            ListEvent::Removed(name) if name == "mock" => Some(false),
+            _ => None,
+        });
+        (marked && listed == Some(true)).then_some(())
     })
     .await;
+    // Central sets `connected` to false each time edge's token goes, also when it was false,
+    // and to true only after a probe that started later. So a `true` after as many `false`
+    // as edge went is of a probe that edge answered after its rebuild.
     eventually("connected after edge's rebuild", 30, || async {
-        let probes = probes.lock().unwrap();
-        probes
-            .iter()
-            .any(|(at, _)| left.is_some_and(|left| *at > left))
+        let values = values.lock().unwrap();
+        let mut went = (before..values.len()).filter(|i| !values[*i]);
+        went.nth(gone - 1)
+            .is_some_and(|last| values[last..].contains(&true))
             .then_some(())
     })
     .await;
@@ -946,7 +968,7 @@ async fn a_live_list_from_above_never_lists_an_empty_link() {
     }
     let probes = probes.lock().unwrap().clone();
     assert!(
-        probes.iter().all(|(_, p)| p.is_ok()),
+        probes.iter().all(|p| p.is_ok()),
         "`connected` true before queries reach edge: {probes:?}"
     );
 

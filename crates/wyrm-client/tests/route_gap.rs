@@ -46,6 +46,8 @@ fn meta_of(display: &str) -> NodeMeta {
 struct FakeLink {
     asked: Arc<AtomicUsize>,
     held: Arc<Mutex<Vec<Query>>>,
+    /// While set, every query is dropped.
+    deaf: Arc<std::sync::atomic::AtomicBool>,
     _queryable: zenoh::query::Queryable<()>,
     token: Option<zenoh::liveliness::LivelinessToken>,
 }
@@ -65,13 +67,17 @@ impl FakeLink {
         let root = format!("{}/{name}", links_root());
         let asked = Arc::new(AtomicUsize::new(0));
         let held = Arc::new(Mutex::new(Vec::new()));
-        let (a, h) = (asked.clone(), held.clone());
+        let deaf = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (a, h, d) = (asked.clone(), held.clone(), deaf.clone());
         let payload = to_vec(&meta_of(display)).unwrap();
         let att = to_vec(&Attachment::ok()).unwrap();
         let queryable = session
             .declare_queryable(format!("{root}/**"))
             .callback(move |q: Query| {
                 let n = a.fetch_add(1, Ordering::SeqCst);
+                if d.load(Ordering::SeqCst) {
+                    return;
+                }
                 if n < drop_first {
                     return; // dropped: the query ends at once, no reply
                 }
@@ -91,6 +97,7 @@ impl FakeLink {
         Self {
             asked,
             held,
+            deaf,
             _queryable: queryable,
             token: Some(token),
         }
@@ -292,4 +299,187 @@ async fn a_silent_link_never_holds_up_its_siblings() {
         e => panic!("expected Added(silent), got {e:?}"),
     }
     assert_eq!(silent.asked(), 3);
+}
+
+/// A TCP relay between a client and its router that can hold every byte both ways: a router
+/// that is there and does not answer (busy, or its connection stalls).
+struct Relay {
+    port: u16,
+    hold: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Relay {
+    async fn to(router: u16) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hold = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let h = hold.clone();
+        tokio::spawn(async move {
+            while let Ok((near, _)) = listener.accept().await {
+                let far = tokio::net::TcpStream::connect(("127.0.0.1", router))
+                    .await
+                    .unwrap();
+                let (near_r, near_w) = near.into_split();
+                let (far_r, far_w) = far.into_split();
+                tokio::spawn(Self::pass(near_r, far_w, h.clone()));
+                tokio::spawn(Self::pass(far_r, near_w, h.clone()));
+            }
+        });
+        Self { port, hold }
+    }
+
+    async fn pass(
+        mut from: tokio::net::tcp::OwnedReadHalf,
+        mut to: tokio::net::tcp::OwnedWriteHalf,
+        hold: Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut buf = vec![0u8; 16 << 10];
+        loop {
+            match from.read(&mut buf).await {
+                Ok(n) if n > 0 => {
+                    while hold.load(Ordering::SeqCst) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    if to.write_all(&buf[..n]).await.is_err() {
+                        return;
+                    }
+                }
+                _ => return,
+            }
+        }
+    }
+
+    fn hold(&self, on: bool) {
+        self.hold.store(on, Ordering::SeqCst);
+    }
+}
+
+/// A router with the fake link, and a client of it through a [`Relay`].
+async fn through_a_relay(timeout: Duration) -> (zenoh::Session, FakeLink, Relay, WyrmClient) {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut cfg = isolated_config();
+    cfg.insert_json5("mode", r#""router""#).unwrap();
+    cfg.insert_json5("listen/endpoints", &format!(r#"["tcp/127.0.0.1:{port}"]"#))
+        .unwrap();
+    let router = zenoh::open(cfg).await.unwrap();
+    let fake = FakeLink::start(&router, 0, 0).await;
+    let relay = Relay::to(port).await;
+    let mut cfg = isolated_config();
+    cfg.insert_json5("mode", r#""client""#).unwrap();
+    cfg.insert_json5(
+        "connect/endpoints",
+        &format!(r#"["tcp/127.0.0.1:{}"]"#, relay.port),
+    )
+    .unwrap();
+    let session = zenoh::open(cfg).await.unwrap();
+    let c = WyrmClient::new(session).with_timeout(timeout);
+    (router, fake, relay, c)
+}
+
+/// The real answer of Zenoh, no hook: the router holds the link's token and answers nothing
+/// for a while. The read and the ask for the token both time out, the second with Zenoh's own
+/// `"Timeout"` reply, and that is `timeout`, never `disconnected`: the link is there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_router_that_does_not_answer_is_not_a_link_that_is_gone() {
+    let (_router, _fake, relay, c) = through_a_relay(Duration::from_secs(2)).await;
+    let node = format!("{}/fake", links_root());
+    c.meta(&node).await.unwrap();
+    relay.hold(true);
+    let e = c.meta(&node).await.unwrap_err();
+    assert!(e.is(wyrm_core::Status::Timeout), "{e}");
+    relay.hold(false);
+    c.meta(&node).await.unwrap();
+}
+
+/// Through a router that answers, a link without a token is `disconnected` at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_router_says_at_once_that_a_link_is_not_there() {
+    let (_router, _fake, _relay, c) = through_a_relay(Duration::from_secs(5)).await;
+    let started = std::time::Instant::now();
+    let e = c
+        .meta(&format!("{}/nobody", links_root()))
+        .await
+        .unwrap_err();
+    assert!(e.is(wyrm_core::Status::Disconnected), "{e}");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// The client's own router is gone: a get of a token ends at once without one, so a read
+/// under a link is `disconnected` at once, as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_without_its_router_is_disconnected_at_once() {
+    let (router, fake, _relay, c) = through_a_relay(Duration::from_secs(5)).await;
+    let node = format!("{}/fake", links_root());
+    c.meta(&node).await.unwrap();
+    drop(fake);
+    router.close().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let started = std::time::Instant::now();
+    let e = c.meta(&node).await.unwrap_err();
+    assert!(e.is(wyrm_core::Status::Disconnected), "{e}");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// A list under a link that fell behind reads its children again. When that read has no
+/// reply and the ask for the link's token has no answer either, the list reads once more
+/// after a pause. Taken for "the link is gone", it said `Disconnected` and waited for a token
+/// that was there all the time, so it never listed again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_under_a_link_reads_again_after_a_token_ask_without_an_answer() {
+    let (s, c) = client().await;
+    let fake = FakeLink::start(&s, 0, 0).await;
+    let node = format!("{}/fake/g", links_root());
+    let mut list = c.list(&node).await.unwrap();
+    assert_eq!(
+        next(&mut list, Duration::from_secs(3)).await,
+        ListEvent::Refreshed(vec![])
+    );
+    // from now on the link drops every read, and nothing answers for its token
+    fake.deaf.store(true, Ordering::SeqCst);
+    wyrm_client::testkit::tokens_unanswered(&c, usize::MAX / 2);
+    let asked = fake.asked();
+    // more changes than the list buffers, none of them read: it must read its children again
+    let child = to_vec(&meta_of("x")).unwrap();
+    for i in 0..3 * wyrm_client::LIST_BUFFER {
+        s.put(format!("{node}/x{i}/~meta"), child.clone())
+            .await
+            .unwrap();
+    }
+    // the link answers again once a whole read of the children has failed
+    let heal = {
+        let (c, deaf, count) = (c.clone(), fake.deaf.clone(), fake.asked.clone());
+        tokio::spawn(async move {
+            while count.load(Ordering::SeqCst) == asked {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            wyrm_client::testkit::tokens_unanswered(&c, 0);
+            deaf.store(false, Ordering::SeqCst);
+        })
+    };
+    loop {
+        match next(&mut list, Duration::from_secs(15)).await {
+            ListEvent::Refreshed(kids) => {
+                assert!(kids.is_empty(), "the link names no children: {kids:?}");
+                break;
+            }
+            ListEvent::Added(_) => {}
+            e => panic!("the link's token was there all the time: {e:?}"),
+        }
+    }
+    assert!(list.dropped() > 0, "the list fell behind");
+    heal.await.unwrap();
 }
