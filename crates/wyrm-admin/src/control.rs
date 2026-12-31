@@ -806,6 +806,9 @@ pub struct Admin {
 mod asks;
 
 #[cfg(test)]
+mod refusals;
+
+#[cfg(test)]
 mod schema_snapshot;
 
 #[cfg(test)]

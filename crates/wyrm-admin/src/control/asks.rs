@@ -164,15 +164,15 @@ fn probe(version: &str, marks: &str) -> Vec<u8> {
     zip("probe", version, PackageKind::Wasm, json!({}), &marks)
 }
 
-fn map(pairs: &[(&str, Value)]) -> Value {
+pub(super) fn map(pairs: &[(&str, Value)]) -> Value {
     let own = |(k, v): &(&str, Value)| ((*k).to_owned(), v.clone());
     Value::Map(pairs.iter().map(own).collect())
 }
 
 /// A control plane before its responder starts: what is put here is here with nobody asked.
-struct Here {
-    ctl: Arc<Control>,
-    rebuilds: UnboundedReceiver<RebuildAsk>,
+pub(super) struct Here {
+    pub(super) ctl: Arc<Control>,
+    pub(super) rebuilds: UnboundedReceiver<RebuildAsk>,
 }
 
 impl Here {
@@ -181,7 +181,7 @@ impl Here {
         Self { ctl, rebuilds }
     }
 
-    fn package(&self, zip: &[u8]) -> PackageDef {
+    pub(super) fn package(&self, zip: &[u8]) -> PackageDef {
         let root = self.ctl.packages_root();
         let unpacked = packages::unpack(zip, &root, "zip", 1).unwrap();
         let def = unpacked.def.clone();
@@ -194,7 +194,7 @@ impl Here {
     }
 
     /// Link `id` on package `p`. It has `grants`, and of the host all that the package asks for.
-    fn link(&self, id: &str, p: &PackageDef, params: &Value, grants: Vec<LinkGrant>) {
+    pub(super) fn link(&self, id: &str, p: &PackageDef, params: &Value, grants: Vec<LinkGrant>) {
         let mode = p.kind.mode();
         let def = LinkDef {
             id: id.into(),
@@ -214,7 +214,7 @@ impl Here {
         self.ctl.apply(Op::Install(def)).unwrap();
     }
 
-    async fn start(self) -> Broker {
+    pub(super) async fn start(self) -> Broker {
         let start = AdminStart {
             ctl: self.ctl.clone(),
             embedded: Default::default(),
@@ -234,15 +234,15 @@ impl Here {
     }
 }
 
-struct Broker {
-    ctl: Arc<Control>,
-    h: TestHarness<Admin>,
+pub(super) struct Broker {
+    pub(super) ctl: Arc<Control>,
+    pub(super) h: TestHarness<Admin>,
     _rebuilds: UnboundedReceiver<RebuildAsk>,
 }
 
 impl Broker {
     /// The links and the packages.
-    fn state(&self) -> (BTreeMap<String, LinkDef>, BTreeMap<String, PackageDef>) {
+    pub(super) fn state(&self) -> (BTreeMap<String, LinkDef>, BTreeMap<String, PackageDef>) {
         let r = self.ctl.registry();
         (
             r.links.into_iter().collect(),
@@ -250,7 +250,7 @@ impl Broker {
         )
     }
 
-    async fn act(&self, path: &str, action: &str, args: Value) -> Result<Value, String> {
+    pub(super) async fn act(&self, path: &str, action: &str, args: Value) -> Result<Value, String> {
         let token = Some(self.h.ptok(Perm::Config));
         let r = self.h.invoke(path, action, args, token).await;
         let r = r.first().expect("an answer");
@@ -317,7 +317,7 @@ impl Broker {
         panic!("the check did not end")
     }
 
-    fn link_backup(&self, id: &str) -> Value {
+    pub(super) fn link_backup(&self, id: &str) -> Value {
         let file = self.ctl.cfg.data_dir.join("test.wyrm-link");
         self.ctl.link_backup_to(id, &file).unwrap();
         map(&[("file", Value::Bytes(std::fs::read(file).unwrap()))])
@@ -336,7 +336,7 @@ fn grant(path: &str, perm: Perm) -> LinkGrant {
 }
 
 /// The arguments of `links ▸ install_zip`: `zip` as link `id`, not accepted.
-fn as_link(id: &str, zip: Vec<u8>) -> Value {
+pub(super) fn as_link(id: &str, zip: Vec<u8>) -> Value {
     map(&[("name", id.into()), ("zip", Value::Bytes(zip))])
 }
 
