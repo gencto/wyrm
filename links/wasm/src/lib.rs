@@ -217,10 +217,17 @@ fn component_path(name: &str) -> Result<PathBuf, DriverError> {
         )));
     }
     let roots = ROOTS.read().unwrap_or_else(|p| p.into_inner());
+    let file = format!("{name}.wasm");
+    // a disk that does not tell `A` from `a` opens the file of another name
+    let has = |r: &PathBuf| {
+        let mut all = std::fs::read_dir(r).into_iter().flatten().flatten();
+        all.any(|e| e.file_name() == file.as_str())
+    };
     roots
         .iter()
-        .map(|r| r.join(format!("{name}.wasm")))
-        .find(|p| p.is_file())
+        .filter(|r| r.join(&file).is_file() && has(r))
+        .map(|r| r.join(&file))
+        .next()
         .ok_or_else(|| DriverError::Transport(format!("no component for package {name}")))
 }
 

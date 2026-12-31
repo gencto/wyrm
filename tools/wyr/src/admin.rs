@@ -38,11 +38,22 @@ pub enum AdminCmd {
         id: String,
         #[arg(long = "param")]
         params: Vec<String>,
+        /// Accept what a package asks for whose component the link runs with these params and did
+        /// not run before: without this it is shown and nothing changes.
+        #[arg(long)]
+        accept: bool,
     },
     /// Previous params of a link (and the current one).
     History { site: String, id: String },
     /// Run an earlier params revision again (as a new revision).
-    Rollback { site: String, id: String, rev: u64 },
+    Rollback {
+        site: String,
+        id: String,
+        rev: u64,
+        /// As with `update`.
+        #[arg(long)]
+        accept: bool,
+    },
     /// Store a link secret; the value is read from stdin (never argv, so it
     /// stays out of shell history). The link sees it on its next start.
     SetSecret {
@@ -218,7 +229,12 @@ pub async fn run(c: &WyrmClient, cmd: AdminCmd) -> Result<(), Error> {
             )
             .await
         }
-        AdminCmd::Update { site, id, params } => {
+        AdminCmd::Update {
+            site,
+            id,
+            params,
+            accept,
+        } => {
             let mut p = BTreeMap::new();
             for kv in &params {
                 let (k, v) = parse_param(kv)?;
@@ -226,6 +242,9 @@ pub async fn run(c: &WyrmClient, cmd: AdminCmd) -> Result<(), Error> {
             }
             let mut args = BTreeMap::new();
             args.insert("params".to_owned(), Value::Map(p));
+            if accept {
+                args.insert("accept".to_owned(), Value::Bool(true));
+            }
             invoke(c, &sys(&site, &format!("links/{id}")), "update", args).await
         }
         AdminCmd::History { site, id } => {
@@ -237,9 +256,17 @@ pub async fn run(c: &WyrmClient, cmd: AdminCmd) -> Result<(), Error> {
             )
             .await
         }
-        AdminCmd::Rollback { site, id, rev } => {
+        AdminCmd::Rollback {
+            site,
+            id,
+            rev,
+            accept,
+        } => {
             let mut args = BTreeMap::new();
             args.insert("rev".to_owned(), Value::UInt(rev));
+            if accept {
+                args.insert("accept".to_owned(), Value::Bool(true));
+            }
             invoke(c, &sys(&site, &format!("links/{id}")), "rollback", args).await
         }
         AdminCmd::Remove { site, id } => {

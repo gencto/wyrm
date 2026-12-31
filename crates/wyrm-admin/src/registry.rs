@@ -431,6 +431,24 @@ pub enum Op {
     /// The earlier params of the link go: `rollback {rev}` has none to go back to.
     #[n(44)]
     ForgetParams(#[n(0)] String),
+    /// [`Op::Update`] of a link that runs more packages with the new params, with what it gets
+    /// for them. All of it or nothing.
+    #[n(45)]
+    UpdateOnto {
+        #[n(0)]
+        id: String,
+        #[n(1)]
+        mode: Mode,
+        #[n(2)]
+        #[cbor(with = "minicbor::bytes")]
+        params: Vec<u8>,
+        /// All that it has of the host from now on; `None`: what it has.
+        #[n(3)]
+        host: Option<HostGrants>,
+        /// Beside those it has, one per path.
+        #[n(4)]
+        grants: Vec<LinkGrant>,
+    },
 }
 
 /// At most this many signing sites per upstream site, and keys per site.
@@ -976,6 +994,39 @@ impl Registry {
         // `clone_from` reuses the buffer: why `params` is a `&Vec`, not a slice
         def.params.clone_from(params);
         def.rev += 1;
+        Ok(())
+    }
+
+    /// `Op::RemovePeer`: the peer goes, and the keys it signs with.
+    fn remove_peer(&mut self, site: &str) -> Result<(), String> {
+        self.peers
+            .remove(site)
+            .ok_or_else(|| format!("no peer {site}"))?;
+        self.signers.remove(site);
+        self.config_signers.remove(site);
+        self.flow_config_signers.remove(site);
+        Ok(())
+    }
+
+    /// `Op::UpdateOnto`: `Op::Update`, and what the link gets with it.
+    fn update_link_onto(
+        &mut self,
+        id: &str,
+        mode: Mode,
+        params: &Vec<u8>,
+        (host, grants): (&Option<HostGrants>, &[LinkGrant]),
+    ) -> Result<(), String> {
+        for g in grants.iter().filter(|g| g.perm != wyrm_core::Perm::None) {
+            check_grant(&g.path, g.perm).map_err(|e| e.to_string())?;
+        }
+        // what would refuse the rest was checked above and is checked first here
+        self.update_link(id, mode, params)?;
+        if let Some(host) = host {
+            self.set_host_grants(id, host)?;
+        }
+        for g in grants {
+            self.set_link_grant(id, &g.path, g.perm.code())?;
+        }
         Ok(())
     }
 
@@ -1596,8 +1647,8 @@ impl wyrm_state::State for Registry {
     // 22: `stopped`; 23: `SetLinkPackage` (ADR 0083): an older build does not have the
     // package's driver name of such a link, so an update back restores its own registry;
     // 24: `LinkDef::host`, `PackageDef::{host, official}` (ADR 0085);
-    // 25: `ForgetParams`
-    const SCHEMA: u32 = 25;
+    // 25: `ForgetParams`; 26: `UpdateOnto`
+    const SCHEMA: u32 = 26;
     type Op = Op;
 
     fn apply(&mut self, op: &Op) -> Result<(), String> {
@@ -1684,6 +1735,13 @@ impl wyrm_state::State for Registry {
             } => self.set_link_package(id, package, *mode, token_hash, (host, params))?,
             Op::SetHostGrants { id, host } => self.set_host_grants(id, host)?,
             Op::ForgetParams(id) => self.forget_params(id),
+            Op::UpdateOnto {
+                id,
+                mode,
+                params,
+                host,
+                grants,
+            } => self.update_link_onto(id, *mode, params, (host, grants))?,
             Op::SetLinkStopped { id, stopped } => self.set_link_stopped(id, *stopped)?,
             Op::SetLogLevel { link, level } => self.set_log_level(link.as_deref(), *level)?,
             Op::PutPackage(def) => {
@@ -1695,14 +1753,7 @@ impl wyrm_state::State for Registry {
             Op::PutProfile { name, cbor } => self.put_profile(name, cbor)?,
             Op::RemoveProfile(name) => self.remove_profile(name)?,
             Op::AddPeer(def) => self.add_peer(def)?,
-            Op::RemovePeer(site) => {
-                self.peers
-                    .remove(site)
-                    .ok_or_else(|| format!("no peer {site}"))?;
-                self.signers.remove(site);
-                self.config_signers.remove(site);
-                self.flow_config_signers.remove(site);
-            }
+            Op::RemovePeer(site) => self.remove_peer(site)?,
             Op::IssueBroker(site) => self.issue_broker(site)?,
             Op::HoldBroker { site, seen } => self.hold_broker(site, *seen)?,
             Op::EnrollRequest {
@@ -1979,6 +2030,38 @@ mod tests {
         let now = r.links["l1"].clone();
         r.apply(&to).unwrap();
         assert_eq!(r.links["l1"], now);
+    }
+
+    /// A link gets new params and the rights for them, or stays as it is.
+    #[test]
+    fn a_link_changes_its_params_and_rights_at_once() {
+        let mut r = Registry::default();
+        r.apply(&Op::Install(def("l1", Mode::Embedded))).unwrap();
+        let before = r.links["l1"].clone();
+        let to = |id: &str, path: &str| {
+            let op = Op::UpdateOnto {
+                id: id.into(),
+                mode: Mode::Embedded,
+                params: vec![0xa1, 0x61, b'a', 1],
+                host: Some(HostGrants::default()),
+                grants: vec![
+                    LinkGrant::new("wy/{site}/downstream/plc", wyrm_core::Perm::Read),
+                    LinkGrant::new(path, wyrm_core::Perm::Read),
+                ],
+            };
+            // as it is read back from the log
+            minicbor::decode::<Op>(&minicbor::to_vec(&op).unwrap()).unwrap()
+        };
+        assert!(r.apply(&to("l1", "no such/~path")).is_err());
+        assert!(r.apply(&to("l2", "wy/{site}/downstream/x")).is_err());
+        assert_eq!(r.links["l1"], before);
+        assert!(!r.history.contains_key("l1"));
+        r.apply(&to("l1", "wy/{site}/downstream/x")).unwrap();
+        let now = &r.links["l1"];
+        assert_eq!((now.rev, now.grants.len()), (before.rev + 1, 2));
+        assert_eq!(now.params, [0xa1, 0x61, b'a', 1]);
+        assert_eq!(now.host, Some(HostGrants::default()));
+        assert_eq!(r.history["l1"], [(before.rev, before.params)]);
     }
 
     /// The mark of a stopped link needs a link and goes with it: a new link of the same id
