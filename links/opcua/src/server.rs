@@ -62,7 +62,7 @@ use tokio::time::Instant;
 use tracing::{debug, info, warn};
 use wyrm_core::Value;
 use wyrm_link_sdk::driver::params::field;
-use wyrm_link_sdk::driver::{Changed, DriverError, Outcome, PointId, Remote, Served};
+use wyrm_link_sdk::driver::{Changed, DriverError, Outcome, Outcomes, PointId, Remote, Served};
 use wyrm_link_sdk::LinkError;
 
 /// Bound on opening the server (the first open makes an RSA key, seconds
@@ -488,7 +488,7 @@ pub struct Serving {
     /// Device folders by device name.
     folders: HashMap<String, NodeId>,
     changed: Vec<Changed>,
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
     note: Option<String>,
     /// The server's certificate store (for the actions).
     store: Option<PathBuf>,
@@ -665,7 +665,7 @@ impl Serving {
             points: HashMap::new(),
             folders: HashMap::new(),
             changed: Vec::new(),
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
             note,
             store: Some(store),
             task: guard.0.take(),
@@ -678,7 +678,7 @@ impl Serving {
         self.note.clone()
     }
 
-    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
+    pub fn take_outcomes(&mut self) -> Outcomes {
         std::mem::take(&mut self.outcomes)
     }
 

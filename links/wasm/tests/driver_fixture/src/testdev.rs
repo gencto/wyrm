@@ -13,8 +13,8 @@ use wyrm_core::meta::{NodeMeta, ParamMeta, Writable};
 use wyrm_core::{ActionMeta, TypeCode, Value};
 use wyrm_driver_api::branch::Node;
 use wyrm_driver_api::{
-    branch, Arrival, Converted, Driver, DriverError, Level, LinkError, Outcome, ParamEnum, Params,
-    PointId, Target,
+    branch, Arrival, Converted, Driver, DriverError, Level, LinkError, Outcome, Outcomes,
+    ParamEnum, Params, PointId, Target,
 };
 
 #[derive(Debug, Clone, PartialEq, Params)]
@@ -208,7 +208,7 @@ pub struct Transport {
     ticks: Arc<AtomicU64>,
     task: Option<wyrm_link_io::JoinHandle<()>>,
     came: Option<wyrm_link_io::Instant>,
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
     held: f64,
 }
 
@@ -254,7 +254,7 @@ impl Driver for TestDev {
             task,
             came: (conn.came_ms > 0)
                 .then(|| wyrm_link_io::Instant::now() + Duration::from_millis(conn.came_ms.into())),
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
             held: 0.0,
         })
     }
@@ -333,7 +333,7 @@ impl Driver for TestDev {
         Duration::from_millis(conn.poll_ms.into())
     }
 
-    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+    fn take_outcomes(t: &mut Transport) -> Outcomes {
         std::mem::take(&mut t.outcomes)
     }
 

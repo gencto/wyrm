@@ -60,7 +60,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::Instant;
 use tracing::{debug, info};
 use wyrm_core::Value;
-use wyrm_link_sdk::driver::{Changed, DriverError, Outcome, PointId, Remote, Served};
+use wyrm_link_sdk::driver::{Changed, DriverError, Outcome, Outcomes, PointId, Remote, Served};
 
 /// Requests waiting for the owner task.
 const QUEUE: usize = 64;
@@ -134,7 +134,7 @@ pub struct Server {
     /// The device of each common address served (the first by name).
     cas: BTreeMap<u16, String>,
     changed: Vec<Changed>,
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
 }
 
 impl Drop for Server {
@@ -229,7 +229,7 @@ pub async fn open(cfg: Cfg) -> Result<Server, DriverError> {
         objects: BTreeMap::new(),
         cas: BTreeMap::new(),
         changed: Vec::new(),
-        outcomes: Vec::new(),
+        outcomes: Outcomes::default(),
     })
 }
 
@@ -496,7 +496,7 @@ impl Server {
         last
     }
 
-    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
+    pub fn take_outcomes(&mut self) -> Outcomes {
         std::mem::take(&mut self.outcomes)
     }
 
@@ -612,8 +612,10 @@ impl Server {
     }
 
     fn count(&mut self, what: Diag, n: usize) {
-        self.outcomes
-            .extend(std::iter::repeat_n(Outcome::count(what), n));
+        if n > 0 {
+            let n = u32::try_from(n).unwrap_or(u32::MAX);
+            self.outcomes.push(Outcome::count_n(what, n));
+        }
     }
 
     /// Spontaneous data for group `g`: to its started connection, else

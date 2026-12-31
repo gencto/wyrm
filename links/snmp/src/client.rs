@@ -16,7 +16,7 @@ use std::net::SocketAddr;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 use tracing::debug;
-use wyrm_driver_api::{DriverError, Outcome};
+use wyrm_driver_api::{DriverError, Outcome, Outcomes};
 use wyrm_link_io::{Instant, UdpSocket};
 use zeroize::Zeroizing;
 
@@ -235,7 +235,7 @@ pub struct Session {
     /// Reconnect at the next request (after Reset Engine Clock: the
     /// framework reads the status note only when a connection opens).
     reopen: bool,
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
     buf: Vec<u8>,
 }
 
@@ -311,7 +311,7 @@ impl Session {
             stale: false,
             clock_refused: false,
             reopen: false,
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
             buf: vec![0u8; msg::MAX_MESSAGE + 64],
         };
         if matches!(s.sec, Security::V3(_)) {
@@ -363,7 +363,7 @@ impl Session {
         true
     }
 
-    pub fn take_outcomes(&mut self) -> Vec<Outcome> {
+    pub fn take_outcomes(&mut self) -> Outcomes {
         std::mem::take(&mut self.outcomes)
     }
 
@@ -499,7 +499,13 @@ impl Session {
     /// `Ok(None)` = no reply in time.
     async fn wait(&mut self, ids: &[i32], sent: Instant) -> Result<Option<Pdu>, Fail> {
         let deadline = sent + self.timeout;
+        let mut dropped = false;
         loop {
+            // `timeout_at` reads no clock while a datagram is ready at once
+            if dropped && Instant::now() >= deadline {
+                return Ok(None);
+            }
+            dropped = true;
             let n = match wyrm_link_io::timeout_at(deadline, self.sock.recv(&mut self.buf)).await {
                 Err(_) => return Ok(None),
                 Ok(Err(e)) => return Err(Fail::Error(io_err(&e))),
@@ -800,7 +806,13 @@ impl Session {
                 return Err(io_err(&e));
             }
             let deadline = sent + self.timeout;
+            let mut dropped = false;
             let found = loop {
+                // as in `wait`
+                if dropped && Instant::now() >= deadline {
+                    break None;
+                }
+                dropped = true;
                 let n =
                     match wyrm_link_io::timeout_at(deadline, self.sock.recv(&mut self.buf)).await {
                         Err(_) => break None,
@@ -1012,7 +1024,7 @@ mod tests {
             stale: false,
             clock_refused: false,
             reopen: false,
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
             buf: Vec::new(),
         }
     }

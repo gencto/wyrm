@@ -116,6 +116,7 @@ both_forms! {
     a_binding_is_confirmed_before_use,
     an_unsolicited_i_am_does_not_move_a_binding,
     a_flood_of_broadcasts_does_not_hold_a_request,
+    the_bookkeeping_of_dropped_replies_is_bounded,
 }
 
 /// The entries of `net` that the link of `tree` needs: every address in it (loopback needs an
@@ -1146,7 +1147,9 @@ async fn list_objects_whole_and_index_by_index<F: Form>() {
 
 async fn read_property_action_and_error_texts<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
-    let h = start::<F>(tree(addr, &[], &[], map(&[]))).await;
+    // one ping, which connects the device: the next would take the Reject that is for the action
+    let one_ping = [("ping_s", Value::Float(3600.0))];
+    let h = start::<F>(tree(addr, &[], &one_ping, map(&[]))).await;
     wait("connected", || {
         state(&h, "c1/d1").as_deref() == Some("connected")
     })
@@ -1582,6 +1585,7 @@ impl Drop for Flood {
 /// On a busy segment the next datagram is always there. The time of a request and of a Who-Is ends
 /// all the same: the device fails alone, and the port stays open.
 async fn a_flood_of_broadcasts_does_not_hold_a_request<F: Form>() {
+    let _alone = FLOODS.lock().await;
     use wyrm_link_bacnet::codec;
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -1624,6 +1628,100 @@ async fn a_flood_of_broadcasts_does_not_hold_a_request<F: Form>() {
     dev.lock().unwrap().silent = false;
     wait("good again", || qual(&h, "temp") == Some(Quality::Good)).await;
     h.stop().await;
+}
+
+/// Held by a test whose simulator sends without end: such tests take turns, because each keeps
+/// several cores busy.
+static FLOODS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The number in the diagnostics leaf `name` of the connection.
+fn count<L: Link>(h: &TestHarness<L>, name: &str) -> u64 {
+    match h.ctx().last(&format!("c1/{name}")).map(|s| s.v) {
+        Some(Value::UInt(n)) => n,
+        _ => 0,
+    }
+}
+
+/// The diagnostics have the timeout and, in `name`, dropped messages. How many there were is for
+/// the speed of the machine to say, so no number is judged.
+async fn drops_are_counted<L: Link>(h: &TestHarness<L>, name: &str) {
+    let t0 = std::time::Instant::now();
+    while count(h, "timeouts") == 0 || count(h, name) == 0 {
+        assert!(
+            t0.elapsed() < Duration::from_secs(15),
+            "{} timeouts, {} {name}",
+            count(h, "timeouts"),
+            count(h, name)
+        );
+        // the leaves are published when they are read
+        h.meta("c1").await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Dropped replies are counted, not kept, for a timeout of seconds: the port stays open, and the
+/// diagnostics have them.
+async fn the_bookkeeping_of_dropped_replies_is_bounded<F: Form>() {
+    let _alone = FLOODS.lock().await;
+    let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
+    let h = start::<F>(tree(
+        addr,
+        &[("apdu_timeout_ms", Value::UInt(3000))],
+        &[("max_apdu", Value::UInt(480))],
+        map(&[("temp", pt("analog_input", 1, &[]))]),
+    ))
+    .await;
+    wait("good", || qual(&h, "temp") == Some(Quality::Good)).await;
+    dev.lock().unwrap().flood = true;
+    let mut left = false;
+    wait("a request timed out", || {
+        left |= state(&h, "c1").as_deref() != Some("connected");
+        qual(&h, "temp").is_some_and(|q| q != Quality::Good)
+    })
+    .await;
+    dev.lock().unwrap().flood = false;
+    wait("good again", || {
+        left |= state(&h, "c1").as_deref() != Some("connected");
+        qual(&h, "temp") == Some(Quality::Good)
+    })
+    .await;
+    assert!(!left, "the port stays open");
+    drops_are_counted(&h, "late_replies").await;
+    h.stop().await;
+}
+
+/// What one operation tells of the replies it dropped is one entry, however many they were.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operation_tells_few_outcomes() {
+    let _alone = FLOODS.lock().await;
+    use wyrm_driver_api::{Driver, DriverError, Outcome, Params};
+    use wyrm_link_bacnet::BacnetDriver;
+    let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
+    let conn = Params::from_value(&map(&[
+        ("bind_host", "127.0.0.1".into()),
+        ("bind_port", Value::UInt(0)),
+        ("broadcast", Value::Str(addr.to_string())),
+        ("apdu_timeout_ms", Value::UInt(2000)),
+        ("apdu_retries", Value::UInt(0)),
+    ]))
+    .unwrap();
+    let mut t = BacnetDriver::open(&conn).await.unwrap();
+    BacnetDriver::take_outcomes(&mut t);
+    dev.lock().unwrap().flood = true;
+    let d1 = Params::from_value(&map(&[
+        ("instance", Value::UInt(DEV.into())),
+        ("max_apdu", Value::UInt(480)),
+        ("address", Value::Str(addr.to_string())),
+    ]))
+    .unwrap();
+    let r = BacnetDriver::ping(&mut t, &d1).await;
+    assert!(matches!(r, Err(DriverError::Device(_))), "{r:?}");
+    let all: Vec<Outcome> = BacnetDriver::take_outcomes(&mut t).into_iter().collect();
+    let [Outcome::Count(_, dropped), Outcome::Timeout] = all[..] else {
+        panic!("{} outcomes", all.len());
+    };
+    // two in one entry; how many more is for the speed of the machine to say
+    assert!(dropped >= 2, "{dropped}");
 }
 
 /// Who-Is to a broadcast address, as on a real subnet. Only the loopback of Linux has one.

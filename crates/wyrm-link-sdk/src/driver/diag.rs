@@ -11,7 +11,7 @@
 //! starts empty whenever the connection (re)starts; a device's on its own
 //! `restart` and `start`. A reconnect after a failure keeps the counts.
 
-use super::Outcome;
+use super::{Outcome, Outcomes};
 use crate::ctx::LinkCtx;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -87,11 +87,12 @@ pub(crate) struct Stats {
 }
 
 impl Stats {
-    fn bump(&mut self, i: usize) {
+    fn bump(&mut self, i: usize, n: u32) {
         if self.counts.len() <= i {
             self.counts.resize(i + 1, 0);
         }
-        self.counts[i] += 1;
+        // `n` is what a component says
+        self.counts[i] = self.counts[i].saturating_add(n.into());
     }
 
     fn rtt(&mut self, d: Duration) {
@@ -107,24 +108,24 @@ impl Stats {
     fn apply(&mut self, o: Outcome, extra: &[&str]) {
         match o {
             Outcome::Reply(d) => {
-                self.bump(Count::Requests.slot());
+                self.bump(Count::Requests.slot(), 1);
                 self.rtt(d);
             }
             Outcome::Exception(d) => {
-                self.bump(Count::Requests.slot());
-                self.bump(Count::Exceptions.slot());
+                self.bump(Count::Requests.slot(), 1);
+                self.bump(Count::Exceptions.slot(), 1);
                 self.rtt(d);
             }
             Outcome::Timeout => {
-                self.bump(Count::Requests.slot());
-                self.bump(Count::Timeouts.slot());
+                self.bump(Count::Requests.slot(), 1);
+                self.bump(Count::Timeouts.slot(), 1);
             }
             Outcome::Error => {
-                self.bump(Count::Requests.slot());
-                self.bump(Count::Errors.slot());
+                self.bump(Count::Requests.slot(), 1);
+                self.bump(Count::Errors.slot(), 1);
             }
-            Outcome::Count(c) => match c.slot_in(extra) {
-                Some(i) => self.bump(Count::ALL.len() + i),
+            Outcome::Count(c, n) => match c.slot_in(extra) {
+                Some(i) => self.bump(Count::ALL.len() + i, n),
                 None => tracing::debug!("unknown diagnostics counter {}", c.name()),
             },
         }
@@ -158,18 +159,25 @@ fn lock(b: &SharedBook) -> std::sync::MutexGuard<'_, Book> {
 }
 
 /// Count `outcomes` for the connection and, when given, the device.
-pub(crate) fn record(book: &SharedBook, dev: Option<&str>, outcomes: &[Outcome], extra: Extra) {
+pub(crate) fn record(book: &SharedBook, dev: Option<&str>, outcomes: &Outcomes, extra: Extra) {
     if outcomes.is_empty() {
         return;
     }
+    if outcomes.lost() > 0 {
+        tracing::debug!(
+            device = dev,
+            "{} requests are not in the diagnostics: too many between two operations",
+            outcomes.lost()
+        );
+    }
     let mut b = lock(book);
-    for o in outcomes {
-        b.conn.apply(*o, extra);
+    for o in outcomes.iter() {
+        b.conn.apply(o, extra);
     }
     if let Some(d) = dev {
         let s = b.devs.entry(d.to_owned()).or_default();
-        for o in outcomes {
-            s.apply(*o, extra);
+        for o in outcomes.iter() {
+            s.apply(o, extra);
         }
     }
 }
@@ -309,6 +317,8 @@ mod tests {
             s.apply(o, Mine::NAMES);
         }
         assert_eq!(s.counts, vec![5, 1, 1, 1, 1]);
+        s.apply(Outcome::count_n(Mine::Reopens, 41), Mine::NAMES);
+        assert_eq!(s.counts[4], 42);
         assert_eq!(s.last_rtt_ms, Some(30.0));
         // 10 → 10 + 0.1·10 = 11 → 11 + 0.1·19 = 12.9
         assert!((s.avg_rtt_ms.unwrap() - 12.9).abs() < 1e-9);

@@ -70,7 +70,7 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_driver_api::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_driver_api::{
-    branch, Args, Counters, Driver, DriverError, FolderImport, Level, LinkError, Outcome,
+    branch, Args, Counters, Driver, DriverError, FolderImport, Level, LinkError, Outcomes,
     ParamEnum, Params, PointId, Target,
 };
 
@@ -1932,7 +1932,7 @@ impl Driver for EnipDriver {
         (dev.p.republish_s > 0.0).then(|| Duration::from_secs_f64(dev.p.republish_s))
     }
 
-    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+    fn take_outcomes(t: &mut Transport) -> Outcomes {
         t.s.take_outcomes()
     }
 

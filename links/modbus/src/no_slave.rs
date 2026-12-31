@@ -5,7 +5,7 @@
 
 use crate::{Conn, Point, PROCESS_PACKAGE};
 use wyrm_core::Value;
-use wyrm_driver_api::{Changed, DriverError, Outcome, Remote, Served};
+use wyrm_driver_api::{Changed, DriverError, Outcomes, Remote, Served};
 use wyrm_link_io::Instant;
 
 /// A running slave. Nothing is one here.
@@ -26,7 +26,7 @@ impl Slave {
         match *self {}
     }
 
-    pub(crate) fn take_outcomes(&mut self) -> Vec<Outcome> {
+    pub(crate) fn take_outcomes(&mut self) -> Outcomes {
         match *self {}
     }
 

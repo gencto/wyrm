@@ -19,7 +19,7 @@ use wyrm_core::meta::{ActionResult, ParamMeta, Writable};
 use wyrm_core::status::StatusCode;
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::{
-    Counters, Driver, DriverError, Framework, Level, Outcome, PointId, Target, Tree,
+    Counters, Driver, DriverError, Framework, Level, Outcome, Outcomes, PointId, Target, Tree,
 };
 use wyrm_link_sdk::{LinkError, Params, TestHarness};
 
@@ -66,7 +66,7 @@ struct Transport {
     poll: Duration,
     /// Requests sent so far.
     n: u64,
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
 }
 
 impl Transport {
@@ -108,7 +108,7 @@ impl Driver for Diag {
     const DIAGNOSTICS: bool = true;
     const DIAG_EXTRA: Counters = Counters::of::<Extra>();
 
-    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+    fn take_outcomes(t: &mut Transport) -> Outcomes {
         std::mem::take(&mut t.outcomes)
     }
 
@@ -119,7 +119,7 @@ impl Driver for Diag {
             seen,
             poll: MS(conn.poll_ms.into()),
             n: 0,
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
         })
     }
 
@@ -146,7 +146,8 @@ impl Driver for Diag {
             _ => Outcome::Error,
         };
         t.n += 1;
-        t.outcomes.extend([o, Outcome::count(Extra::Retries)]);
+        t.outcomes.push(o);
+        t.outcomes.push(Outcome::count(Extra::Retries));
         t.leave("poll".into());
         plan.iter()
             .map(|id| (id.clone(), Ok(Value::Float(1.0))))

@@ -623,8 +623,9 @@ pub enum WireOutcome {
     Timeout,
     #[n(3)]
     Error,
+    /// The counter, and how many events when it is not one.
     #[n(4)]
-    Count(#[n(0)] u32),
+    Count(#[n(0)] u32, #[n(1)] Option<u32>),
 }
 
 impl WireOutcome {
@@ -635,7 +636,10 @@ impl WireOutcome {
             Outcome::Exception(d) => Self::Exception(micros(d)),
             Outcome::Timeout => Self::Timeout,
             Outcome::Error => Self::Error,
-            Outcome::Count(c) => Self::Count(u32::try_from(c.slot_in(extra)?).ok()?),
+            Outcome::Count(c, n) => {
+                let slot = u32::try_from(c.slot_in(extra)?).ok()?;
+                Self::Count(slot, (n != 1).then_some(n))
+            }
         })
     }
 
@@ -646,7 +650,10 @@ impl WireOutcome {
             Self::Exception(us) => Outcome::Exception(Duration::from_micros(us)),
             Self::Timeout => Outcome::Timeout,
             Self::Error => Outcome::Error,
-            Self::Count(n) => Outcome::Count(crate::Counter::at(extra, usize::try_from(n).ok()?)?),
+            Self::Count(slot, n) => {
+                let counter = crate::Counter::at(extra, usize::try_from(slot).ok()?)?;
+                Outcome::Count(counter, n.unwrap_or(1))
+            }
         })
     }
 }
@@ -822,6 +829,34 @@ mod tests {
         assert_eq!(decode::<T>("test", &encode(&v), MAX_REPLY).unwrap(), v);
     }
 
+    /// A side without the number reads the counter of one with it, and the other way round.
+    #[test]
+    fn an_outcome_without_a_number_is_one_event() {
+        const EXTRA: &[&str] = &["a", "b"];
+        #[derive(Debug, PartialEq, Encode, Decode)]
+        #[cbor(context_bound = "Charge")]
+        enum Old {
+            #[n(4)]
+            Count(#[n(0)] u32),
+        }
+        let old = encode(&Old::Count(1));
+        for n in [None, Some(9)] {
+            let new = encode(&WireOutcome::Count(1, n));
+            assert_eq!(
+                decode::<Old>("test", &new, MAX_REPLY).unwrap(),
+                Old::Count(1)
+            );
+        }
+        let o = decode::<WireOutcome>("test", &old, MAX_REPLY).unwrap();
+        let read = o.read(EXTRA).unwrap();
+        assert!(matches!(read, Outcome::Count(c, 1) if c.name() == "b"));
+        assert_eq!(WireOutcome::of(read, EXTRA), Some(o));
+        let many = WireOutcome::Count(0, Some(70_000));
+        let read = many.read(EXTRA).unwrap();
+        assert!(matches!(read, Outcome::Count(c, 70_000) if c.name() == "a"));
+        assert_eq!(WireOutcome::of(read, EXTRA), Some(many));
+    }
+
     #[test]
     fn what_is_written_is_read() {
         let reading = |value, at_us| Reading {
@@ -840,7 +875,8 @@ mod tests {
             outcomes: vec![
                 WireOutcome::Reply(5),
                 WireOutcome::Timeout,
-                WireOutcome::Count(1),
+                WireOutcome::Count(1, None),
+                WireOutcome::Count(1, Some(u32::MAX)),
             ],
             came: vec![Came {
                 name: "d".into(),

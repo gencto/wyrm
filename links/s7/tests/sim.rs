@@ -967,8 +967,7 @@ async fn a_plc_that_never_stops_sending_is_a_timeout<F: Form>() {
 }
 
 /// Dropped replies are counted, not kept, for a timeout of seconds: the connection stays, the
-/// diagnostics have each timeout and a bounded number of late replies for it, and
-/// `connection_info` has them all.
+/// diagnostics have the timeout and every late reply, as `connection_info` has.
 async fn the_bookkeeping_of_dropped_replies_is_bounded<F: Form>() {
     let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().db(1, 1000)[1] = 5;
@@ -1001,23 +1000,46 @@ async fn the_bookkeeping_of_dropped_replies_is_bounded<F: Form>() {
         Some(Value::UInt(n)) => n,
         _ => 0,
     };
-    // the leaves are published every 10 s, one after another
     let t0 = std::time::Instant::now();
-    while (count("timeouts") == 0 || count("late_replies") == 0)
-        && t0.elapsed() < Duration::from_secs(15)
-    {
+    while count("timeouts") == 0 || count("late_replies") != *all {
+        assert!(
+            t0.elapsed() < Duration::from_secs(15),
+            "{} late replies of {all} in the diagnostics, {} timeouts",
+            count("late_replies"),
+            count("timeouts")
+        );
+        // the leaves are published when they are read
+        h.meta("c1").await;
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let (timeouts, late) = (count("timeouts"), count("late_replies"));
-    assert!(timeouts > 0, "the timeout is counted beside {late} replies");
-    let most = u64::from(wyrm_link_s7::client::MAX_LATE_COUNTED);
-    // the request that was on its way when the PLC stopped may add its own
-    assert!(
-        (1..=most * (timeouts + 1)).contains(&late),
-        "{late} late replies of {all} in the diagnostics, {timeouts} timeouts"
-    );
-    assert!(*all > most, "{all} in all");
+    assert!(*all > 0, "nothing was dropped");
     h.stop().await;
+}
+
+/// What one operation tells of the replies it dropped is one entry, however many they were.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operation_tells_few_outcomes() {
+    use wyrm_driver_api::{Driver, DriverError, Outcome, Params};
+    use wyrm_link_s7::S7Driver;
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    let conn = Params::from_value(&map(&[
+        ("host", "127.0.0.1".into()),
+        ("port", Value::UInt(addr.port().into())),
+        ("timeout_ms", Value::UInt(2000)),
+    ]))
+    .unwrap();
+    let mut t = S7Driver::open(&conn).await.unwrap();
+    S7Driver::take_outcomes(&mut t);
+    dev.lock().unwrap().flood = Some(sim::Flood::Late);
+    let d1 = Params::from_value(&map(&[])).unwrap();
+    let r = S7Driver::ping(&mut t, &d1).await;
+    assert!(matches!(r, Err(DriverError::Device(_))), "{r:?}");
+    let all: Vec<Outcome> = S7Driver::take_outcomes(&mut t).into_iter().collect();
+    let [Outcome::Count(_, dropped), Outcome::Timeout] = all[..] else {
+        panic!("{} outcomes", all.len());
+    };
+    // two in one entry; how many more is for the speed of the machine to say
+    assert!(dropped >= 2, "{dropped}");
 }
 
 /// The PLC goes away: the connection fails with an `error` leaf, its

@@ -47,7 +47,7 @@ use wyrm_core::meta::{ActionResult, ParamMeta, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_link_sdk::driver::params::{field, Kind, ParamSpec};
 use wyrm_link_sdk::driver::{
-    Changed, Driver, DriverError, Framework, Level, Outcome, Params, PointId, Remote, Served,
+    Changed, Driver, DriverError, Framework, Level, Outcomes, Params, PointId, Remote, Served,
     Target, Tree,
 };
 use wyrm_link_sdk::{Args, Caller, Link, LinkCtx, LinkError, ReplySink, Secret};
@@ -1042,7 +1042,7 @@ impl Driver for OpcuaDriver {
 
     const DIAGNOSTICS: bool = true;
 
-    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+    fn take_outcomes(t: &mut Transport) -> Outcomes {
         match t {
             Transport::Client(c) => c.take_outcomes(),
             Transport::Server(s) => s.take_outcomes(),

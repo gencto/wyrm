@@ -63,8 +63,8 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_driver_api::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_driver_api::{
-    Args, Counters, Driver, DriverError, Level, LinkError, Outcome, ParamEnum, Params, PointId,
-    Target,
+    Args, Counters, Driver, DriverError, Level, LinkError, Outcome, Outcomes, ParamEnum, Params,
+    PointId, Target,
 };
 use wyrm_link_io::{Instant, UdpSocket};
 
@@ -1292,7 +1292,7 @@ pub struct Transport {
     /// When the foreign-device registration is renewed.
     reregister_at: Option<Instant>,
     devs: HashMap<DevKey, DevState>,
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
     buf: Vec<u8>,
 }
 
@@ -1393,7 +1393,7 @@ impl Transport {
             bbmd,
             reregister_at: None,
             devs: HashMap::new(),
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
             buf: vec![0; 2048],
         };
         if t.bbmd.is_some() {
@@ -2717,7 +2717,7 @@ impl Driver for BacnetDriver {
     const DIAGNOSTICS: bool = true;
     const DIAG_EXTRA: Counters = Counters::of::<Diag>();
 
-    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+    fn take_outcomes(t: &mut Transport) -> Outcomes {
         std::mem::take(&mut t.outcomes)
     }
 }
@@ -3424,8 +3424,10 @@ mod tests {
             .await;
         answer.await.unwrap();
         assert!(matches!(r, Err(DriverError::Device(_))), "{r:?}");
-        let late = t.outcomes.iter().filter(|o| o.counts(Diag::Late)).count();
-        assert_eq!(late, 2);
+        let late = BacnetDriver::take_outcomes(&mut t)
+            .into_iter()
+            .find(|o| o.counts(Diag::Late));
+        assert!(matches!(late, Some(Outcome::Count(_, 2))), "{late:?}");
     }
 
     #[test]

@@ -19,7 +19,7 @@ pub use wyrm_driver_api::params::{ParamEnum, ParamSpec, Params};
 pub use wyrm_driver_api::{branch, params};
 pub use wyrm_driver_api::{
     Arrival, Changed, Converted, Counter, Counters, Driver, DriverError, FolderImport, Later,
-    Level, Outcome, PointId, Reading, Remote, ReportKey, Served, Target,
+    Level, Outcome, Outcomes, PointId, Reading, Remote, ReportKey, Served, Target,
 };
 
 use std::time::Duration;

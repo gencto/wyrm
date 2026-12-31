@@ -56,7 +56,7 @@ use tokio_modbus::{ExceptionCode, Request, Response, SlaveRequest};
 use tracing::{debug, info};
 use wyrm_core::Value;
 use wyrm_link_api::serial::serial_path_ok;
-use wyrm_link_sdk::driver::{Changed, DriverError, Outcome, PointId, Remote, Served};
+use wyrm_link_sdk::driver::{Changed, DriverError, Outcome, Outcomes, PointId, Remote, Served};
 
 /// Master requests waiting for the owner task.
 const QUEUE: usize = 64;
@@ -298,7 +298,7 @@ pub struct Slave {
     /// The device of each unit served (the first by name).
     units: BTreeMap<u8, String>,
     changed: Vec<Changed>,
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
 }
 
 impl Drop for Slave {
@@ -505,7 +505,7 @@ impl Slave {
             cover: HashMap::new(),
             units: BTreeMap::new(),
             changed: Vec::new(),
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
         }
     }
 
@@ -543,7 +543,7 @@ impl Slave {
         last
     }
 
-    pub(crate) fn take_outcomes(&mut self) -> Vec<Outcome> {
+    pub(crate) fn take_outcomes(&mut self) -> Outcomes {
         std::mem::take(&mut self.outcomes)
     }
 
@@ -1325,6 +1325,9 @@ mod pty_tests {
         assert_eq!(answer.try_recv(), Ok(Ok(None)), "no reply");
         let out = s.take_outcomes();
         assert_eq!(out.len(), 1, "{out:?}");
-        assert!(matches!(out[0], Outcome::Reply(_)), "{out:?}");
+        assert!(
+            matches!(out.iter().next(), Some(Outcome::Reply(_))),
+            "{out:?}"
+        );
     }
 }

@@ -91,7 +91,7 @@ use wyrm_driver_api::params::{field, normalize, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_driver_api::{
     Args, Changed, Converted, Counters, Driver, DriverError, FolderImport, Level, LinkError,
-    LinkResult, Outcome, ParamEnum, Params, PointId, Remote, Served, Target,
+    LinkResult, Outcome, Outcomes, ParamEnum, Params, PointId, Remote, Served, Target,
 };
 use wyrm_link_io::Instant;
 
@@ -643,7 +643,7 @@ pub struct Master {
     /// Reopens after an unanswered request (also counted in `outcomes`).
     reopens: u64,
     /// Outcomes of the requests since the framework last took them.
-    outcomes: Vec<Outcome>,
+    outcomes: Outcomes,
     /// Units that answered FC22 with `IllegalFunction`.
     no_fc22: HashSet<u8>,
 }
@@ -1538,7 +1538,7 @@ impl Driver for ModbusDriver {
             unanswered: false,
             window_end: None,
             reopens: 0,
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
             no_fc22: HashSet::new(),
         }))
     }
@@ -1901,7 +1901,7 @@ impl Driver for ModbusDriver {
     /// Folders below a device, as DSA's (ruling 10).
     const FOLDERS: bool = true;
 
-    fn take_outcomes(t: &mut Transport) -> Vec<Outcome> {
+    fn take_outcomes(t: &mut Transport) -> Outcomes {
         match t {
             Transport::Master(m) => std::mem::take(&mut m.outcomes),
             Transport::Slave(s) => s.take_outcomes(),

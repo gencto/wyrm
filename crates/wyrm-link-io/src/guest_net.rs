@@ -126,6 +126,16 @@ impl UdpSocket {
             if same(from, peer) {
                 return Ok(n);
             }
+            // a `timeout` around this looks at the clock only when it has to wait
+            let mut waited = false;
+            poll_fn(|cx| match std::mem::replace(&mut waited, true) {
+                true => Poll::Ready(()),
+                false => {
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                }
+            })
+            .await;
         }
     }
 
@@ -178,6 +188,8 @@ mod tests {
         static NET: RefCell<VecDeque<(u64, SocketAddr, Vec<u8>)>> = RefCell::default();
         static CLOSED: Cell<u32> = const { Cell::new(0) };
         static ASKED_MS: Cell<u32> = const { Cell::new(0) };
+        /// A datagram of a stranger is there at once, whenever one is asked for.
+        static CROWD: Cell<bool> = const { Cell::new(false) };
         static CAST: Cell<bool> = const { Cell::new(false) };
     }
 
@@ -216,6 +228,11 @@ mod tests {
             Ok(())
         }
         fn recv(&self, _: u32, _: u32) -> Result<Option<(SocketAddr, Vec<u8>)>> {
+            if CROWD.get() {
+                NOW.set(NOW.get() + 100);
+                assert!(NOW.get() < 1_000_000, "the timeout does not come");
+                return Ok(Some(("10.0.0.2:161".parse().unwrap(), vec![2])));
+            }
             Ok(NET.with_borrow_mut(|n| {
                 let due = n.front().is_some_and(|d| d.0 <= NOW.get());
                 due.then(|| n.pop_front()).flatten().map(|d| (d.1, d.2))
@@ -265,6 +282,26 @@ mod tests {
         assert!(got.unwrap().is_ok());
         assert_eq!(CLOSED.get(), 5);
         assert_eq!(NOW.get(), 8000);
+    }
+
+    /// The timeout of a `recv` comes also while the datagrams of others never stop.
+    #[test]
+    fn strangers_do_not_hold_a_receive() {
+        install(&Fake);
+        install_udp(&Fake);
+        CROWD.set(true);
+        let got = run(
+            async {
+                let s = UdpSocket::bind("0.0.0.0:0".parse().unwrap()).await?;
+                s.connect("10.0.0.1:161".parse().unwrap()).await?;
+                let mut buf = [0; 4];
+                let late = crate::guest::timeout(Duration::from_millis(5), s.recv(&mut buf)).await;
+                Ok::<_, Error>(late.is_err())
+            },
+            LONG,
+        );
+        assert!(got.unwrap().unwrap());
+        assert!(NOW.get() < 6000, "{}", NOW.get());
     }
 
     #[test]

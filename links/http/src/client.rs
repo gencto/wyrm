@@ -20,7 +20,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 use tracing::debug;
 use wyrm_core::weburl::{HttpUrl, SchemeCase, UrlError};
-use wyrm_link_sdk::driver::Outcome;
+use wyrm_link_sdk::driver::{Outcome, Outcomes};
 use wyrm_net::dial::{dial, Dial, Reach};
 use wyrm_net::http::{self, BodyError, Conn};
 use wyrm_net::tls::ClientConfig;
@@ -235,7 +235,7 @@ pub struct Client {
     /// A request went out and its reply was not fully read.
     dirty: bool,
     next_slot: Option<Instant>,
-    pub outcomes: Vec<Outcome>,
+    pub outcomes: Outcomes,
 }
 
 async fn connect(prep: &Prepared) -> Result<Conn<Full<Bytes>>, String> {
@@ -277,7 +277,7 @@ impl Client {
             live: Some(live),
             dirty: false,
             next_slot: None,
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
         })
     }
 
@@ -762,7 +762,7 @@ mod tests {
             live: None,
             dirty: false,
             next_slot: None,
-            outcomes: Vec::new(),
+            outcomes: Outcomes::default(),
         }
     }
 

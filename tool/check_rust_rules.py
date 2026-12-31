@@ -7,7 +7,7 @@ check fails on a count above and on a count below its baseline, so a fixed
 hit cannot be spent again by the next change. Two kinds of rules:
 
 * D1, who may depend on whom (ADR 0082): never baselined;
-* patterns C1..C14 and the counted exceptions A1..A6, read from the source
+* patterns C1..C15 and the counted exceptions A1..A6, read from the source
   (non-test code: `tests/`, `benches/`, `examples/` and `#[cfg(test)]` items
   are left out);
 * clippy lints that are too costly to deny at once, counted from one
@@ -1001,6 +1001,17 @@ def c14(s: Source) -> list[int]:
     return s.hits("C14", [m.start() for m in DROPPED_CAUSE.finditer(s.masked)])
 
 
+HAND_MADE_OUTCOMES = re.compile(r"\bVec(?:Deque)?\s*<\s*(?:\w+\s*::\s*)*Outcome\s*>")
+
+
+def c15(s: Source) -> list[int]:
+    """A driver keeps its outcomes in `Outcomes`, which a peer cannot make grow; a list of its
+    own has an entry for each message that the driver drops."""
+    if not s.path.startswith("links/"):
+        return []
+    return s.hits("C15", [m.start() for m in HAND_MADE_OUTCOMES.finditer(s.masked)])
+
+
 # Calls into a library that draws randomness from the OS by itself, not through
 # `wyrm_core::rand` (rule 10). None of them can be handed our source: each is named, with
 # why, and every call is counted, so a new one shows in review. The second list is what
@@ -1428,6 +1439,7 @@ PATTERNS = {
     "C12-admin-arg-read": c12,
     "C13-helper-body": c13,
     "C14-dropped-cause": c14,
+    "C15-hand-made-outcomes": c15,
     "A1-allow": a1,
     "A2-short-reason": a2,
     "A3-scratch-discard": a3,
@@ -1891,6 +1903,10 @@ PROBES = [
     ("C13", "x.rs", "fn d(b: &[u8]) -> String { hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b)) }", 1),
     ("C13", "x.rs", "fn d(b: &[u8]) -> [u8; 32] { wyrm_core::hex::sha256(b) }\ntype M = hmac::Hmac<Sha256>;", 0),
     ("C13", "x.rs", "fn k<D: Digest>(p: &[u8]) -> Vec<u8> { localize::<Sha256>(p); D::digest(p).to_vec() }", 0),
+    # C15: a list of outcomes of its own in a driver
+    ("C15", "links/x/src/client.rs", "struct S { outcomes: Vec<Outcome>, more: VecDeque<driver::Outcome> }", 2),
+    ("C15", "links/x/src/client.rs", "struct S { outcomes: Outcomes }\nfn f() -> Vec<WireOutcome> { vec![] }", 0),
+    ("C15", "crates/wyrm-link-portable/src/runtime.rs", "struct S { all: Vec<Outcome> }", 0),
     # C14: an error made `None` and then another error drops its cause
     ("C14", "x.rs", "fn f(v: &Value) -> R<u64> { v.to_int().ok().ok_or_else(|| bad(\"id\")) }", 1),
     ("C14", "x.rs", "fn f(n: u64) -> R<u8> { Ok(u8::try_from(n).ok().ok_or(E::Full)?) }", 1),

@@ -66,7 +66,7 @@ use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
 use wyrm_driver_api::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
 use wyrm_driver_api::{
-    Args, Counters, Driver, DriverError, Level, LinkError, Outcome, ParamEnum, Params, PointId,
+    Args, Counters, Driver, DriverError, Level, LinkError, Outcomes, ParamEnum, Params, PointId,
     Target,
 };
 
@@ -951,7 +951,7 @@ impl Driver for S7Driver {
     /// Folders below a device, as the other framework drivers.
     const FOLDERS: bool = true;
 
-    fn take_outcomes(c: &mut Client) -> Vec<Outcome> {
+    fn take_outcomes(c: &mut Client) -> Outcomes {
         c.take_outcomes()
     }
 }

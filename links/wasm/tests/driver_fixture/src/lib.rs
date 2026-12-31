@@ -174,7 +174,7 @@ mod raw {
             Ok(encode(&Reply {
                 result: Readings(vec![read("../../sys/evil"), read("ghost"), read("n"), m]),
                 cut: false,
-                outcomes: vec![WireOutcome::Count(4_000_000_000); MAX_OUTCOMES],
+                outcomes: vec![WireOutcome::Count(4_000_000_000, None); MAX_OUTCOMES],
                 came: Vec::new(),
                 note: None,
                 tasks: true,

@@ -2024,6 +2024,17 @@ wasm32-unknown-unknown`. Stop the broker and run `./modbus_forms-aarch64 --compo
 needs no adapter and no device. The whole run takes about an hour; `--runs 1` takes a third of it, and `--only
 <word>` a part of the cases (`cpu/`, `cpu-watched/`, `action/`, `memory/`, `start/`, `tcp`, `Bd`).
 
+### What a driver counts
+
+A transport keeps its outcomes in `Outcomes` of `wyrm-driver-api`, for both forms: the events of one counter are one entry with a
+number (`u32`, saturating), a request has an entry of its own, 65 536 at most. A cap in the framework would come too late: the list
+grows inside the driver, before `take_outcomes` is called.
+
+The number crosses the boundary in `WireOutcome::Count` as a second, optional field; without it the outcome is one event. The world
+`wyrm:driver@0.1.0` is in no release yet and its WIT does not change. A component built before the number loads on a broker with it,
+and each entry counts as one. A component built with the number loads on a broker without it, which counts each entry as one event.
+A component tells 4096 outcomes for each operation, the counters first.
+
 ## Compiled-code cache as built
 
 A start of the broker does not compile a component that it compiled before. The code is in

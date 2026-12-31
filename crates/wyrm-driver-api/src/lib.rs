@@ -10,10 +10,12 @@ extern crate self as wyrm_driver_api;
 
 pub mod branch;
 pub mod error;
+mod outcomes;
 pub mod params;
 pub mod wire;
 
 pub use error::{LinkError, Result as LinkResult};
+pub use outcomes::Outcomes;
 pub use params::{ParamEnum, ParamSpec, Params};
 /// `#[derive(Params)]` and `#[derive(ParamEnum)]` for a driver that names this crate and not the
 /// SDK (a portable one).
@@ -93,37 +95,54 @@ pub enum Outcome {
     Timeout,
     /// An I/O or protocol error (neither a timeout nor an exception).
     Error,
-    /// A driver event counted in one of [`Driver::DIAG_EXTRA`] (not a
-    /// request): [`Outcome::count`].
-    Count(Counter),
+    /// So many driver events counted in one of [`Driver::DIAG_EXTRA`] (not
+    /// requests): [`Outcome::count`].
+    Count(Counter, u32),
 }
 
 impl Outcome {
     /// One event of the driver's own counter `counter`, a name of the set
     /// its [`Driver::DIAG_EXTRA`] declares.
     pub fn count<E: Named>(counter: E) -> Self {
-        Outcome::Count(Counter {
-            set: E::NAMES,
-            slot: counter.index(),
-        })
+        Self::count_n(counter, 1)
     }
 
-    /// Whether this is one event of the driver's own counter `counter`.
+    /// `n` events of the counter `counter`.
+    pub fn count_n<E: Named>(counter: E, n: u32) -> Self {
+        Outcome::Count(Counter::of(counter), n)
+    }
+
+    /// Whether these are events of the driver's own counter `counter`.
     pub fn counts<E: Named>(&self, counter: E) -> bool {
-        *self == Outcome::count(counter)
+        matches!(self, Outcome::Count(c, _) if *c == Counter::of(counter))
     }
 }
 
 /// One of a driver's own diagnostics counters, made from a name of its set
 /// by [`Outcome::count`] and by nothing else: the set and the name's place
 /// in it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Eq)]
 pub struct Counter {
     set: &'static [&'static str],
     slot: usize,
 }
 
+/// The names are read last: [`Outcomes`] compares the counters of each outcome, and those of one
+/// driver are of one set.
+impl PartialEq for Counter {
+    fn eq(&self, other: &Self) -> bool {
+        self.slot == other.slot && (std::ptr::eq(self.set, other.set) || self.set == other.set)
+    }
+}
+
 impl Counter {
+    fn of<E: Named>(counter: E) -> Self {
+        Self {
+            set: E::NAMES,
+            slot: counter.index(),
+        }
+    }
+
     /// The counter's leaf name.
     pub fn name(self) -> &'static str {
         self.set.get(self.slot).copied().unwrap_or_default()
@@ -552,9 +571,10 @@ pub trait Driver: Sized + Send + Sync + 'static {
 
     /// The outcomes of the requests sent since the last call (drained). The
     /// framework calls it after every ping, poll, write and action and
-    /// counts them for that device and its connection.
-    fn take_outcomes(_t: &mut Self::Transport) -> Vec<Outcome> {
-        Vec::new()
+    /// counts them for that device and its connection. A transport keeps
+    /// them in [`Outcomes`], which stays small whatever a peer sends.
+    fn take_outcomes(_t: &mut Self::Transport) -> Outcomes {
+        Outcomes::default()
     }
 
     /// Server kinds (ruling 15, ADR 0024): a connection of this kind serves
