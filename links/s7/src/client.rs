@@ -222,32 +222,25 @@ impl Client {
         }
     }
 
-    /// The next whole S7 PDU (COTP DT fragments together; cancel-safe).
-    async fn read_pdu(&mut self) -> Result<Vec<u8>, DriverError> {
-        loop {
-            let frame = self.read_frame().await?;
-            match proto::cotp(&frame).map_err(protocol)? {
-                Cotp::Dt { last, data } => {
-                    if self.frag.len() + data.len() > MAX_PDU_BYTES {
-                        return Err(DriverError::Transport("S7 PDU too long".into()));
-                    }
-                    self.frag.extend_from_slice(data);
-                    if last {
-                        return Ok(std::mem::take(&mut self.frag));
-                    }
+    /// The next COTP DT fragment, and with the last one the whole S7 PDU (cancel-safe). It takes
+    /// one frame: the caller looks at its deadline between two.
+    async fn read_part(&mut self) -> Result<Option<Vec<u8>>, DriverError> {
+        let frame = self.read_frame().await?;
+        match proto::cotp(&frame).map_err(protocol)? {
+            Cotp::Dt { last, data } => {
+                if self.frag.len() + data.len() > MAX_PDU_BYTES {
+                    return Err(DriverError::Transport("S7 PDU too long".into()));
                 }
-                Cotp::Dr { reason } => {
-                    return Err(DriverError::Transport(format!(
-                        "the PLC closed the connection (COTP disconnect, reason 0x{})",
-                        wyrm_core::hex::encode_upper([reason])
-                    )))
-                }
-                other => {
-                    return Err(DriverError::Transport(format!(
-                        "unexpected COTP TPDU {other:?}"
-                    )))
-                }
+                self.frag.extend_from_slice(data);
+                Ok(last.then(|| std::mem::take(&mut self.frag)))
             }
+            Cotp::Dr { reason } => Err(DriverError::Transport(format!(
+                "the PLC closed the connection (COTP disconnect, reason 0x{})",
+                wyrm_core::hex::encode_upper([reason])
+            ))),
+            other => Err(DriverError::Transport(format!(
+                "unexpected COTP TPDU {other:?}"
+            ))),
         }
     }
 
@@ -268,20 +261,30 @@ impl Client {
         }
         let sent = Instant::now();
         let deadline = sent + self.timeout;
+        let mut again = false;
         loop {
-            let pdu = match timeout_at(deadline, self.read_pdu()).await {
-                Err(_) => {
+            // `timeout_at` reads no clock while a frame is ready, so a PLC that never stops
+            // sending would hold this loop
+            let part = if again && Instant::now() >= deadline {
+                None
+            } else {
+                timeout_at(deadline, self.read_part()).await.ok()
+            };
+            again = true;
+            let pdu = match part {
+                None => {
                     self.outcomes.push(Outcome::Timeout);
                     return Err(DriverError::Device(format!(
                         "no reply within {} ms",
                         self.timeout.as_millis()
                     )));
                 }
-                Ok(Err(e)) => {
+                Some(Err(e)) => {
                     self.outcomes.push(Outcome::Error);
                     return Err(e);
                 }
-                Ok(Ok(p)) => p,
+                Some(Ok(None)) => continue,
+                Some(Ok(Some(p))) => p,
             };
             let got = match proto::s7_reply(&pdu) {
                 Ok(reply) => reply.pdu_ref,

@@ -1540,10 +1540,17 @@ between the two.
   the table above.
 - The simulator suite runs in both forms from one body, and no scenario differs. It uses loopback, which an entry of `net`
   opens; `the_entered_host_is_what_the_component_may_dial` runs without one.
+- **A defect that was fixed: a PLC that never stops sending.** A request waits for its reply, drops late replies to
+  earlier requests, and puts fragments together. `timeout_at` reads no clock while a read is ready, so late replies or
+  empty fragments without end could hold that loop. In the component they did: it ran until the host cut the call, and the connection was
+  opened again. Natively the same requests ended in time in the test, but only because tokio comes to its timer when a
+  read finds nothing or uses up the budget of the task; nothing in the driver made sure of it. The loop checks its own deadline
+  now after each frame, in both forms, and the request ends as with a silent PLC
+  (`a_plc_that_never_stops_sending_is_a_timeout`; without the check the component fails it).
 
 **What was measured.** `links/s7/examples/s7_forms.rs`, as `snmp_forms`: the simulator is a process that is not
 counted. A case is links × connections × devices × points of a device, each polled every second. The points of a device merge into one
-read, but in the case "apart", where no two stand in one item. Binaries of commit 08043438, medians of three
+read, but in the case "apart", where no two stand in one item. Binaries of commit 08043438, from before the check of the deadline; medians of three
 runs. The Mac is an M4 Max on which other builds ran at the same time.
 
 CPU, ms per second:

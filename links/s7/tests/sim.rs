@@ -105,6 +105,7 @@ both_forms! {
     a_silent_plc_goes_stale_then_bad,
     a_lost_plc_fails_the_connection_and_reconnects,
     a_late_reply_is_dropped,
+    a_plc_that_never_stops_sending_is_a_timeout,
     ping_and_commissioning_actions,
     rack_slot_and_type_make_the_tsap,
     add_point_validates_the_address,
@@ -925,6 +926,39 @@ async fn a_silent_plc_goes_stale_then_bad<F: Form>() {
     );
     assert_eq!(val(&h, "v"), Some(Value::UInt(5)), "the last value is kept");
     h.stop().await;
+}
+
+/// The PLC answers a job with replies to an earlier one, or with empty fragments, without end: a
+/// frame is always ready, and the request still ends at its own time, as with a silent PLC. The
+/// connection is not opened again.
+async fn a_plc_that_never_stops_sending_is_a_timeout<F: Form>() {
+    for flood in [sim::Flood::Late, sim::Flood::Empty] {
+        let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+        dev.lock().unwrap().db(1, 1000)[1] = 5;
+        let points = map(&[("v", pt("DB1.DBW0", &[]))]);
+        let h = start::<F>(addr.port(), tree(addr.port(), &[], &[], points)).await;
+        wait("good", || q(&h, "v") == Some(Quality::Good)).await;
+        let connections = dev.lock().unwrap().connections;
+        dev.lock().unwrap().flood = Some(flood);
+        wait(&format!("{flood:?}: bad"), || {
+            q(&h, "v") == Some(Quality::Bad)
+        })
+        .await;
+        // long enough for a host that cuts the call to open the connection again
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(
+            dev.lock().unwrap().connections,
+            connections,
+            "{flood:?}: the requests ended by their own timeout"
+        );
+        assert_eq!(val(&h, "v"), Some(Value::UInt(5)), "the last value is kept");
+        dev.lock().unwrap().flood = None;
+        wait(&format!("{flood:?}: good again"), || {
+            q(&h, "v") == Some(Quality::Good)
+        })
+        .await;
+        h.stop().await;
+    }
 }
 
 /// The PLC goes away: the connection fails with an `error` leaf, its

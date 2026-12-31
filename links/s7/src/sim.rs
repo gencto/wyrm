@@ -63,6 +63,8 @@ pub struct Plc {
     pub max_items: usize,
     /// Do not answer anything.
     pub silent: bool,
+    /// Answer a job with this, without end, and never with its reply.
+    pub flood: Option<Flood>,
     /// Delay before every reply.
     pub latency: Duration,
     /// Answer the next job that much later (once).
@@ -89,6 +91,15 @@ pub struct Plc {
     pub agreed_pdu: u16,
 }
 
+/// What a PLC that never stops sending sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flood {
+    /// Replies to an earlier job.
+    Late,
+    /// Fragments with no data, none of them the last.
+    Empty,
+}
+
 pub const LOG_MAX: usize = 10_000;
 
 impl Default for Plc {
@@ -103,6 +114,7 @@ impl Default for Plc {
             pdu_size: 480,
             max_items: 20,
             silent: false,
+            flood: None,
             latency: Duration::ZERO,
             delay_once: None,
             delay_at: None,
@@ -322,6 +334,28 @@ async fn serve(mut s: TcpStream, dev: Device) {
         let Some(frame) = dt(&reply) else {
             return;
         };
+        let flood = plc(&dev).flood;
+        if let Some(flood) = flood {
+            let one = match flood {
+                Flood::Late => {
+                    let mut late = reply;
+                    late[4] ^= 0x80;
+                    dt(&late)
+                }
+                Flood::Empty => tpkt(&[2, 0xF0, 0]),
+            };
+            let Some(one) = one else {
+                return;
+            };
+            // many at a time: the reader must never find the socket empty
+            let many = one.repeat(256 * 1024 / one.len());
+            while plc(&dev).flood.is_some() {
+                if s.write_all(&many).await.is_err() {
+                    return;
+                }
+            }
+            continue;
+        }
         if s.write_all(&frame).await.is_err() {
             return;
         }
