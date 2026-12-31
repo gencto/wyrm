@@ -1450,9 +1450,11 @@ impl Transport {
 
     /// The next frame before `deadline` (`None` = the deadline passed).
     /// Nothing is remembered here: an I-Am counts only for the Who-Is that
-    /// waits for it ([`Transport::collect_i_am`]).
+    /// waits for it ([`Transport::collect_i_am`]). The callers drop what they do not wait for and
+    /// ask again, so the clock is read each time: `timeout_at` takes a datagram that is there
+    /// also after its deadline, and on a busy segment there is always one.
     async fn recv_until(&mut self, deadline: Instant) -> Result<Option<Incoming>, DriverError> {
-        loop {
+        while Instant::now() < deadline {
             let r = wyrm_link_io::timeout_at(deadline, self.sock.recv_from(&mut self.buf)).await;
             let (n, from) = match r {
                 Err(_) => return Ok(None),
@@ -1462,6 +1464,7 @@ impl Transport {
             };
             return Ok(Some(incoming(&self.buf[..n], from, self.bbmd)));
         }
+        Ok(None)
     }
 
     async fn send(&mut self, frame: &[u8], to: SocketAddrV4) -> Result<(), DriverError> {
@@ -3345,6 +3348,23 @@ mod tests {
     async fn the_socket_of_a_port_sends_broadcasts() {
         let at = SocketAddr::from(([127, 0, 0, 1], 0));
         assert!(bind_port(at).await.unwrap().broadcast().unwrap());
+    }
+
+    /// A datagram that is there does not go before the end of the wait: on a busy segment there
+    /// is always one, and the loops that drop what they do not wait for would never end.
+    #[tokio::test]
+    async fn a_waiting_datagram_does_not_move_the_deadline() {
+        let raw = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let conn = test_conn(0, raw.local_addr().unwrap());
+        let mut t = Transport::open(&conn).await.unwrap();
+        let me = t.sock.local_addr().unwrap();
+        for _ in 0..2 {
+            raw.send_to(b"stray", me).await.unwrap();
+        }
+        t.sock.readable().await.unwrap();
+        let later = Instant::now() + Duration::from_secs(5);
+        assert!(t.recv_until(later).await.unwrap().is_some());
+        assert!(t.recv_until(Instant::now()).await.unwrap().is_none());
     }
 
     /// A flood of I-Ams (any instance can be forged) is bounded: answers

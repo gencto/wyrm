@@ -1553,10 +1553,11 @@ A new link still gets the process form (`prefer: process`).
 | The address of a device. Section 5 says that one typed into a device is a grant too | It is none. The person adds `udp:<network>:47808` to the link's `net`, and a device with an address says in `error` which entry lacks. One without an address says that it did not answer Who-Is, because the host drops the answer: `udp_dropped` of the link shows it | Marks are for params of a connection only, since step 3. Devices found by Who-Is need the entry of the network in any case (rule 6), so a link has one rule and not two |
 | A link without a `udp:broadcast` entry | In the component the port opens and sends to single addresses. In the process form a refusal stays the error `enable broadcast` | A BBMD and devices with an address need no broadcast. Who-Is to `255.255.255.255` then fails with the text of the host |
 | The first invoke id to a device | A random one, in both forms | The table of ids is empty in each new instance, so after an edit or a trap. A process has the same gap when it restarts |
+| The end of a wait on a busy segment | The driver reads the clock before each receive, in both forms | `timeout_at` takes a datagram that is there also after its deadline. The driver drops what it does not wait for (an I-Am during a request, a late reply, another sender) and receives again. With broadcasts that never stop, a request of the component never ended |
 
 **What breaks:** nothing that is installed. `bacnet-wasm` needs a broker of this version (`wasm_min_broker`).
 
-**Tests.** `links/bacnet/tests/sim.rs` runs its 22 scenarios in both forms. Two are new: a component keeps to its
+**Tests.** `links/bacnet/tests/sim.rs` runs its 23 scenarios in both forms. New are: a flood of broadcasts does not hold a request; a component keeps to its
 `net` list, and Who-Is to a broadcast address in both forms (Linux only: the loopback of macOS has none). A test of `wyr` pins what the shipped package asks for. The e2e
 `a_bacnet_link_goes_from_process_to_component_and_back` moves a link with `use_package` and back. **Not
 tested:** a real device, and a real subnet with broadcast I-Ams.

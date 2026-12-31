@@ -115,6 +115,7 @@ both_forms! {
     two_answers_for_one_device_are_refused,
     a_binding_is_confirmed_before_use,
     an_unsolicited_i_am_does_not_move_a_binding,
+    a_flood_of_broadcasts_does_not_hold_a_request,
 }
 
 /// The entries of `net` that the link of `tree` needs: every address in it (loopback needs an
@@ -1550,6 +1551,79 @@ fn error<L: Link>(h: &TestHarness<L>, base: &str) -> Option<String> {
         Value::Str(s) => Some(s),
         _ => None,
     }
+}
+
+/// Datagrams to `to` without a pause, from threads of their own, until it is dropped.
+struct Flood(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Flood {
+    fn of(frame: Vec<u8>, to: SocketAddr) -> Self {
+        let on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        for _ in 0..4 {
+            let (on, frame) = (on.clone(), frame.clone());
+            let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            std::thread::spawn(move || {
+                while on.load(std::sync::atomic::Ordering::Relaxed) {
+                    // a full buffer of the receiver is what it is for
+                    let _ = s.send_to(&frame, to);
+                }
+            });
+        }
+        Self(on)
+    }
+}
+
+impl Drop for Flood {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// On a busy segment the next datagram is always there. The time of a request and of a Who-Is ends
+/// all the same: the device fails alone, and the port stays open.
+async fn a_flood_of_broadcasts_does_not_hold_a_request<F: Form>() {
+    use wyrm_link_bacnet::codec;
+    let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
+    let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let me = free.local_addr().unwrap();
+    drop(free);
+    let h = start::<F>(tree(
+        addr,
+        &[("bind_port", Value::UInt(me.port().into()))],
+        &[("max_apdu", Value::UInt(480))],
+        map(&[("temp", pt("analog_input", 1, &[]))]),
+    ))
+    .await;
+    wait("good", || qual(&h, "temp") == Some(Quality::Good)).await;
+    dev.lock().unwrap().silent = true;
+    let mut npdu = Vec::new();
+    codec::npdu_header(&mut npdu, None, false);
+    npdu.extend(codec::i_am(&codec::IAm {
+        device: ObjectId::new(ObjectId::DEVICE, 77),
+        max_apdu: 1476,
+        segmentation: 3,
+        vendor_id: 7,
+    }));
+    let i_am = codec::bvlc_wrap(codec::bvlc::ORIGINAL_BROADCAST, &npdu).unwrap();
+    let flood = Flood::of(i_am, me);
+    let mut left = false;
+    wait("the device failed", || {
+        left |= state(&h, "c1").as_deref() != Some("connected");
+        state(&h, "c1/d1").as_deref() == Some("failed")
+    })
+    .await;
+    let asked = std::time::Instant::now();
+    let args = map(&[("wait_ms", Value::UInt(300))]);
+    let (st, _, msg) = act(&h, "c1", "who_is", args, Perm::Config).await;
+    let took = asked.elapsed();
+    assert_eq!(st, Some(Status::Ok), "{msg}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    left |= state(&h, "c1").as_deref() != Some("connected");
+    assert!(!left, "the port stays open");
+    drop(flood);
+    dev.lock().unwrap().silent = false;
+    wait("good again", || qual(&h, "temp") == Some(Quality::Good)).await;
+    h.stop().await;
 }
 
 /// Who-Is to a broadcast address, as on a real subnet. Only the loopback of Linux has one.
