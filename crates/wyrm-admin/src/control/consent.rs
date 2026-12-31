@@ -261,6 +261,23 @@ pub(super) struct LinkRights {
     pub grants: Vec<LinkGrant>,
 }
 
+impl LinkRights {
+    /// These and `more`: of two grants on one path the higher.
+    pub fn and(mut self, more: Self) -> Self {
+        for g in more.grants {
+            match self.grants.iter_mut().find(|had| had.path == g.path) {
+                Some(had) if had.perm >= g.perm => {}
+                Some(had) => *had = g,
+                None => self.grants.push(g),
+            }
+        }
+        Self {
+            host: self.host.with(&more.host),
+            grants: self.grants,
+        }
+    }
+}
+
 impl Accepted {
     /// With this answer a new link gets `rights`, which are in the asks of `of`: its own, or those
     /// of the package it runs.

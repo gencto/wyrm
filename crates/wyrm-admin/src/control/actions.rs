@@ -134,6 +134,12 @@ pub(super) struct Start {
 #[derive(Args)]
 pub(super) struct UpdateParams {
     pub params: BTreeMap<String, Value>,
+    #[param(
+        display = "Accept requested rights",
+        desc = "The link gets what each package asks for whose component it runs with these params and did not run before",
+        absent = false
+    )]
+    pub accept: bool,
 }
 
 /// `links/<id> ▸ rollback`.
@@ -141,6 +147,12 @@ pub(super) struct UpdateParams {
 pub(super) struct Rollback {
     #[param(display = "Revision")]
     pub rev: u32,
+    #[param(
+        display = "Accept requested rights",
+        desc = "As with Update",
+        absent = false
+    )]
+    pub accept: bool,
 }
 
 /// `links/<id> ▸ use_package`.

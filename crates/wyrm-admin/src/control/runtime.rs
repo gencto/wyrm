@@ -133,6 +133,11 @@ pub fn check_config_links(
     Ok(())
 }
 
+/// [`Control::component_store`] of the broker with this `data_dir`.
+pub fn component_store(data_dir: &Path) -> PathBuf {
+    data_dir.join("packages").join(".wasm")
+}
+
 pub struct AdminStart {
     pub(super) ctl: Arc<Control>,
     pub(super) embedded: Running,
@@ -246,7 +251,7 @@ impl Control {
     /// The components of `wasm` packages, `<package>.wasm`, as the `wasm`
     /// driver reads them (ADR 0012).
     pub fn component_store(&self) -> PathBuf {
-        self.packages_root().join(".wasm")
+        component_store(&self.cfg.data_dir)
     }
 
     /// Put a `wasm` package's entry into the component store, in one rename.
