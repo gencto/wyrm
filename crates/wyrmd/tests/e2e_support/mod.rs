@@ -75,7 +75,27 @@ pub fn free_port() -> u16 {
     panic!("no free port in {FIRST}..{}", FIRST + COUNT);
 }
 
+/// An empty place for the test that calls: `name` belongs to the first test of this process that
+/// takes it, also after that test has ended. Two tests with one name would delete each other's
+/// files, and only when they run at the same time; so the second one fails here, always. A test
+/// may take its own name again. The test is the name of its thread, so call this in the body of
+/// the test and not in a task of it (one test thread for all, `--test-threads=1`, has no clash).
 pub fn temp_dir(name: &str) -> PathBuf {
+    static TAKEN: std::sync::Mutex<BTreeMap<String, String>> =
+        std::sync::Mutex::new(BTreeMap::new());
+    let me = std::thread::current().name().unwrap_or("?").to_owned();
+    let owner = {
+        // the panic of a refused test poisons nothing: it comes after the lock
+        let mut taken = TAKEN.lock().unwrap();
+        taken
+            .entry(name.to_owned())
+            .or_insert_with(|| me.clone())
+            .clone()
+    };
+    assert!(
+        owner == me,
+        "the directory {name:?} is of the test {owner}: {me} needs another name"
+    );
     let d = std::env::temp_dir().join(format!("wyrmd-e2e-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d

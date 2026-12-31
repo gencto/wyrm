@@ -3204,6 +3204,20 @@ async fn the_s7_link_goes_from_process_to_component_and_back() {
     env.stop().await;
 }
 
+/// Two tests with one directory fail with both their names, and a test may take its own again.
+#[test]
+fn a_directory_belongs_to_one_test() {
+    let as_test = |test: &str| {
+        let t = std::thread::Builder::new().name(test.into());
+        t.spawn(|| temp_dir("one-owner")).unwrap().join()
+    };
+    let first = as_test("one").unwrap();
+    assert_eq!(as_test("one").unwrap(), first);
+    let refused = as_test("two").unwrap_err();
+    let said = refused.downcast_ref::<String>().unwrap();
+    assert!(said.contains("of the test one: two needs"), "{said}");
+}
+
 /// ADR 0086: an update that changes nothing but the default of an address asks.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_update_with_other_default_addresses_asks() {
