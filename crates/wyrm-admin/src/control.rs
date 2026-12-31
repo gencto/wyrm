@@ -98,6 +98,7 @@ use host_grants::{PackageSource, Trust};
 use install::*;
 pub use isolated::{check_isolation, Checked};
 use links::*;
+pub use params_reach::components_in;
 use params_reach::ParamsReach;
 pub use peers::*;
 use profiles::*;
@@ -121,6 +122,11 @@ pub trait EmbeddedHost: Send + Sync + 'static {
     fn drivers(&self) -> Vec<&'static str>;
     /// Build the driver config from params without starting it.
     fn validate(&self, driver: &str, params: &Value) -> Result<(), LinkError>;
+    /// Each component that `params` name is one that `driver` runs. Asked when a person makes a
+    /// link or edits it. A stored link starts all the same: what does not run there fails alone.
+    fn components_fit(&self, _driver: &str, _params: &Value) -> Result<(), LinkError> {
+        Ok(())
+    }
     fn start(
         &self,
         session: Session,
@@ -720,12 +726,14 @@ impl Control {
     /// [`Self::apply`] and, when `op` is stored, `then`, before any other change.
     fn apply_then(&self, op: Op, then: impl FnOnce()) -> Result<(), StateError> {
         #[cfg(test)]
-        if self.refuses.load(std::sync::atomic::Ordering::SeqCst) && matches!(op, Op::PutPackage(_))
+        if self.refuses.load(std::sync::atomic::Ordering::SeqCst)
+            && matches!(op, Op::PutPackage(_) | Op::UpdateOnto { .. })
         {
             return Err(StateError::Rejected("refused by the test".into()));
         }
         #[cfg(test)]
         if let Op::Update { id, .. }
+        | Op::UpdateOnto { id, .. }
         | Op::SetLinkGrant { id, .. }
         | Op::SetHostGrants { id, .. }
         | Op::SetLinkPackage { id, .. }

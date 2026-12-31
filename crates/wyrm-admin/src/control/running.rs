@@ -861,7 +861,7 @@ mod tests {
         let narrow = || Value::Map([("net".to_owned(), "udp:10.0.0.1:161".into())].into());
         let edit = b.admin();
         // one that is let through waits for the link to stop
-        let edit = edit.update_params("z", narrow(), "t", AuditOp::Update);
+        let edit = edit.update_params("z", narrow(), false, "t", AuditOp::Update);
         let e = tokio::time::timeout(Duration::from_secs(5), edit).await;
         assert_eq!(e.expect("refused").unwrap_err().status, Status::Busy);
         for package in ["snmp", "snmp-wasm"] {
@@ -901,7 +901,7 @@ mod tests {
         b.until("it runs", |b| b.up() == 1).await;
         let admin = b.admin();
         let to = |net: &str| Value::Map([("net".to_owned(), net.into())].into());
-        let edit = || Box::pin(admin.update_params("z", to("mine"), "t", AuditOp::Update));
+        let edit = || Box::pin(admin.update_params("z", to("mine"), false, "t", AuditOp::Update));
         let has = || decode_params(&b.ctl.registry().links["z"].params);
 
         let mut meanwhile = edit();
@@ -943,7 +943,7 @@ mod tests {
         let admin = b.admin();
         let to = Value::Map([("n".to_owned(), Value::UInt(2))].into());
         admin
-            .update_params("far", to, "t", AuditOp::Update)
+            .update_params("far", to, false, "t", AuditOp::Update)
             .await
             .unwrap();
         assert_eq!(written(), under("far"));
@@ -957,16 +957,55 @@ mod tests {
         }
         assert_eq!(written(), under("far"));
 
-        // `snmp-wasm` is what a link on `snmp` would move onto, were it the driver's package
-        let z = b.ctl.registry().links["z"].clone();
-        assert!(b.ctl.move_link(&z, "snmp-wasm").unwrap());
-        assert_eq!(written(), under("z"));
-        let held = b.ctl.claim_link("z").unwrap();
-        let z = b.ctl.registry().links["z"].clone();
-        let e = b.ctl.move_link(&z, "snmp-wasm").unwrap_err();
+        // a link on a driver that this build does not have, onto the package of it
+        b.ctl.apply(Op::Install(def("s", "slow", 1))).unwrap();
+        written();
+        let s = b.ctl.registry().links["s"].clone();
+        for held in ["the package", "the link"] {
+            let (package, link) = match held {
+                "the package" => (Some(b.ctl.claim_package("snmp-wasm").unwrap()), None),
+                _ => (None, Some(b.ctl.claim_link("s").unwrap())),
+            };
+            let e = b.ctl.move_link(&s, "snmp-wasm").unwrap_err();
+            assert_eq!(e.status, Status::Busy, "{held}");
+            assert!(written().is_empty(), "{held}");
+            drop((package, link));
+        }
+        assert!(b.ctl.move_link(&s, "snmp-wasm").unwrap());
+        assert_eq!(written(), under("s"));
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
+    /// The log level of a link that runs in the broker changes also while the update of its package
+    /// is checked; that of a process, which starts again for it, does not.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_log_level_during_the_check_of_an_update() {
+        let (b, _asks) = two_forms("level-checked", "pkg:snmp-wasm", "").await;
+        b.gate.go.add_permits(5);
+        b.until("it runs", |b| b.up() == 1).await;
+        let mut far = def("far", "pkg:snmp", 1);
+        far.mode = Mode::Process;
+        far.token_hash = "h".into();
+        b.ctl.apply(Op::Install(far)).unwrap();
+        let admin = b.admin();
+        let level = |id: &'static str| admin.set_link_log_level(id, Some(LogLevel::Debug), "t");
+        let has = |id: &str| b.ctl.registry().links[id].log_level;
+        let package = b.ctl.claim_package("snmp-wasm").unwrap();
+        assert_eq!(level("z").await.unwrap_err().status, Status::Busy);
+        assert_eq!(has("z"), None);
+        package.checking();
+        level("z").await.unwrap();
+        assert_eq!(has("z"), Some(LogLevel::Debug));
+        // a right waits for the end of the check
+        let path = "wy/{site}/downstream/x";
+        let e = admin.grant("z", path, Perm::Read, "t").await.unwrap_err();
         assert_eq!(e.status, Status::Busy);
-        assert!(written().is_empty());
-        drop(held);
+        let process = b.ctl.claim_package("snmp").unwrap();
+        process.checking();
+        assert_eq!(level("far").await.unwrap_err().status, Status::Busy);
+        assert_eq!(has("far"), None);
+        drop((package, process));
         b.at.stop().await;
         b.session.close().await.unwrap();
     }

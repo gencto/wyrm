@@ -994,6 +994,54 @@ fn a_pkg_app_runs_its_own_package() {
     assert!(app_component("echo", Value::Map(m)).is_err());
 }
 
+/// A component on a driver that does not run it is refused before the link is made or changed.
+#[test]
+fn a_component_fits_its_driver() {
+    let world = |name: &str| match name {
+        "app" => Some(ComponentWorld::App),
+        "framework" => Some(ComponentWorld::FrameworkDriver),
+        "point" => Some(ComponentWorld::Point),
+        "tcp" => Some(ComponentWorld::Driver),
+        _ => None,
+    };
+    let map = |k: &str, v: Value| Value::Map([(k.to_owned(), v)].into());
+    let own = |name: &str| map("component", name.into());
+    let conn = |name: &str| map("connections", map("a", own(name)));
+    for (driver, params, why) in [
+        ("app", own("app"), None),
+        ("driver", own("framework"), None),
+        ("wasm", conn("point"), None),
+        ("wasm", conn("tcp"), None),
+        ("wasm", conn("none"), None),
+        ("pkg:point", conn("tcp"), None),
+        ("pkg:framework", conn("app"), None),
+        ("wasm", conn("app"), Some("app does not run on driver wasm")),
+        (
+            "wasm",
+            conn("framework"),
+            Some("make a link on pkg:framework"),
+        ),
+        (
+            "app",
+            own("point"),
+            Some("point does not run on driver app"),
+        ),
+        (
+            "driver",
+            own("app"),
+            Some("app does not run on driver driver"),
+        ),
+        ("pkg:point", own("point"), Some("runs in a connection")),
+    ] {
+        let r = components_fit(driver, &params, &world);
+        match (r, why) {
+            (Ok(()), None) => {}
+            (Err(e), Some(why)) => assert!(e.message.contains(why), "{driver}: {}", e.message),
+            (r, why) => panic!("{driver} {params:?}: {r:?}, not {why:?}"),
+        }
+    }
+}
+
 /// Every refusal reads as it did when these errors were strings, and
 /// `main` prints it as a text in quotes.
 #[test]
