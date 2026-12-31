@@ -535,6 +535,19 @@ quarantine,admin_link,backups}.rs`; `control.rs` went from 1 258 to 815 lines.
 - `links ▸ install` and `add_output` of a driver hold the packages from the versions that they ask for
   until an embedded link has started; for a process link, until its start is asked for (`Rebuild::Links`); its grants are in its first record. `upgrade_links` takes the links that the update asked for.
 
+**One check of a definition (step 12).** As built in `control/definition.rs`:
+
+- `Against::rules` gives each case an ordered list of rules: a definition with two faults is told the
+  first one, and the order is part of what a caller sees. The table test `control/refusals.rs` pins the
+  status, the text and the order by path.
+- `check` takes `Here` (the host, whether there is a listener, who has which id) and not `Control`:
+  `wyrmd check` and the start of the broker check `wyrmd.json5` before there is one.
+- An install asks between the rules and the look of the driver, and the answer changes the params. So
+  `check` gives a `Checked`, and `Checked::takes` lets the code of the link take the params that will be
+  stored, on a blocking thread, with the directories that they name.
+- With the callers stay what is not of the definition alone: the package that a driver runs from, a link
+  of `wyrmd.json5` that is not edited, and a backup of another driver than the link has.
+
 **Replacing a version (step 7).** `use_package` takes no restore point and writes no `PreviousDef`:
 both packages stay installed, and the way back is the same action. As it stands it is not the third
 user of `control/replace.rs`.

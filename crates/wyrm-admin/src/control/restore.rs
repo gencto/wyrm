@@ -19,6 +19,7 @@ use super::backups::{
     broker_made_secret, link_prefix, make_private_dir, FileError, StageDir, StageError,
 };
 use super::consent::LinkRights;
+use super::definition::{Against, Definition, DefinitionError};
 use super::*;
 use crate::backup::{self as format, Kind, Manifest, SectionName};
 use wyrm_core::decode::{self, ArgValue, DecodeError};
@@ -1220,6 +1221,21 @@ impl Control {
     }
 }
 
+/// What the definition in a backup does not hold, for link `id`.
+fn of_backup(e: DefinitionError, id: &str) -> RestoreError {
+    match e {
+        DefinitionError::Secret(e) => RestoreError::Params(e),
+        DefinitionError::AgentRefs(e) => RestoreError::AgentRefs(e),
+        DefinitionError::BuiltIn(driver) => RestoreError::NoDriver(driver),
+        DefinitionError::Params(e) => RestoreError::DriverParams(e),
+        DefinitionError::Grant(e) => RestoreError::Grant(e),
+        DefinitionError::Site(_) | DefinitionError::Operator => {
+            RestoreError::IdTaken(id.to_owned())
+        }
+        e => RestoreError::Install(e.into()),
+    }
+}
+
 impl Admin {
     /// `sys/links/~act/install_backup`: the text of `Err` is the message of
     /// `success: false`.
@@ -1534,27 +1550,17 @@ impl Admin {
         // anything is stopped or written: params (no secret in them, the
         // driver takes them), every grant (`check_grant`), the id.
         let params = decode_params(&r.def.params);
-        crate::secrets::lint_params(&params, "params")?;
-        if r.def.driver == AGENT_DRIVER {
-            check_agent_refs(&params).map_err(RestoreError::AgentRefs)?;
-        }
-        let packaged = r.def.driver.starts_with(packages::DRIVER_PREFIX);
-        if r.def.mode != Mode::External && !packaged {
-            if !ctl.host.drivers().contains(&r.def.driver.as_str()) {
-                return Err(RestoreError::NoDriver(r.def.driver.clone()));
-            }
-            ctl.host
-                .validate(&r.def.driver, &params)
-                .map_err(RestoreError::DriverParams)?;
-        }
-        for g in &r.def.grants {
-            crate::registry::check_grant(&g.path, g.perm).map_err(RestoreError::Grant)?;
-        }
-        if ctl.peers().downstream.iter().any(|d| d == id)
-            || ctl.cfg.operators.iter().any(|o| o == id)
-        {
-            return Err(RestoreError::IdTaken(id.to_owned()));
-        }
+        let backup = Definition {
+            id,
+            driver: &r.def.driver,
+            mode: r.def.mode,
+            params: &params,
+            package: None,
+            grants: &r.def.grants,
+        };
+        backup
+            .check(&ctl.as_ref().into(), Against::Backup)
+            .map_err(|e| of_backup(e, id))?;
         Ok(params)
     }
 
