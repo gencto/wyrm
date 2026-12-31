@@ -1,6 +1,7 @@
 //! Runtime links: `hello`, params, secrets, start and stop, removal,
 //! grants, log levels, and the watch of their states.
 
+use super::consent::LinkRights;
 use super::*;
 
 /// Token changes of links queued for [`watch_states`]; past them it reads the tokens again.
@@ -126,6 +127,13 @@ pub(super) fn previous_version_may_start(data_dir: &Path) -> bool {
     crate::release::UpdateFile::load(data_dir).is_some_and(|u| u.previous_may_start())
 }
 
+/// What an edit adds to a link: the packages whose components it did not run before.
+struct Added {
+    rights: LinkRights,
+    accepted: Accepted,
+    _claims: Vec<claims::PackageClaim>,
+}
+
 impl Admin {
     /// `sys ▸ get_permissions`: the gateway roles' grants, the links' grants
     /// and the rules of the router ACL, as rows.
@@ -235,11 +243,13 @@ impl Admin {
 
     /// New params for a runtime-installed link (validated, linted, kept in
     /// the history), then a restart so the link runs them. Replies the new
-    /// `rev`. Links from `wyrmd.json5` are edited there.
+    /// `rev`. Links from `wyrmd.json5` are edited there. For a package whose
+    /// component it runs from now on it asks as an install does ([`Self::added_by`]).
     pub(super) async fn update_params(
         &self,
         id: &str,
         params: Value,
+        accept: bool,
         sub: &str,
         op: AuditOp,
     ) -> wyrm_link_sdk::Result<Option<Value>> {
@@ -263,13 +273,19 @@ impl Admin {
             .strip_prefix(packages::DRIVER_PREFIX)
             .and_then(|n| self.ctl.registry().packages.get(n).map(|p| p.kind))
             == Some(PackageKind::Process);
-        if def.mode != Mode::External && !process_package {
-            self.ctl.host.validate(&def.driver, &params)?;
-        }
+        let checks = def.mode != Mode::External && !process_package;
+        let checks = checks.then(|| def.driver.clone());
         let (host, new) = (self.ctl.host_of(&def), params.clone());
         self.ctl
-            .looks(move |ctl| ctl.check_roots(&host, &new))
+            .looks(move |ctl| {
+                if let Some(driver) = checks {
+                    ctl.host.validate(&driver, &new)?;
+                    ctl.host.components_fit(&driver, &new)?;
+                }
+                ctl.check_roots(&host, &new)
+            })
             .await??;
+        let added = self.added_by(&def, &params, accept).await?;
         // what was looked at is what is edited, and no operation takes the link until it is
         let edit = self.ctl.edit_of(&def)?;
         let old_params = decode_params(&def.params);
@@ -286,10 +302,14 @@ impl Admin {
                     ))
                 })?;
         }
-        let applied = self.ctl.apply(Op::Update {
-            id: id.to_owned(),
-            mode: def.mode,
-            params: encode_params(&params)?,
+        let new = encode_params(&params)?;
+        let applied = self.ctl.apply(match &added {
+            Some(added) => self.onto(&def, added, new)?,
+            None => Op::Update {
+                id: id.to_owned(),
+                mode: def.mode,
+                params: new,
+            },
         });
         if let Err(e) = applied {
             if drops_key {
@@ -310,7 +330,10 @@ impl Admin {
         let rev = self.def(id)?.rev;
         self.ctl
             .record(sub, op, id, Status::Ok, &format!("rev {rev}"));
-        drop(edit);
+        if let Some(added) = &added {
+            self.note_added(&def, added, sub);
+        }
+        drop((edit, added));
         if def.driver == AGENT_DRIVER {
             // allowed_prefixes scope its key in every link's trust list
             self.ctl.schedule_reload(Rebuild::AgentKey, id);
@@ -318,6 +341,100 @@ impl Admin {
             self.restart_link(id, sub).await?;
         }
         Ok(Some(Value::UInt(rev.into())))
+    }
+
+    /// The packages whose components link `def` runs with `params` and not with those it has: they
+    /// are this edit's, and their asks are answered. `None`: there is none.
+    async fn added_by(
+        &self,
+        def: &LinkDef,
+        params: &Value,
+        accept: bool,
+    ) -> Result<Option<Added>, LinkError> {
+        let had = params_reach::packages_of(def);
+        let mut names = params_reach::packages_in(&def.driver, def.mode, params);
+        names.retain(|name| !had.contains(name));
+        if names.is_empty() {
+            return Ok(None);
+        }
+        self.ctl.as_stored(&names)?;
+        let claims = self.ctl.claim_packages(&names)?;
+        let reg = self.ctl.registry();
+        let of = Owner::Link(def.id.clone());
+        let (mut asks, mut said, mut more) = (Asks::default(), Vec::new(), Vec::new());
+        for p in names.iter().filter_map(|name| reg.packages.get(name)) {
+            let mut caps = self.ctl.capabilities_here(p)?;
+            if let Some(c) = &mut caps {
+                // the person writes the params, `net` too
+                c.net.clear();
+            }
+            let marks = self.ctl.marks_here(p).await;
+            let links = std::slice::from_ref(def);
+            let change = self
+                .ctl
+                .asks_of_change(links, None, p, caps.as_ref(), marks);
+            let of_package = change.await?;
+            if !of_package.is_empty() {
+                let words = of_package.words().join("; ");
+                said.push(format!("package {} asks for: {words}", p.name));
+            }
+            asks.append(of_package);
+            let (grants, _net) = updates::missing_rights(def, p, caps.as_ref());
+            let host = self.ctl.host_missing(def, p);
+            more.push(LinkRights { host, grants });
+        }
+        let accepted = asks.answer(of.clone(), accept).map_err(|_said| {
+            LinkError::invalid_parameter(format!(
+                "{}. The link stays as it is: read it, then ask again with Accept Requested Rights",
+                said.join(". ")
+            ))
+        })?;
+        let mut rights = LinkRights::default();
+        for r in more {
+            accepted.covers(&of, &updates::as_asks(&r.grants, &[], &r.host))?;
+            rights = rights.and(r);
+        }
+        Ok(Some(Added {
+            rights,
+            accepted,
+            _claims: claims,
+        }))
+    }
+
+    /// The step that gives the link `def` its new `params` and what was accepted for the packages
+    /// of `added`, under its `Edit`.
+    fn onto(&self, def: &LinkDef, added: &Added, params: Vec<u8>) -> Result<Op, LinkError> {
+        added.accepted.check(&Owner::Link(def.id.clone()));
+        let LinkRights { host, grants } = &added.rights;
+        if !grants.is_empty() {
+            self.ctl
+                .ensure_requester_seed(&def.id)
+                .map_err(|e| LinkError::internal(e.to_string()))?;
+        }
+        Ok(Op::UpdateOnto {
+            id: def.id.clone(),
+            mode: def.mode,
+            params,
+            host: (!host.is_empty()).then(|| self.ctl.host_of(def).with(host)),
+            grants: grants.clone(),
+        })
+    }
+
+    /// The audit records of what [`Self::onto`] gave, and the rebuild for it.
+    fn note_added(&self, def: &LinkDef, added: &Added, sub: &str) {
+        let LinkRights { host, grants } = &added.rights;
+        if !host.is_empty() {
+            let all = self.ctl.host_of(def).with(host);
+            self.ctl.record_host(&def.id, &all, sub);
+        }
+        for g in grants {
+            let what = format!("{} {}", g.path, g.perm.name());
+            self.ctl
+                .record(sub, AuditOp::LinkGrant, &def.id, Status::Ok, &what);
+        }
+        if !grants.is_empty() {
+            self.ctl.schedule_reload(Rebuild::Grants, &def.id);
+        }
     }
 
     /// Previous params (oldest first) and the current one: `[{rev, params}]`.
@@ -699,7 +816,8 @@ impl Admin {
     }
 
     /// `links/<id>/log_level`: an embedded link's span directive in the
-    /// broker filter; a process link's `RUST_LOG`, applied by a restart.
+    /// broker filter; a process link's `RUST_LOG`, applied by a restart, which the health check of
+    /// an update would take for a fault: `busy` until it ends.
     pub(super) async fn set_link_log_level(
         &self,
         id: &str,
@@ -707,7 +825,10 @@ impl Admin {
         sub: &str,
     ) -> wyrm_link_sdk::Result<()> {
         let def = self.def(id)?;
-        let edit = self.ctl.claim_edit(id)?;
+        let edit = match def.mode {
+            Mode::Process => self.ctl.claim_edit(id)?,
+            Mode::Embedded | Mode::External => self.ctl.claim_edit_in_check(id)?,
+        };
         self.ctl
             .apply(Op::SetLogLevel {
                 link: Some(id.to_owned()),
@@ -910,7 +1031,7 @@ pub(super) mod link_actions {
             "update" => {
                 let a = UpdateParams::decode(args)?;
                 admin
-                    .update_params(id, Value::Map(a.params), sub, AuditOp::Update)
+                    .update_params(id, Value::Map(a.params), a.accept, sub, AuditOp::Update)
                     .await
             }
             "history" => {
@@ -931,7 +1052,7 @@ pub(super) mod link_actions {
             "use_package" => admin.use_package(id, UsePackage::decode(args)?, sub).await,
             "get_log" => admin.link_log(id, GetLog::decode(args)?),
             "rollback" => {
-                let rev = Rollback::decode(args)?.rev;
+                let Rollback { rev, accept } = Rollback::decode(args)?;
                 let old = admin
                     .ctl
                     .registry()
@@ -940,7 +1061,7 @@ pub(super) mod link_actions {
                     .and_then(|h| h.iter().find(|(r, _)| *r == rev).cloned())
                     .ok_or_else(|| LinkError::not_found(format!("{id} rev {rev}")))?;
                 admin
-                    .update_params(id, decode_params(&old.1), sub, AuditOp::Rollback)
+                    .update_params(id, decode_params(&old.1), accept, sub, AuditOp::Rollback)
                     .await
             }
             // the link must exist before its arguments are read

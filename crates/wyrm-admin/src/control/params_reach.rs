@@ -226,6 +226,74 @@ fn runs_on(def: &LinkDef, drivers: &[&str]) -> String {
     }
 }
 
+wyrm_core::name_enum! {
+    /// The drivers of the build that run components.
+    enum OnComponent as "driver that runs components" {
+        /// One, which the param `component` names.
+        App => "app",
+        /// One, as [`Self::App`].
+        Driver => "driver",
+        /// One in each connection.
+        Wasm => "wasm",
+    }
+}
+
+/// Has each connection of a link on `driver` a `net` of its own, and the link none?
+pub(super) fn net_in_connections(driver: &str) -> bool {
+    OnComponent::from_name(driver) == Some(OnComponent::Wasm)
+}
+
+/// The components that the `params` of a link in the broker on `driver` name.
+pub fn components_in(driver: &str, params: &Value) -> BTreeSet<String> {
+    let on = driver.strip_prefix(packages::DRIVER_PREFIX);
+    let mut all = packages_in(driver, Mode::Embedded, params);
+    all.retain(|name| on != Some(name.as_str()));
+    all
+}
+
+/// Is the code of a link on `driver` the one that its param `component` names?
+pub(super) fn is_one_component(driver: &str) -> bool {
+    use OnComponent::{App, Driver};
+    matches!(OnComponent::from_name(driver), Some(App | Driver))
+}
+
+/// The packages whose code a link on `driver` with `params` runs: the one that it is on, the one of
+/// its `component`, and those of its connections. An external link's code runs elsewhere. A
+/// process runs its package alone, or a driver of the build, which has no components there: only
+/// the broker knows their store.
+pub(super) fn packages_in(driver: &str, mode: Mode, params: &Value) -> BTreeSet<String> {
+    let on = driver.strip_prefix(packages::DRIVER_PREFIX);
+    let mut out: BTreeSet<String> = on.map(str::to_owned).into_iter().collect();
+    match mode {
+        Mode::Embedded => {}
+        Mode::Process | Mode::External => return out,
+    }
+    // params that cannot be read start nothing
+    let Ok(mut r) = Record::new(params.clone()) else {
+        return out;
+    };
+    let mut named = |r: &mut Record| {
+        let name = r.opt::<String>("component").ok().flatten();
+        out.extend(name.filter(|n| !n.is_empty()));
+    };
+    if is_one_component(driver) {
+        named(&mut r);
+    } else if OnComponent::from_name(driver).is_some() || on.is_some() {
+        let all = r.opt::<BTreeMap<String, Value>>("connections");
+        for c in all.ok().flatten().unwrap_or_default().into_values() {
+            if let Ok(mut c) = Record::new(c) {
+                named(&mut c);
+            }
+        }
+    }
+    out
+}
+
+/// [`packages_in`] of the link `def`.
+pub(super) fn packages_of(def: &LinkDef) -> BTreeSet<String> {
+    packages_in(&def.driver, def.mode, &decode_params(&def.params))
+}
+
 impl ParamsReach {
     pub fn of(def: &LinkDef, known: Known<'_>) -> Result<Self, DecodeError> {
         let mut r = match decode_params(&def.params) {

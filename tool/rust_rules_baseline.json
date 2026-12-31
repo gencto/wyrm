@@ -68,7 +68,7 @@
   "C6-string-set": {
     "crates/wyrm-admin/src/control/admin_link.rs": 2,
     "crates/wyrm-admin/src/control/replication.rs": 2,
-    "crates/wyrm-admin/src/control/restore_broker.rs": 4,
+    "crates/wyrm-admin/src/control/restore_broker/place.rs": 4,
     "crates/wyrm-admin/src/history.rs": 2,
     "crates/wyrm-admin/src/logs.rs": 2,
     "crates/wyrm-admin/src/secrets.rs": 8,
@@ -418,7 +418,7 @@
   },
   "clippy::map_err_ignore": {
     "crates/wyrm-admin/src/control/enrollment.rs": 1,
-    "crates/wyrm-admin/src/control/restore_broker.rs": 7,
+    "crates/wyrm-admin/src/control/restore_broker/place.rs": 7,
     "crates/wyrm-admin/src/secrets.rs": 4,
     "crates/wyrm-client/src/streams.rs": 1,
     "crates/wyrm-core/src/attachment.rs": 1,
