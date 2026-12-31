@@ -1,6 +1,7 @@
 //! Quarantine and tokens: Authorize, Deauthorize, Reject, admission of
 //! links and brokers.
 
+use super::definition::{Against, Definition, DefinitionError};
 use super::*;
 
 /// DSA Authorize: `dsid` (folder action only), `group` (a gateway role that
@@ -168,16 +169,22 @@ pub(super) async fn admit(
     } = how;
     let _new = ctl.new_link(cn)?;
     let reg = ctl.registry();
-    if reg.links.contains_key(cn) {
-        return Err(LinkError::invalid_parameter(format!("link {cn} exists")));
-    }
-    if ctl.peers().downstream.iter().any(|d| d == cn) {
-        return Err(LinkError::invalid_parameter(format!(
-            "{cn:?} is a downstream site (downstream/{cn} is its broker node)"
-        )));
-    }
-    crate::secrets::lint_params(&params, "params")
-        .map_err(|e| LinkError::invalid_parameter(e.to_string()))?;
+    let checked = Definition {
+        id: cn,
+        driver: &driver,
+        mode: Mode::External,
+        params: &params,
+        package: None,
+        grants: &[],
+    };
+    checked
+        .check(&ctl.into(), Against::Certificate)
+        .map_err(|e| match e {
+            DefinitionError::Site(cn) => LinkError::invalid_parameter(format!(
+                "{cn:?} is a downstream site (downstream/{cn} is its broker node)"
+            )),
+            e => e.into(),
+        })?;
     // `links/<cn>` may be there: the certificate that `cn` came with was issued into it
     let (token_hash, token) = ctl.new_token_for(cn, Mode::External)?;
     let queued = reg.quarantine.contains_key(cn);

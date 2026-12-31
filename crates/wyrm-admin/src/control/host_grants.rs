@@ -58,7 +58,7 @@ pub(super) fn enforced(def: &LinkDef, package: Option<&PackageDef>) -> HostGrant
 }
 
 /// The package of link `def` in `reg`.
-fn package_in<'a>(reg: &'a Registry, def: &LinkDef) -> Option<&'a PackageDef> {
+pub(super) fn package_in<'a>(reg: &'a Registry, def: &LinkDef) -> Option<&'a PackageDef> {
     let name = def.driver.strip_prefix(packages::DRIVER_PREFIX)?;
     reg.packages.get(name)
 }

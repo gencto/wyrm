@@ -58,6 +58,8 @@ struct Move {
     package: PackageDef,
     more: More,
     accepted: Accepted,
+    /// What the person has to know of the link on its new package.
+    note: Option<String>,
     sub: String,
     _claims: Held,
 }
@@ -110,6 +112,9 @@ impl Move {
         let started = admin.restart_link(id, sub).await;
         moved?;
         let mut said = format!("link {id} runs from package {}", self.package.name);
+        if let Some(n) = &self.note {
+            said.push_str(&format!("; {n}"));
+        }
         if let Err(e) = started {
             said.push_str(&format!("; it did not start: {}", e.message));
         }
@@ -191,12 +196,18 @@ impl Admin {
                 "process mode needs a tls/ listener",
             ));
         }
+        let params = more.params.clone();
+        let params = params.unwrap_or_else(|| decode_params(&def.params));
+        let note = caps
+            .as_ref()
+            .and_then(|c| packages::peers_note(c, &net_of(&params)));
         let work = Move {
             admin: self.worker(),
             def,
             package,
             more,
             accepted,
+            note,
             sub: sub.to_owned(),
             _claims: claims,
         };
@@ -256,6 +267,16 @@ impl Admin {
     }
 }
 
+/// The list `net` in the params of a link; empty: it has none.
+fn net_of(params: &Value) -> String {
+    let mut all = Record::of([("params".to_owned(), params.clone())].into());
+    let read = all.opt::<BTreeMap<String, Value>>("params");
+    let m = read.ok().flatten().unwrap_or_default();
+    let mut m = Record::of(m);
+    let net = m.opt::<String>(OfComponent::Net.name());
+    net.ok().flatten().unwrap_or_default()
+}
+
 /// The `params` of a link on a component or a portable app with `caps` (`None`: on the process of a
 /// driver, which reads none of them). It gets `net` beside the entries it has, and of the bounds
 /// those it does not have.
@@ -305,6 +326,9 @@ mod tests {
         }
         for driver in ["mbus", "pkg:mbus", "pkg:mbus-wasm"] {
             assert_eq!(forms_of(driver), ["mbus", "mbus-wasm"], "{driver}");
+        }
+        for driver in ["bacnet", "pkg:bacnet", "pkg:bacnet-wasm"] {
+            assert_eq!(forms_of(driver), ["bacnet", "bacnet-wasm"], "{driver}");
         }
         for driver in ["modbus", "pkg:modbus", "pkg:modbus-wasm"] {
             assert_eq!(forms_of(driver), ["modbus", "modbus-wasm"], "{driver}");

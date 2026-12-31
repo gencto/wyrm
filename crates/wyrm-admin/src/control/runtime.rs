@@ -1,6 +1,7 @@
 //! The control plane on a router: bootstrap, the Zenoh config, process
 //! specs, rebuilds (quiesce, reopen), attach and shutdown.
 
+use super::definition::{Against, Definition, DefinitionError, Here};
 use super::*;
 
 wyrm_core::name_enum! {
@@ -113,22 +114,38 @@ pub fn check_config_links(
     links: &[ConfigLink],
     remote: bool,
 ) -> Result<(), Error> {
+    let here = Here {
+        host,
+        listener: remote,
+        ids: None,
+    };
     for l in links {
         encode_params(&l.params)?;
-        if l.mode == Mode::Process && !remote {
-            return Err(format!("{}: process mode needs a tls/ listener", l.id).into());
-        }
-        if l.driver == AGENT_DRIVER && l.mode == Mode::External {
-            return Err(format!("{}: agent links cannot be external", l.id).into());
-        }
-        // any other driver is of a package, which checks the params where it starts, or is not
-        // here: that link alone does not run (`Control::not_running`)
-        let built_in = host.drivers().contains(&l.driver.as_str());
-        crate::secrets::lint_params(&l.params, &format!("links.{}.params", l.id))?;
-        if built_in && l.mode != Mode::External {
-            host.validate(&l.driver, &l.params)
-                .map_err(|e| format!("links.{}: {e}", l.id))?;
-        }
+        let link = Definition {
+            id: &l.id,
+            driver: &l.driver,
+            mode: l.mode,
+            params: &l.params,
+            package: None,
+            grants: &[],
+        };
+        link.check(&here, Against::File).map_err(|e| match e {
+            DefinitionError::Listener => format!("{}: {e}", l.id).into(),
+            DefinitionError::AgentMode => {
+                format!("{}: agent links cannot be external", l.id).into()
+            }
+            DefinitionError::Secret(e) => Error::from(e),
+            DefinitionError::Params(e) => format!("links.{}: {e}", l.id).into(),
+            // no rule of the file
+            e @ (DefinitionError::PackageMode { .. }
+            | DefinitionError::Id(_)
+            | DefinitionError::Site(_)
+            | DefinitionError::Link(_)
+            | DefinitionError::Operator
+            | DefinitionError::BuiltIn(_)
+            | DefinitionError::AgentRefs(_)
+            | DefinitionError::Grant(_)) => format!("links.{}: {e}", l.id).into(),
+        })?;
     }
     Ok(())
 }

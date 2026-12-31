@@ -57,21 +57,24 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
-use tokio::net::UdpSocket;
-use tokio::time::Instant;
 use tracing::{debug, info, warn};
 use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
-use wyrm_link_sdk::driver::params::{field, ParamSpec};
+use wyrm_driver_api::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
-use wyrm_link_sdk::driver::{
-    Counters, Driver, DriverError, Framework, Level, Outcome, ParamEnum, Params, PointId, Target,
+use wyrm_driver_api::{
+    Args, Counters, Driver, DriverError, Level, LinkError, Outcome, ParamEnum, Params, PointId,
+    Target,
 };
-use wyrm_link_sdk::LinkError;
-use wyrm_link_sdk::{Args, ParamEnum, Params};
+use wyrm_link_io::{Instant, UdpSocket};
 
 /// The `bacnet` link: the framework running [`BacnetDriver`].
-pub type Bacnet = Framework<BacnetDriver>;
+#[cfg(feature = "native")]
+pub type Bacnet = wyrm_link_sdk::driver::Framework<BacnetDriver>;
+
+// Only on wasm32: natively the exports would be bare global `open`/`close`… symbols.
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+wyrm_link_guest::export_driver!(BacnetDriver, udp);
 
 // ---------------------------------------------------------------- params
 
@@ -87,7 +90,9 @@ pub struct Conn {
     #[param(
         default = "255.255.255.255:47808",
         display = "Broadcast address",
-        desc = "IP:port for Who-Is (the subnet's broadcast address)"
+        desc = "IP:port for Who-Is (the subnet's broadcast address)",
+        reach = "udp",
+        default_port = 47808
     )]
     pub broadcast: String,
     /// Register as a foreign device at this BBMD (IP:port); empty = none.
@@ -95,7 +100,9 @@ pub struct Conn {
         default = "",
         display = "BBMD address",
         placeholder = "10.0.0.1:47808",
-        desc = "foreign-device registration (empty = none)"
+        desc = "foreign-device registration (empty = none)",
+        reach = "udp",
+        default_port = 47808
     )]
     pub bbmd: String,
     #[param(default = 300, min = 30, max = 65535, display = "BBMD TTL (s)")]
@@ -262,7 +269,7 @@ impl Params for Dev {
         ]
     }
 
-    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_driver_api::LinkResult<Self> {
         let d = Dev {
             instance: field::int(m, "instance")?,
             address: field::string(m, "address")?,
@@ -682,7 +689,7 @@ impl Params for Point {
         ]
     }
 
-    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_driver_api::LinkResult<Self> {
         let p = Point {
             object_type: field::enumv(m, "object_type")?,
             instance: field::int(m, "instance")?,
@@ -1301,15 +1308,47 @@ static INVOKE_IDS: LazyLock<Mutex<HashMap<Peer, u8>>> =
 /// to, so a bound that a real port never reaches).
 const INVOKE_PEERS_MAX: usize = 65_536;
 
-fn next_invoke_id(peer: &Peer) -> u8 {
+/// The first id to a peer is a random one: the table is empty when the process starts, and in a
+/// component also after a trap or an edit, while a reply to the last id may be on its way.
+fn next_invoke_id(peer: &Peer) -> Result<u8, DriverError> {
     let mut ids = INVOKE_IDS.lock().unwrap_or_else(|e| e.into_inner());
     if ids.len() >= INVOKE_PEERS_MAX && !ids.contains_key(peer) {
         ids.clear();
     }
-    let next = ids.entry(peer.clone()).or_default();
-    let id = *next;
-    *next = next.wrapping_add(1);
-    id
+    if let Some(next) = ids.get_mut(peer) {
+        let id = *next;
+        *next = next.wrapping_add(1);
+        return Ok(id);
+    }
+    let mut first = [0];
+    wyrm_link_io::random(&mut first)
+        .map_err(|e| DriverError::Transport(format!("invoke id: {e}")))?;
+    let [id] = first;
+    ids.insert(peer.clone(), id.wrapping_add(1));
+    Ok(id)
+}
+
+/// The socket of a port.
+#[cfg(not(target_family = "wasm"))]
+async fn bind_port(at: SocketAddr) -> Result<UdpSocket, DriverError> {
+    let sock = UdpSocket::bind(at)
+        .await
+        .map_err(|e| io_err(&format!("bind {at}"), e))?;
+    sock.set_broadcast(true)
+        .map_err(|e| io_err("enable broadcast", e))?;
+    Ok(sock)
+}
+
+/// The socket of a port. Without a `udp:broadcast` entry in the link's `net` the host refuses one
+/// for broadcasts: then one that sends to single addresses only, which is enough for a BBMD and
+/// for devices with an address.
+#[cfg(target_family = "wasm")]
+async fn bind_port(at: SocketAddr) -> Result<UdpSocket, DriverError> {
+    match wyrm_link_io::bind_broadcast(at).await {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => UdpSocket::bind(at).await,
+        r => r,
+    }
+    .map_err(|e| io_err(&format!("bind {at}"), e))
 }
 
 fn io_err(what: &str, e: std::io::Error) -> DriverError {
@@ -1346,11 +1385,7 @@ impl Transport {
             Some(parse_addr(&conn.bbmd).map_err(|e| DriverError::Transport(format!("bbmd: {e}")))?)
         };
         let bind = SocketAddrV4::new(ip, conn.bind_port);
-        let sock = UdpSocket::bind(bind)
-            .await
-            .map_err(|e| io_err(&format!("bind {bind}"), e))?;
-        sock.set_broadcast(true)
-            .map_err(|e| io_err("enable broadcast", e))?;
+        let sock = bind_port(bind.into()).await?;
         let mut t = Transport {
             sock,
             conn: conn.clone(),
@@ -1376,7 +1411,7 @@ impl Transport {
         for attempt in 0..=self.conn.apdu_retries {
             let sent = Instant::now();
             self.sock
-                .send_to(&frame, bbmd)
+                .send_to(&frame, SocketAddr::V4(bbmd))
                 .await
                 .map_err(|e| io_err(&format!("register at {bbmd}"), e))?;
             let deadline = sent + self.conn.timeout();
@@ -1415,10 +1450,12 @@ impl Transport {
 
     /// The next frame before `deadline` (`None` = the deadline passed).
     /// Nothing is remembered here: an I-Am counts only for the Who-Is that
-    /// waits for it ([`Transport::collect_i_am`]).
+    /// waits for it ([`Transport::collect_i_am`]). The callers drop what they do not wait for and
+    /// ask again, so the clock is read each time: `timeout_at` takes a datagram that is there
+    /// also after its deadline, and on a busy segment there is always one.
     async fn recv_until(&mut self, deadline: Instant) -> Result<Option<Incoming>, DriverError> {
-        loop {
-            let r = tokio::time::timeout_at(deadline, self.sock.recv_from(&mut self.buf)).await;
+        while Instant::now() < deadline {
+            let r = wyrm_link_io::timeout_at(deadline, self.sock.recv_from(&mut self.buf)).await;
             let (n, from) = match r {
                 Err(_) => return Ok(None),
                 Ok(Err(e)) if transient(&e) => continue,
@@ -1427,10 +1464,11 @@ impl Transport {
             };
             return Ok(Some(incoming(&self.buf[..n], from, self.bbmd)));
         }
+        Ok(None)
     }
 
     async fn send(&mut self, frame: &[u8], to: SocketAddrV4) -> Result<(), DriverError> {
-        match self.sock.send_to(frame, to).await {
+        match self.sock.send_to(frame, SocketAddr::V4(to)).await {
             Ok(_) => Ok(()),
             // A route or host problem concerns that device, not the socket.
             Err(e) => {
@@ -1450,7 +1488,7 @@ impl Transport {
         data: &[u8],
     ) -> Result<Reply, DriverError> {
         self.renew().await?;
-        let invoke_id = next_invoke_id(peer);
+        let invoke_id = next_invoke_id(peer)?;
         let apdu = codec::confirmed_request(invoke_id, service, self.conn.max_apdu, data);
         let mut npdu = Vec::with_capacity(apdu.len() + 8);
         codec::npdu_header(&mut npdu, peer.net.as_ref(), true);
@@ -2708,7 +2746,7 @@ mod tests {
         }
     }
 
-    fn point(kv: &[(&str, Value)]) -> wyrm_link_sdk::Result<Point> {
+    fn point(kv: &[(&str, Value)]) -> wyrm_driver_api::LinkResult<Point> {
         let m: BTreeMap<String, Value> = kv
             .iter()
             .map(|(k, v)| ((*k).to_owned(), v.clone()))
@@ -3278,6 +3316,55 @@ mod tests {
             drop(t);
         }
         assert_ne!(ids[0], ids[1], "{ids:?}");
+    }
+
+    /// The table is empty after a restart, so the first id to a peer is not a fixed one.
+    #[test]
+    fn the_first_invoke_id_is_a_random_one() {
+        let id = |host: u8| {
+            let addr = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, host), codec::DEFAULT_PORT);
+            let peer = Peer { addr, net: None };
+            let first = next_invoke_id(&peer).unwrap();
+            assert_eq!(next_invoke_id(&peer).unwrap(), first.wrapping_add(1));
+            first
+        };
+        let ids: std::collections::BTreeSet<u8> = (0..32).map(id).collect();
+        assert!(ids.len() > 8, "{ids:?}");
+    }
+
+    /// What a person enters here is the grant of the component (ADR 0086).
+    #[test]
+    fn the_addresses_of_a_connection_are_marked() {
+        use wyrm_driver_api::params::{Reach, ReachPort};
+        let marks: Vec<(&str, Reach)> = Conn::schema()
+            .iter()
+            .filter_map(|s| Some((s.name, s.reach?)))
+            .collect();
+        let udp = Reach::Udp(ReachPort::Default(codec::DEFAULT_PORT));
+        assert_eq!(marks, [("broadcast", udp), ("bbmd", udp)]);
+    }
+
+    #[tokio::test]
+    async fn the_socket_of_a_port_sends_broadcasts() {
+        let at = SocketAddr::from(([127, 0, 0, 1], 0));
+        assert!(bind_port(at).await.unwrap().broadcast().unwrap());
+    }
+
+    /// A datagram that is there does not go before the end of the wait: on a busy segment there
+    /// is always one, and the loops that drop what they do not wait for would never end.
+    #[tokio::test]
+    async fn a_waiting_datagram_does_not_move_the_deadline() {
+        let raw = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let conn = test_conn(0, raw.local_addr().unwrap());
+        let mut t = Transport::open(&conn).await.unwrap();
+        let me = t.sock.local_addr().unwrap();
+        for _ in 0..2 {
+            raw.send_to(b"stray", me).await.unwrap();
+        }
+        t.sock.readable().await.unwrap();
+        let later = Instant::now() + Duration::from_secs(5);
+        assert!(t.recv_until(later).await.unwrap().is_some());
+        assert!(t.recv_until(Instant::now()).await.unwrap().is_none());
     }
 
     /// A flood of I-Ams (any instance can be forged) is bounded: answers

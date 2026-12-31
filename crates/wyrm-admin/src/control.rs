@@ -71,6 +71,7 @@ mod busy;
 mod claims;
 mod consent;
 mod declare;
+mod definition;
 mod enrollment;
 mod errors;
 mod host_grants;
@@ -805,6 +806,9 @@ pub struct Admin {
 
 #[cfg(test)]
 mod asks;
+
+#[cfg(test)]
+mod refusals;
 
 #[cfg(test)]
 mod schema_snapshot;
