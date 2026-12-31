@@ -197,6 +197,12 @@ pub trait Erased: Send + Sync + 'static {
     fn stores_defaults(&self) -> bool {
         true
     }
+    /// [`Erased::open`] does not open the address of a connection whose params came with an
+    /// import. Then an `edit` that enters them opens the connection again, also when nothing
+    /// changed. A native driver opens what its params say, so such an edit restarts nothing.
+    fn reads_imported(&self) -> bool {
+        false
+    }
     /// [`Driver::STALE_WHILE_WAITING`].
     fn stale_while_waiting(&self) -> bool;
     fn stale_misses(&self) -> u32;

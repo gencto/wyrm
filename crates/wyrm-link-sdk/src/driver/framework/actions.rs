@@ -182,10 +182,11 @@ impl Core {
                 let cfg = lvl.parse(&kind, &keep_secrets(&schema, &old, &args))?;
                 let drv = self.drv;
                 let c = self.conn_mut(conn)?;
-                // the same address, entered by a person now: the connection opens with it
+                // the same address, entered by a person now: a driver that waited for it opens
+                // the connection with it
                 let imported = c.imported;
                 c.imported &= !entered;
-                let confirmed = imported && entered && marks_address(drv);
+                let confirmed = imported && entered && drv.reads_imported() && marks_address(drv);
                 if !confirmed && c.slot.cfg.as_ref().is_some_and(|c| c.same(&*cfg)) {
                     // A new name alone restarts nothing.
                     if c.slot.display != display {
