@@ -339,6 +339,11 @@ impl NetPolicy {
         out.join(",")
     }
 
+    /// An entry for TCP is there.
+    pub fn has_tcp(&self) -> bool {
+        !(self.ips.is_empty() && self.names.is_empty())
+    }
+
     /// A `udp:` entry of any kind is there.
     pub fn has_udp(&self) -> bool {
         self.udp != UdpPolicy::default()
@@ -400,6 +405,12 @@ impl NetPolicy {
             .collect()
     }
 
+    /// A name entry for TCP matches `host` with this port. It opens the public addresses of the
+    /// name only ([`Self::public`]).
+    pub fn tcp_name(&self, host: &str, port: u16) -> bool {
+        self.names.iter().any(|n| n.matches(host, port))
+    }
+
     /// An address that a name entry may open: public, as for TCP ([`Self::allows_named`]).
     pub fn public(ip: IpAddr) -> bool {
         let ip = plain(ip);
@@ -420,8 +431,7 @@ impl NetPolicy {
     /// needs an IP entry for that address, so whoever answers for the name in
     /// DNS cannot point a link at the host or its LAN (security review NET-1).
     pub fn allows_named(&self, host: &str, ip: IpAddr, port: u16) -> bool {
-        self.allows(ip, port)
-            || (Self::public(ip) && self.names.iter().any(|n| n.matches(host, port)))
+        self.allows(ip, port) || (Self::public(ip) && self.tcp_name(host, port))
     }
 
     /// `ip:port` is inside an entry. A special address (loopback,

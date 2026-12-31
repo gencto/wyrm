@@ -107,7 +107,6 @@ impl FromParams for DriverConfig {
         let component = r.opt::<String>("component").map_err(bad)?.ok_or_else(|| {
             LinkError::invalid_parameter("params.component: the driver's package")
         })?;
-        // A TCP entry opens nothing yet: the host gives a driver none (ADR 0086).
         let net = r.opt::<String>("net").map_err(bad)?.unwrap_or_default();
         let net = NetPolicy::parse(&net)
             .map_err(|e| LinkError::invalid_parameter(format!("params.net: {e}")))?;

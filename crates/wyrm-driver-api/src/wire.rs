@@ -272,7 +272,7 @@ pub struct ParamDef {
     pub reach: Option<ReachDef>,
 }
 
-/// The mark of an address ([`Reach`]). Over `udp` exactly one of `param` and `default_port`, over
+/// The mark of an address ([`Reach`]). Over `tcp` and `udp` exactly one of `param` and `default_port`, over
 /// `serial` neither.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(array)]
@@ -288,10 +288,10 @@ pub struct ReachDef {
 
 impl From<Reach> for ReachDef {
     fn from(r: Reach) -> Self {
-        let (param, default_port) = match r {
-            Reach::Udp(ReachPort::Param(p)) => (Some(p.to_owned()), None),
-            Reach::Udp(ReachPort::Default(p)) => (None, Some(p)),
-            Reach::Serial => (None, None),
+        let (param, default_port) = match r.port() {
+            Some(ReachPort::Param(p)) => (Some(p.to_owned()), None),
+            Some(ReachPort::Default(p)) => (None, Some(p)),
+            None => (None, None),
         };
         Self {
             over: r.over().name().to_owned(),

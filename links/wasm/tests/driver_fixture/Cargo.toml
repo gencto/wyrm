@@ -11,8 +11,10 @@ publish = false
 crate-type = ["cdylib"]
 
 [features]
-# imports `wyrm:io/tcp`, which the host does not serve to a driver
+# opens TCP connections, and sends no datagrams
 tcp = []
+# both, to see that the address of one opens nothing for the other
+both = ["tcp", "udp"]
 # sends datagrams
 udp = []
 # a next version of `udp`: another default of an address, and nothing else
@@ -35,7 +37,7 @@ slow = []
 [dependencies]
 wyrm-core = { path = "../../../../crates/wyrm-core" }
 wyrm-driver-api = { path = "../../../../crates/wyrm-driver-api" }
-wyrm-link-io = { path = "../../../../crates/wyrm-link-io" }
+wyrm-link-io = { path = "../../../../crates/wyrm-link-io", features = ["net"] }
 tokio = { version = "1", default-features = false, features = ["io-util"] }
 wyrm-link-guest = { path = "../../../../crates/wyrm-link-guest" }
 
