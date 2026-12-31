@@ -360,6 +360,10 @@ async fn a_backup() {
         (b.restores("a", &[REFS, SECRET], "n", true).await, "not done: params.password: looks like a secret; use links/<id>/~act/set_secret"),
         (b.restores("a", &[REFS, "bad"], "a", true).await, "not done: api_key_ref: not the secret of agent_key_ref (the API key is sent out)"),
         (b.restores("a", &[REFS, "bad"], "n", true).await, "not done: api_key_ref: not the secret of agent_key_ref (the API key is sent out)"),
+        (
+            b.restores("u", &[SECRET], "u", true).await,
+            "not done: params.password: looks like a secret; use links/<id>/~act/set_secret",
+        ),
         (b.restores("u", &["bad"], "u", true).await, "not done: driver none is not built into this broker"),
         (b.restores("u", &["bad"], "n", true).await, "not done: driver none is not built into this broker"),
         (b.restores("w", &["bad"], "w", true).await, "not done: params.bad: unknown"),
