@@ -657,6 +657,7 @@ impl Admin {
         ctl.looks(move |ctl| {
             if let Some(driver) = checks {
                 ctl.host.validate(&driver, &new)?;
+                ctl.host.components_fit(&driver, &new)?;
             }
             ctl.check_roots(&of, &new)
         })

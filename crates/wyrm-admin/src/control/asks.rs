@@ -35,6 +35,13 @@ impl EmbeddedHost for Components {
             _ => Ok(()),
         }
     }
+    /// A component `misfit` runs on none of these drivers.
+    fn components_fit(&self, driver: &str, params: &Value) -> Result<(), LinkError> {
+        match params_reach::components_in(driver, params).contains("misfit") {
+            true => Err(LinkError::invalid_parameter("misfit does not run here")),
+            false => Ok(()),
+        }
+    }
     fn start(
         &self,
         _: Session,
@@ -838,8 +845,27 @@ async fn an_edit_onto_a_component() {
     let said = b.asks("links/w", "update", to("Eyes", true)).await;
     assert_eq!(said, "no package Eyes: the installed one is eyes");
 
-    b.act("links/w", "update", to("eyes", true)).await.unwrap();
     let w = || b.state().0["w"].clone();
+    // what does not run there is refused; a new link too
+    let said = b.asks("links/w", "update", to("misfit", true)).await;
+    assert_eq!(said, "misfit does not run here");
+    let install = map(&[
+        ("id", "v".into()),
+        ("driver", "wasm".into()),
+        ("params", on("misfit")),
+    ]);
+    let said = b.asks("links", "install", install).await;
+    assert_eq!(said, "misfit does not run here");
+    // the params and the rights are one step
+    let before = w();
+    let refuse = |on| b.ctl.refuses.store(on, std::sync::atomic::Ordering::SeqCst);
+    refuse(true);
+    let said = b.asks("links/w", "update", to("eyes", true)).await;
+    assert!(said.contains("refused by the test"), "{said}");
+    refuse(false);
+    assert_eq!(w(), before);
+
+    b.act("links/w", "update", to("eyes", true)).await.unwrap();
     assert_eq!(w().grants, [grant("plc", Perm::Read)]);
     // what it runs already, and what it has already, is not asked for
     b.act("links/w", "update", to("eyes", false)).await.unwrap();
@@ -893,6 +919,18 @@ async fn one_operation_on_the_packages_of_a_link() {
     let said = b.asks("links", "install_backup", Value::Map(file)).await;
     let ears = "package ears: read on wy/{site}/downstream/meter";
     assert!(said.contains(ears), "{said}");
+
+    // what a package asks for that cannot be read is not known, its serial ports neither
+    let ears = b.ctl.registry().packages["ears"].clone();
+    let dir = packages::dir(&b.ctl.packages_root(), &ears);
+    std::fs::remove_file(dir.join(packages::MANIFEST)).unwrap();
+    let Value::Map(mut file) = b.link_backup("w") else {
+        panic!("a map")
+    };
+    file.insert("id".into(), "v".into());
+    let said = b.asks("links", "install_backup", Value::Map(file)).await;
+    let ports = "package ears: which params of a connection hold a serial port";
+    assert!(said.contains(ports), "{said}");
 }
 
 /// `upstream ▸ add_output` of a driver on a package: the same asks, also when it is not known

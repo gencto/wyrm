@@ -280,6 +280,7 @@ impl Admin {
             .looks(move |ctl| {
                 if let Some(driver) = checks {
                     ctl.host.validate(&driver, &new)?;
+                    ctl.host.components_fit(&driver, &new)?;
                 }
                 ctl.check_roots(&host, &new)
             })
@@ -302,13 +303,13 @@ impl Admin {
                 })?;
         }
         let new = encode_params(&params)?;
-        if let Some(added) = &added {
-            self.give_added(&def, added, sub)?;
-        }
-        let applied = self.ctl.apply(Op::Update {
-            id: id.to_owned(),
-            mode: def.mode,
-            params: new,
+        let applied = self.ctl.apply(match &added {
+            Some(added) => self.onto(&def, added, new)?,
+            None => Op::Update {
+                id: id.to_owned(),
+                mode: def.mode,
+                params: new,
+            },
         });
         if let Err(e) = applied {
             if drops_key {
@@ -329,6 +330,9 @@ impl Admin {
         let rev = self.def(id)?.rev;
         self.ctl
             .record(sub, op, id, Status::Ok, &format!("rev {rev}"));
+        if let Some(added) = &added {
+            self.note_added(&def, added, sub);
+        }
         drop((edit, added));
         if def.driver == AGENT_DRIVER {
             // allowed_prefixes scope its key in every link's trust list
@@ -397,22 +401,40 @@ impl Admin {
         }))
     }
 
-    /// The link `def` gets what was accepted for the packages of `added`, under its `Edit`.
-    fn give_added(&self, def: &LinkDef, added: &Added, sub: &str) -> Result<(), LinkError> {
+    /// The step that gives the link `def` its new `params` and what was accepted for the packages
+    /// of `added`, under its `Edit`.
+    fn onto(&self, def: &LinkDef, added: &Added, params: Vec<u8>) -> Result<Op, LinkError> {
         added.accepted.check(&Owner::Link(def.id.clone()));
+        let LinkRights { host, grants } = &added.rights;
+        if !grants.is_empty() {
+            self.ctl
+                .ensure_requester_seed(&def.id)
+                .map_err(|e| LinkError::internal(e.to_string()))?;
+        }
+        Ok(Op::UpdateOnto {
+            id: def.id.clone(),
+            mode: def.mode,
+            params,
+            host: (!host.is_empty()).then(|| self.ctl.host_of(def).with(host)),
+            grants: grants.clone(),
+        })
+    }
+
+    /// The audit records of what [`Self::onto`] gave, and the rebuild for it.
+    fn note_added(&self, def: &LinkDef, added: &Added, sub: &str) {
         let LinkRights { host, grants } = &added.rights;
         if !host.is_empty() {
             let all = self.ctl.host_of(def).with(host);
-            self.ctl.set_host(&def.id, def.host.as_ref(), &all, sub)?;
+            self.ctl.record_host(&def.id, &all, sub);
         }
-        let mut granted = false;
         for g in grants {
-            granted |= self.set_grant(&def.id, &g.path, g.perm, sub)?;
+            let what = format!("{} {}", g.path, g.perm.name());
+            self.ctl
+                .record(sub, AuditOp::LinkGrant, &def.id, Status::Ok, &what);
         }
-        if granted {
+        if !grants.is_empty() {
             self.ctl.schedule_reload(Rebuild::Grants, &def.id);
         }
-        Ok(())
     }
 
     /// Previous params (oldest first) and the current one: `[{rev, params}]`.

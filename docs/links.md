@@ -361,7 +361,9 @@ of the driver `wasm`. The broker reads the params that it has for the link
   its component.
 - A new link on `app` or `driver` with an installed package as its component is
   made on `pkg:<name>`. A component that the driver does not run (an app in a
-  connection of `wasm`, for example) is refused.
+  connection of `wasm`, for example) is refused in an install and in an edit. In
+  a stored link or one of `wyrmd.json5` that connection fails by itself: the log
+  and `wyrmd check` say it.
 - A package that the params of a link still name is not removed, also when its
   connection is gone from the link's own tree: take it out of the params (Update)
   or remove the link. CAUTION: new params replace the link's own tree. Connections,

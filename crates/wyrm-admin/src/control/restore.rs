@@ -1190,7 +1190,10 @@ impl Control {
                     }
                     Err(e) => of_package.each(
                         &Owner::Package(p.name.clone()),
-                        [Ask::MarksUnknown(e.message)],
+                        [
+                            Ask::MarksUnknown(e.message.clone()),
+                            Ask::PortMarksUnknown(e.message),
+                        ],
                     ),
                 }
             }

@@ -200,7 +200,6 @@ impl EmbeddedHost for Drivers {
         if let Some(r) = builtin_check(driver, params) {
             return r.map(|_| ());
         }
-        components_fit(driver, params, &wyrm_link_wasm::package_world)?;
         match driver {
             "wasm" => Tree::from_params(params).map(|_| ()),
             "app" => <wyrm_link_wasm::App as Link>::Config::from_params(params).map(|_| ()),
@@ -227,6 +226,13 @@ impl EmbeddedHost for Drivers {
                 }
             }
             d => Err(LinkError::invalid_parameter(format!("unknown driver {d}"))),
+        }
+    }
+
+    fn components_fit(&self, driver: &str, params: &Value) -> Result<(), LinkError> {
+        match builtin_names().contains(&driver) {
+            true => Ok(()),
+            false => components_fit(driver, params, &wyrm_link_wasm::package_world),
         }
     }
 
@@ -301,6 +307,13 @@ impl EmbeddedHost for Drivers {
                     ))),
                 };
             }
+            // it reads the components: off the async workers, and the start does not wait for it
+            let (link, on, of) = (cfg.link.clone(), driver.clone(), params.clone());
+            tokio::task::spawn_blocking(move || {
+                if let Err(e) = components_fit(&on, &of, &wyrm_link_wasm::package_world) {
+                    tracing::warn!(%link, "{}", e.message);
+                }
+            });
             match driver.as_str() {
                 // a portable link on a WASM component (ADR 0023)
                 "app" => start_boxed::<wyrm_link_wasm::App>(session, cfg, params).await,
@@ -408,16 +421,20 @@ pub(super) fn app_component(name: &str, params: Value) -> Result<Value, LinkErro
 /// Links edited at runtime keep their own tree and are not looked at.
 pub(super) fn check_links(cfg: &Config) -> Result<Vec<String>, Error> {
     let links = cfg.config_links();
+    let host = Drivers::default();
     // a start gives process links their listener (`Config::listen_for_links`)
-    wyrm_admin::control::check_config_links(&Drivers::default(), &links, true)?;
+    wyrm_admin::control::check_config_links(&host, &links, true)?;
+    wyrm_link_wasm::set_component_root(wyrm_admin::control::component_store(&cfg.data_dir));
     let mut wrong = Vec::new();
     for l in links.iter().filter(|l| l.mode != Mode::External) {
         if let Some(r) = builtin_check(&l.driver, &l.params) {
             wrong.extend(r?.into_iter().map(|w| format!("links.{}: {w}", l.id)));
+        } else if let Err(e) = host.components_fit(&l.driver, &l.params) {
+            wrong.push(format!("links.{}: {}", l.id, e.message));
         }
     }
     wrong.extend(wyrm_admin::control::providers::not_here_yet(
-        &Drivers::default().drivers(),
+        &host.drivers(),
         &links,
         &cfg.package_apps(),
         &std::env::current_exe()?,
