@@ -3101,7 +3101,7 @@ async fn the_s7_link_goes_from_process_to_component_and_back() {
         Value::Map(kv.iter().map(own).collect())
     };
     let (addr, plc, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
-    let env = Env::start("usetcp", "").await;
+    let env = Env::start("uses7", "").await;
     let c = env.client().await.with_timeout(Duration::from_secs(60));
     let zip = driver_package_with("s7", "1.0.0", "S7 as a process", "s7", None);
     let watch = BrokerWatch::new(&env).await;
