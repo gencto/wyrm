@@ -2726,6 +2726,24 @@ async fn a_link_goes_from_process_to_component_and_back() {
     env.stop().await;
 }
 
+/// The refusal of `action` on `node`, from the broker that is up. A rebuild of the router ends
+/// with a short time in which the new router answers and the broker still says `busy: the broker
+/// is restarting; try again`: the caller tries again, as the text says, and so does this.
+async fn refusal_of_the_new_router(
+    c: &WyrmClient,
+    node: &str,
+    action: &str,
+    args: Value,
+) -> String {
+    eventually("the new router answers", 40, || async {
+        let e = c.invoke_one(node, action, args.clone()).await.unwrap_err();
+        use wyrm_core::Status::{Busy, Disconnected, Timeout};
+        let not_yet = [Timeout, Disconnected, Busy].into_iter().any(|s| e.is(s));
+        (!not_yet).then(|| e.to_string())
+    })
+    .await
+}
+
 /// ADR 0086, step 4: the same for a driver on a serial line. The port that a person entered goes with
 /// the link, and the component opens that one alone. No such device is here: each form says so.
 #[tokio::test(flavor = "multi_thread")]
@@ -2800,8 +2818,7 @@ async fn a_serial_link_goes_from_process_to_component_and_back() {
     assert_eq!(now.grants, was.grants);
     says("the component has the port of the person and tries it").await;
 
-    let e = c.invoke_one(&node, "use_package", to("mbus", false)).await;
-    let e = e.unwrap_err().to_string();
+    let e = refusal_of_the_new_router(&c, &node, "use_package", to("mbus", false)).await;
     assert!(e.contains("asks for"), "{e}");
     let r = invoke_rebuilt(&env, &node, "use_package", to("mbus", true)).await;
     r.unwrap();
@@ -3236,10 +3253,7 @@ async fn a_modbus_link_goes_from_process_to_component_and_back() {
     reads(2, "the component reads the device").await;
     assert!(device.lock().unwrap().connections > before);
 
-    let e = c
-        .invoke_one(&node, "use_package", to("modbus", false))
-        .await;
-    let e = e.unwrap_err().to_string();
+    let e = refusal_of_the_new_router(&c, &node, "use_package", to("modbus", false)).await;
     assert!(e.contains("asks for") || e.contains("no net list"), "{e}");
     let r = invoke_rebuilt(&env, &node, "use_package", to("modbus", true)).await;
     r.unwrap();
