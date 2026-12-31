@@ -191,6 +191,7 @@ impl Definition<'_> {
         let (id, agent) = (|| self.id.to_owned(), self.driver == AGENT_DRIVER);
         let built_in = || here.host.drivers().contains(&self.driver);
         let elsewhere = self.mode == Mode::External;
+        let packaged = self.driver.starts_with(packages::DRIVER_PREFIX);
         let refused = match rule {
             Rule::PackageMode => match self.package {
                 Some(p) if p.kind.mode() != self.mode => Some(E::PackageMode {
@@ -206,6 +207,7 @@ impl Definition<'_> {
                 .ids
                 .is_some_and(|c| c.peers().downstream.iter().any(|d| d == self.id))
                 .then(|| E::Site(id())),
+            // the registry as it is: `apply` drops the snapshot, under the lock of the store
             Rule::NoLink => here
                 .ids
                 .is_some_and(|c| c.snapshot().links.contains_key(self.id))
@@ -224,7 +226,6 @@ impl Definition<'_> {
                     .map(E::Secret)
             }
             Rule::BuiltIn => {
-                let packaged = self.driver.starts_with(packages::DRIVER_PREFIX);
                 (!elsewhere && !packaged && !built_in()).then(|| E::BuiltIn(self.driver.to_owned()))
             }
             Rule::Listener => (self.mode == Mode::Process && !here.listener).then_some(E::Listener),
@@ -233,7 +234,7 @@ impl Definition<'_> {
             Rule::AgentRefs => None,
             // any other driver is of a package, which checks the params where it starts, or is
             // not here
-            Rule::Params if !elsewhere && built_in() => here
+            Rule::Params if !elsewhere && !packaged && built_in() => here
                 .host
                 .validate(self.driver, self.params)
                 .err()
