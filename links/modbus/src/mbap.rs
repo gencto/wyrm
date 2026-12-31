@@ -256,24 +256,27 @@ mod tests {
         ]
     }
 
-    /// What a client sends for one request on a new connection.
-    async fn sent(by_tokio_modbus: bool, req: Request<'static>) -> Vec<u8> {
+    /// What a client sends for `requests` in a row on one connection. The device answers each
+    /// with an exception, so the next one goes out.
+    async fn sent(by_tokio_modbus: bool, requests: Vec<Request<'static>>) -> Vec<Vec<u8>> {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
             let (mut s, _) = listener.accept().await.unwrap();
             let mut all = Vec::new();
-            let mut tmp = [0u8; 512];
-            // the frame comes in one piece, or its rest within this time
-            while let Ok(Ok(n)) =
-                tokio::time::timeout(Duration::from_millis(100), s.read(&mut tmp)).await
-            {
-                if n == 0 {
-                    break;
+            loop {
+                let mut frame = vec![0u8; HEADER];
+                if s.read_exact(&mut frame).await.is_err() {
+                    return all;
                 }
-                all.extend_from_slice(&tmp[..n]);
+                let len = usize::from(u16::from_be_bytes([frame[4], frame[5]]));
+                frame.resize(HEADER + len - 1, 0);
+                s.read_exact(&mut frame[HEADER..]).await.unwrap();
+                let (id, unit, function) = (&frame[..2], frame[6], frame[7]);
+                let reply = [id, &[0, 0, 0, 3, unit, function | 0x80, 4]].concat();
+                s.write_all(&reply).await.unwrap();
+                all.push(frame);
             }
-            all
         });
         let mut ctx = match by_tokio_modbus {
             true => tokio_modbus::client::tcp::connect_slave(addr, Slave(17))
@@ -281,21 +284,32 @@ mod tests {
                 .unwrap(),
             false => attach_slave(TcpStream::connect(addr).await.unwrap(), Slave(17)),
         };
-        // no reply comes: the device closes
-        let call = ctx.call(req);
-        let unanswered = tokio::time::timeout(Duration::from_secs(5), call).await;
-        assert!(matches!(unanswered, Ok(Err(_))), "{unanswered:?}");
+        for req in requests {
+            let call = ctx.call(req.clone());
+            let answer = tokio::time::timeout(Duration::from_secs(5), call).await;
+            assert!(
+                matches!(answer, Ok(Ok(Err(ExceptionCode::ServerDeviceFailure)))),
+                "{req:?}: {answer:?}"
+            );
+        }
+        ctx.disconnect().await.unwrap();
         server.await.unwrap()
     }
 
-    /// The component's frames are those of the native form, byte for byte.
+    /// The component's frames are those of the native form, byte for byte: every request of
+    /// `tokio-modbus`, in a row on one connection, so each has the transaction id of its place.
     #[tokio::test]
     async fn requests_go_out_as_tokio_modbus_sends_them() {
-        for req in requests() {
-            let ours = sent(false, req.clone()).await;
-            assert!(ours.len() > HEADER, "{req:?}");
-            assert_eq!(ours, sent(true, req.clone()).await, "{req:?}");
+        let (ours, theirs) = (sent(false, requests()).await, sent(true, requests()).await);
+        assert_eq!(ours.len(), requests().len());
+        for ((ours, theirs), req) in ours.iter().zip(&theirs).zip(requests()) {
+            assert_eq!(ours, theirs, "{req:?}");
         }
+        let ids: Vec<u16> = ours
+            .iter()
+            .map(|f| u16::from_be_bytes([f[0], f[1]]))
+            .collect();
+        assert_eq!(ids, (0..requests().len() as u16).collect::<Vec<_>>());
     }
 
     #[test]
