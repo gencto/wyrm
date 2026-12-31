@@ -71,6 +71,7 @@ mod busy;
 mod claims;
 mod consent;
 mod declare;
+mod definition;
 mod enrollment;
 mod errors;
 mod host_grants;
