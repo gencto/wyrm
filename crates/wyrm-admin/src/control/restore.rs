@@ -1232,7 +1232,12 @@ fn of_backup(e: DefinitionError, id: &str) -> RestoreError {
         DefinitionError::Site(_) | DefinitionError::Operator => {
             RestoreError::IdTaken(id.to_owned())
         }
-        e => RestoreError::Install(e.into()),
+        // no rule of a backup: as an install says it
+        e @ (DefinitionError::PackageMode { .. }
+        | DefinitionError::Id(_)
+        | DefinitionError::Link(_)
+        | DefinitionError::Listener
+        | DefinitionError::AgentMode) => RestoreError::Install(e.into()),
     }
 }
 

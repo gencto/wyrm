@@ -45,7 +45,8 @@ fn log(tag: u32) -> Vec<String> {
 struct Ip {
     #[param(default = 0)]
     tag: u32,
-    #[param(default = "h", dest)]
+    // marked as an address: a component's would be a grant (ADR 0086), a native driver's is not
+    #[param(default = "h", dest, reach = "tcp", default_port = 502)]
     host: String,
     /// Required: a connection without it does not load.
     #[param(secret)]
@@ -1082,6 +1083,47 @@ async fn import_overwrite() {
     let o = run(&h, "c1/d1", "import", import_args(&p0, None, true)).await;
     assert_eq!(o.status, Some(Status::InvalidParameter), "{}", o.err);
     assert!(exists(&h, "c1/d1/p0").await);
+    h.stop().await;
+}
+
+/// ADR 0086: the params of an imported connection are no grant for a driver that is not trusted,
+/// until a person enters them with `edit`; that edit opens the connection again, also with the
+/// same params. A native driver is trusted and never looks at where its params came from: an
+/// `edit` that changes nothing restarts nothing, also when the driver marks an address.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_without_a_change_restarts_no_imported_connection_of_a_native_driver() {
+    let tag = 97;
+    let h = H::start(tree(tag)).await;
+    let c1 = export(&h, "c1").await;
+    // the same connection, come with an import: it keeps its password and starts
+    let mut args = import_args(&c1, None, true);
+    if let Value::Map(m) = &mut args {
+        m.insert("start".into(), Value::Bool(true));
+    }
+    ok(&h, "", "import", args).await;
+    wait("the imported connection polls", || {
+        state(&h, "c1") == is_state(NodeState::Connected)
+            && h.ctx()
+                .last("c1/d1/p0")
+                .is_some_and(|s| s.q == Quality::Good)
+    })
+    .await;
+    let opens = || log(tag).iter().filter(|l| *l == "open").count();
+    let (before, polled) = (opens(), log(tag).len());
+    let with = |host: &str| {
+        map(&[
+            ("tag", Value::UInt(tag.into())),
+            ("host", host.into()),
+            ("password", "pw-secret".into()),
+        ])
+    };
+    ok(&h, "c1", "edit", with("h1")).await;
+    wait("polls after the edit", || log(tag).len() >= polled + 5).await;
+    assert_eq!(opens(), before, "nothing is opened again");
+    assert_eq!(state(&h, "c1"), is_state(NodeState::Connected));
+    // a change still does
+    ok(&h, "c1", "edit", with("h2")).await;
+    wait("opened again for the new host", || opens() == before + 1).await;
     h.stop().await;
 }
 
