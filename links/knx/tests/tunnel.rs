@@ -316,3 +316,98 @@ async fn a_withdrawn_telegram_is_not_sent() {
     assert_eq!(kept.sent().await, Ok(()));
     assert_eq!(iface.next(300).await, None, "nothing else");
 }
+
+/// The tests with an interface that never stops sending take turns: one is enough for the machine.
+static FLOODS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Datagrams to whoever sends the first one to its address, without end, until it is dropped.
+struct Flood {
+    addr: SocketAddrV4,
+    _alive: std::sync::Arc<()>,
+}
+
+impl Flood {
+    fn new(frame: &Frame) -> Flood {
+        let sock = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let SocketAddr::V4(addr) = sock.local_addr().unwrap() else {
+            panic!("IPv4");
+        };
+        let alive = std::sync::Arc::new(());
+        let on = std::sync::Arc::downgrade(&alive);
+        let bytes = frame.encode().unwrap();
+        std::thread::spawn(move || {
+            sock.set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let Ok((_, peer)) = sock.recv_from(&mut [0u8; 512]) else {
+                return;
+            };
+            // several senders, each with a socket of its own: the queue of the peer must never
+            // be empty
+            std::thread::scope(|s| {
+                for _ in 0..6 {
+                    s.spawn(|| {
+                        let sock = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                        while on.strong_count() > 0 {
+                            // a full queue is no reason to stop
+                            sock.send_to(&bytes, peer).ok();
+                        }
+                    });
+                }
+            });
+        });
+        Flood {
+            addr,
+            _alive: alive,
+        }
+    }
+}
+
+/// The connect ends at its timeout while the interface sends other datagrams.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connect_ends_while_the_interface_keeps_sending() {
+    use wyrm_link_knx::bus::OpenError;
+
+    let _alone = FLOODS.lock().await;
+    let flood = Flood::new(&ack(0));
+    let cfg = TunnelCfg {
+        host: "127.0.0.1".into(),
+        port: flood.addr.port(),
+        nat: false,
+        timeout: Duration::from_millis(300),
+        heartbeat: Duration::from_secs(600),
+        rate_per_s: 1000,
+    };
+    // on a task of its own: the bound holds whatever the connect does
+    let opened = tokio::spawn(async move { Bus::tunnel(cfg).await.map(|_| ()) });
+    let ended = tokio::time::timeout(Duration::from_secs(10), opened).await;
+    drop(flood);
+    let opened = ended.expect("the connect goes on").unwrap();
+    assert!(matches!(opened, Err(OpenError::Timeout(300))), "{opened:?}");
+}
+
+/// A search ends at its time while one interface answers without end, and has that one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_ends_while_an_interface_keeps_answering() {
+    use wyrm_link_knx::proto::DeviceInfo;
+
+    let _alone = FLOODS.lock().await;
+    let flood = Flood::new(&Frame::SearchResponse {
+        control: Hpai(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 3671)),
+        device: DeviceInfo {
+            medium: 0x02,
+            address: IndividualAddr(0x1100),
+            serial: [0; 6],
+            mac: [0; 6],
+            name: "one".into(),
+        },
+    });
+    let to = flood.addr;
+    let search = tokio::spawn(async move {
+        wyrm_link_knx::bus::search(to, Ipv4Addr::LOCALHOST, Duration::from_millis(300)).await
+    });
+    let ended = tokio::time::timeout(Duration::from_secs(10), search).await;
+    drop(flood);
+    let found = ended.expect("the search goes on").unwrap().unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].device.name, "one");
+}

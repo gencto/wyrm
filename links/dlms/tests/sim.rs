@@ -2222,3 +2222,44 @@ async fn an_aarq_answered_by_something_else_is_not_a_timeout() {
     drop(s);
     meter.await.unwrap();
 }
+
+/// What a meter pushed is read in a bounded time although it pushes without end: the newest
+/// notifications are there, the session lives, and the next call reads on.
+#[tokio::test(flavor = "multi_thread")]
+async fn pushes_are_taken_while_the_meter_keeps_sending() {
+    for framing in [Framing::Wrapper, Framing::Hdlc] {
+        let sim = start(Meter::standard(), framing).await;
+        let mut s = session(&sim, framing).await;
+        sim.meter().push_on = true;
+        // the simulator has the connection once this push came
+        let t = std::time::Instant::now();
+        while s.take_pushes(|_| true).is_empty() {
+            assert!(t.elapsed() < Duration::from_secs(10), "no push");
+            sim.push();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            s = bounded_drain(s).await;
+        }
+        for _ in 0..3 {
+            s = bounded_drain(s).await;
+            let kept = s.take_pushes(|_| true).len();
+            assert!(
+                (1..=wyrm_link_dlms::push::MAX_KEPT).contains(&kept),
+                "{kept}"
+            );
+        }
+        sim.meter().push_on = false;
+    }
+}
+
+/// [`Session::drain`](wyrm_link_dlms::session::Session::drain) on a task of its own, so that the
+/// bound holds whatever it does.
+async fn bounded_drain(
+    mut s: wyrm_link_dlms::session::Session,
+) -> wyrm_link_dlms::session::Session {
+    let drained = tokio::spawn(async move {
+        s.drain().await;
+        s
+    });
+    let drained = tokio::time::timeout(Duration::from_secs(10), drained).await;
+    drained.expect("the read goes on").unwrap()
+}

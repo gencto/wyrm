@@ -241,6 +241,16 @@ fn http_bodies_and_bounds() {
         let e = get(&mut h).unwrap_err();
         assert!(e.message().contains(why), "{why}: {e}");
     }
+    // trailers that do not end: refused before the server has sent all of them
+    let mut recv = vec![b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n".to_vec()];
+    recv.extend(std::iter::repeat_n(b"X-T: 1\r\n".repeat(100), 1000));
+    let mut h = Fake {
+        recv,
+        ..Fake::default()
+    };
+    let e = get(&mut h).unwrap_err();
+    assert!(e.message().contains("trailers too long"), "{e}");
+    assert!(!h.recv.is_empty());
     // no line breaks in a request
     let mut h = Fake::default();
     let req = crate::http::Request {

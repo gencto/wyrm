@@ -175,6 +175,7 @@ forms! {
     scan_secondary_splits_collisions,
     register_book_creates_points,
     broken_and_silent_meters,
+    a_request_ends_on_a_line_that_is_never_quiet,
     connection_drop,
     a_stop_ends_a_scan,
     an_rs485_connection_reads,
@@ -709,6 +710,46 @@ async fn broken_and_silent_meters<F: Form>() {
     })
     .await;
     h.stop().await;
+}
+
+/// The tests with a line that never stops take turns: one is enough for the machine.
+static FLOODS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A request ends at its own bound while the line keeps sending: the meter has the error of its
+/// request (a broken answer, a selection that several answer), not of a call that was cut, and the
+/// connection is not opened again. The meter is read again once the line is quiet.
+async fn a_request_ends_on_a_line_that_is_never_quiet<F: Form>() {
+    let _alone = FLOODS.lock().await;
+    let points = || map(&[("energy", pt("0406", &[]))]);
+    for (meter, why) in [
+        (primary(1, points()), "broken answer"),
+        (secondary("12345678", points()), "several meters answered"),
+    ] {
+        let line = F::line(sim::demo()).await;
+        let h = start::<F>(&line, tree(&line, 200, map(&[("heat", meter)]))).await;
+        wait("good", || qual(&h, "c1/heat/energy") == Some(Quality::Good)).await;
+        line.line().lock().unwrap().noise = true;
+        let error = |h: &H<F>| match val(h, "c1/heat/error") {
+            Some(Value::Str(e)) => Some(e),
+            _ => None,
+        };
+        wait(&format!("{why}: an error"), || error(&h).is_some()).await;
+        // several requests more
+        let t = std::time::Instant::now();
+        while t.elapsed() < Duration::from_secs(3) {
+            if let Some(e) = error(&h) {
+                assert!(e.contains(why), "{e}");
+            }
+            assert_eq!(state(&h, "c1").as_deref(), Some("connected"), "{why}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        line.line().lock().unwrap().noise = false;
+        wait(&format!("{why}: good again"), || {
+            qual(&h, "c1/heat/energy") == Some(Quality::Good)
+        })
+        .await;
+        h.stop().await;
+    }
 }
 
 /// The gateway goes away: the connection fails, its meters are stopped

@@ -16,7 +16,8 @@
 //! Failure modes: [`Router::silent`] (reads, never answers),
 //! [`Router::delay_ms`] (every answer that late), [`Router::trap_menus`]
 //! (a print there is refused), [`Router::legacy_login`] (asks for the
-//! challenge of RouterOS before 6.43), [`Router::close_all`].
+//! challenge of RouterOS before 6.43), [`Router::flood`] (sentences without
+//! end), [`Router::close_all`].
 
 use crate::api::{encode_sentence, parse_sentence};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -36,6 +37,17 @@ pub struct Menu {
     pub items: Vec<BTreeMap<String, String>>,
 }
 
+/// What a router sends without end, in place of its answer ([`Router::flood`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flood {
+    /// The end of another command.
+    OtherTag,
+    /// Rows of the command asked.
+    Rows,
+    /// Sentences without a word.
+    Empty,
+}
+
 /// The simulated router.
 #[derive(Debug)]
 pub struct Router {
@@ -47,6 +59,8 @@ pub struct Router {
     pub delay_ms: u64,
     pub trap_menus: BTreeSet<String>,
     pub legacy_login: bool,
+    /// Commands after the login are answered by this, until it is taken away.
+    pub flood: Option<Flood>,
     /// Successful logins.
     pub logins: u32,
     /// Every command word received, in order.
@@ -181,6 +195,7 @@ impl Router {
             delay_ms: 0,
             trap_menus: BTreeSet::new(),
             legacy_login: false,
+            flood: None,
             logins: 0,
             log: Vec::new(),
             generation: 0,
@@ -296,19 +311,59 @@ fn lock(r: &Shared) -> std::sync::MutexGuard<'_, Router> {
     r.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-type Out = mpsc::UnboundedSender<Vec<u8>>;
+#[derive(Clone)]
+struct Out {
+    sentences: mpsc::UnboundedSender<Vec<u8>>,
+    /// Goes out as fast as the other end reads, and no faster.
+    flood: mpsc::Sender<Vec<u8>>,
+}
 
 fn send(out: &Out, words: &[String]) {
-    out.send(encode_sentence(words)).unwrap_or_default();
+    out.sentences
+        .send(encode_sentence(words))
+        .unwrap_or_default();
+}
+
+/// Answer `c` by the router's flood, if it has one, until it is taken away or the connection
+/// ends; `false`: it has none.
+async fn flood(c: &Cmd, r: &Shared, out: &Out) -> bool {
+    let Some(what) = lock(r).flood else {
+        return false;
+    };
+    let one = match what {
+        Flood::OtherTag => {
+            let other = Cmd::parse(vec![String::new(), ".tag=0".to_owned()]);
+            encode_sentence(&other.reply("!done", &BTreeMap::new()))
+        }
+        Flood::Rows => {
+            let row = BTreeMap::from([("name".to_owned(), "ether1".to_owned())]);
+            encode_sentence(&c.reply("!re", &row))
+        }
+        Flood::Empty => vec![0],
+    };
+    let many = one.repeat(64 * 1024 / one.len());
+    while lock(r).flood == Some(what) {
+        if out.flood.send(many.clone()).await.is_err() {
+            break;
+        }
+    }
+    true
 }
 
 /// One connection: a reader that answers each command on a task of its
 /// own, and a writer.
 async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(s: S, r: Shared) {
     let (mut rd, mut wr) = tokio::io::split(s);
-    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let (sentences, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let (flood, mut more) = mpsc::channel::<Vec<u8>>(1);
+    let tx = Out { sentences, flood };
     let writer = tokio::spawn(async move {
-        while let Some(b) = rx.recv().await {
+        loop {
+            let next = tokio::select! {
+                b = rx.recv() => b,
+                Some(b) = more.recv() => Some(b),
+            };
+            let Some(b) = next else { break };
             if wr.write_all(&b).await.is_err() {
                 break;
             }
@@ -427,7 +482,7 @@ async fn command(
         g.log.push(c.word.clone());
         (g.silent, g.delay_ms)
     };
-    if silent {
+    if silent || (c.word != "/login" && flood(&c, &r, &out).await) {
         return;
     }
     if delay > 0 {

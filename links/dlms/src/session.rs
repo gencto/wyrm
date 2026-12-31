@@ -68,6 +68,8 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 pub const MAX_BLOCKS: u32 = 10_000;
 /// Bytes of one long Get answer at most.
 pub const MAX_ANSWER: usize = 16 << 20;
+/// How long [`Session::drain`] reads from a meter that has more all the time.
+const DRAIN: Duration = Duration::from_millis(50);
 /// Attributes whose type a session keeps for writes at most (the
 /// writable points' attributes, [`Session::remember_type`]).
 pub const MAX_TYPES: usize = 4096;
@@ -855,13 +857,17 @@ impl Session {
 
     /// Read what the meter sent since the last request, without waiting:
     /// the data notifications are kept. A stream that ended is marked
-    /// broken once what it sent before is read.
+    /// broken once what it sent before is read. A meter that has more all
+    /// the time is left after [`DRAIN`]; the next call reads on.
     pub async fn drain(&mut self) {
+        let until = Instant::now() + DRAIN.min(self.timeout);
+        let mut again = false;
         loop {
             self.sift();
-            if self.dead.is_some() {
+            if self.dead.is_some() || (again && Instant::now() >= until) {
                 return;
             }
+            again = true;
             // an elapsed zero timeout: nothing more is there now
             let Ok(read) = tokio::time::timeout(Duration::ZERO, self.fill()).await else {
                 return;

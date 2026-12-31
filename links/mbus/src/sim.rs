@@ -133,6 +133,8 @@ pub struct Line {
     pub reads: u64,
     /// Selections seen.
     pub selections: u64,
+    /// The next request is answered by noise without end, until this is taken away.
+    pub noise: bool,
 }
 
 pub type Shared = Arc<Mutex<Line>>;
@@ -475,6 +477,22 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             },
             () = kick.notified() => return,
         };
+        let noisy = || line.lock().unwrap_or_else(|p| p.into_inner()).noise;
+        if noisy() {
+            // no start byte of a frame, and many at a time: the line is never empty. It is read
+            // meanwhile, since a master waits in the system until its request has left
+            let many = [0u8; 4096];
+            let (mut rd, mut wr) = tokio::io::split(&mut stream);
+            while noisy() && !stopped.load(Ordering::SeqCst) {
+                tokio::select! {
+                    r = wr.write_all(&many) => if r.is_err() { return },
+                    r = rd.read(&mut tmp) => if !matches!(r, Ok(1..)) { return },
+                    () = kick.notified() => return,
+                }
+            }
+            buf.clear();
+            continue;
+        }
         let came = tokio::time::Instant::now();
         buf.extend_from_slice(tmp.get(..n).unwrap_or_default());
         loop {

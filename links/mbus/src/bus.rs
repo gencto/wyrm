@@ -465,13 +465,16 @@ impl Bus {
     }
 
     /// Drop whatever waits on the line: an answer that came too late is
-    /// never taken for the next one.
+    /// never taken for the next one. A line that has more all the time is
+    /// left after [`GAP`], and the request has its own bound.
     async fn drain(&mut self) -> Result<(), BusError> {
         self.buf.clear();
+        let until = Instant::now() + GAP.min(self.timeout);
         let mut tmp = [0u8; 256];
         loop {
             match wyrm_link_io::timeout(Duration::ZERO, self.io.read(&mut tmp)).await {
                 Ok(Ok(0)) => return Err(BusError::closed()),
+                Ok(Ok(_)) if Instant::now() >= until => return Ok(()),
                 Ok(Ok(_)) => continue,
                 Ok(Err(e)) => return Err(io_error(e)),
                 Err(_elapsed) => return Ok(()),
@@ -542,6 +545,7 @@ impl Bus {
     async fn receive(&mut self, wait: Duration) -> Result<Got, BusError> {
         let deadline = Instant::now() + wait;
         let mut garbage = false;
+        let mut again = false;
         let mut tmp = [0u8; 512];
         loop {
             match frame::parse(&self.buf) {
@@ -560,16 +564,24 @@ impl Bus {
                 }
                 Parsed::Need(_) => {}
             }
-            match wyrm_link_io::timeout_at(deadline, self.io.read(&mut tmp)).await {
-                Ok(Ok(0)) => return Err(BusError::closed()),
-                Ok(Ok(n)) => self.buf.extend_from_slice(tmp.get(..n).unwrap_or_default()),
-                Ok(Err(e)) => return Err(io_error(e)),
-                Err(_elapsed) if !self.buf.is_empty() => {
+            // `timeout_at` does not look at its timer while reads are ready
+            let read = if again && Instant::now() >= deadline {
+                None
+            } else {
+                let read = wyrm_link_io::timeout_at(deadline, self.io.read(&mut tmp));
+                read.await.ok()
+            };
+            again = true;
+            match read {
+                Some(Ok(0)) => return Err(BusError::closed()),
+                Some(Ok(n)) => self.buf.extend_from_slice(tmp.get(..n).unwrap_or_default()),
+                Some(Err(e)) => return Err(io_error(e)),
+                None if !self.buf.is_empty() => {
                     self.buf.clear();
                     return Ok(Got::Bad(FrameError::Truncated));
                 }
-                Err(_elapsed) if garbage => return Ok(Got::Bad(FrameError::Garbage)),
-                Err(_elapsed) => return Ok(Got::Silent),
+                None if garbage => return Ok(Got::Bad(FrameError::Garbage)),
+                None => return Ok(Got::Silent),
             }
         }
     }
@@ -586,6 +598,18 @@ impl Bus {
             Ok(Err(e)) => Err(io_error(e)),
             Err(_elapsed) => Ok(true),
         }
+    }
+
+    /// Let what still arrives pass, until the line is quiet or `until`.
+    async fn let_pass(&mut self, until: Instant) -> Result<(), BusError> {
+        while !self.quiet(GAP.min(self.timeout)).await? {
+            self.buf.clear();
+            if Instant::now() >= until {
+                break;
+            }
+        }
+        self.buf.clear();
+        Ok(())
     }
 
     /// Send `f` and take its answer; a broken answer is asked for again
@@ -688,6 +712,7 @@ impl Bus {
         self.drain().await?;
         let sent = Instant::now();
         self.send(&f).await?;
+        let until = Instant::now() + self.timeout;
         let got = self.receive(self.timeout).await?;
         let answer = match got {
             Got::Silent => {
@@ -699,11 +724,8 @@ impl Bus {
         };
         self.outcomes.push(Outcome::Reply(sent.elapsed()));
         if answer == Select::Collision {
-            // let the rest of the answers pass
-            while !self.quiet(GAP.min(self.timeout)).await? {
-                self.buf.clear();
-            }
-            self.buf.clear();
+            // the rest of the answers
+            self.let_pass(until).await?;
         }
         if answer == Select::One {
             self.next_fcb[usize::from(ADDR_NETWORK)] = true;
@@ -726,11 +748,7 @@ impl Bus {
         self.drain().await?;
         self.send(&Frame::short(Control::SndNke, ADDR_NETWORK))
             .await?;
-        while !self.quiet(GAP.min(self.timeout)).await? {
-            self.buf.clear();
-        }
-        self.buf.clear();
-        Ok(())
+        self.let_pass(Instant::now() + self.timeout).await
     }
 
     /// Address `target` for the next requests: its primary address, or

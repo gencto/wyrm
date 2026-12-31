@@ -171,7 +171,17 @@ fn read_response(
                 .ok_or_else(|| lost("bad chunk size"))?;
             if size == 0 {
                 // trailers, up to the empty line: the connection stays clean for the next request
-                while !read_line(net, conn, &mut rest, timeout_ms)?.is_empty() {}
+                let mut trailers = 0;
+                loop {
+                    let line = read_line(net, conn, &mut rest, timeout_ms)?;
+                    if line.is_empty() {
+                        break;
+                    }
+                    trailers += line.len();
+                    if trailers > MAX_HEAD {
+                        return Err(lost("trailers too long"));
+                    }
+                }
                 break;
             }
             // checked before any sum: a huge size cannot overflow

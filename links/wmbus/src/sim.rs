@@ -108,6 +108,9 @@ pub struct State {
     pub requests: Vec<u8>,
     /// The AMB8465 appends the RSSI.
     pub amb_rssi: bool,
+    /// A request is answered by the answers to another one, without end,
+    /// until this is taken away.
+    pub other_answers: bool,
 }
 
 /// A running simulator.
@@ -165,6 +168,7 @@ pub async fn spawn(
         inject: Vec::new(),
         requests: Vec::new(),
         amb_rssi: true,
+        other_answers: false,
     }));
     let wake = Arc::new(Notify::new());
     let (s, w) = (Arc::clone(&state), Arc::clone(&wake));
@@ -259,6 +263,15 @@ fn answer(proto: Proto, id: u8, state: &Mutex<State>) -> Option<Vec<u8>> {
     }
 }
 
+/// An answer to a request that the link does not send.
+fn other_answer(proto: Proto) -> Vec<u8> {
+    match proto {
+        Proto::Im871a => im871a::message(im871a::DEVMGMT, 0x7E, &[], None, false),
+        Proto::Amb8465 => amb8465::command(0x7E | amb8465::REPLY, &[0]),
+        Proto::Hex => Vec::new(),
+    }
+}
+
 async fn serve(
     sock: TcpStream,
     proto: Proto,
@@ -307,6 +320,13 @@ async fn serve(
         }
         while let Some(m) = dec.message() {
             if let Message::Reply { id, .. } = m {
+                // many at a time: the reader must never find the stream empty
+                let many = other_answer(proto).repeat(4096);
+                while lock(&state).other_answers {
+                    if tx.send(many.clone()).await.is_err() {
+                        break;
+                    }
+                }
                 if let Some(b) = answer(proto, id, &state) {
                     if tx.send(b).await.is_err() {
                         break;

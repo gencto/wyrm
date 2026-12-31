@@ -590,3 +590,30 @@ async fn auto_add_takes_every_meter_heard() {
     assert_ne!(st, Some(Status::Ok));
     assert!(msg.contains("no key"), "{msg}");
 }
+
+/// A receiver that answers other requests without end is not opened, after the timeout, as one
+/// that says nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_ends_while_the_receiver_keeps_sending() {
+    use wyrm_link_wmbus::radio::{self, OpenError};
+    use wyrm_link_wmbus::stick::{Kind, LinkMode};
+
+    for (proto, kind) in [
+        (Proto::Im871a, Kind::Im871a),
+        (Proto::Amb8465, Kind::Amb8465 { rssi: false }),
+    ] {
+        let sim = sim(proto).await;
+        sim.state().other_answers = true;
+        let io = tokio::net::TcpStream::connect(sim.addr()).await.unwrap();
+        let wait = Duration::from_millis(300);
+        // on a task of its own: the bound holds whatever the open does
+        let opened = tokio::spawn(async move {
+            let opened = radio::open(Box::new(io), kind, LinkMode::T1, wait, false).await;
+            opened.map(|_| ())
+        });
+        let ended = tokio::time::timeout(Duration::from_secs(10), opened).await;
+        sim.state().other_answers = false;
+        let opened = ended.expect("the open goes on").unwrap();
+        assert!(matches!(opened, Err(OpenError::NoAnswer(_))), "{opened:?}");
+    }
+}
