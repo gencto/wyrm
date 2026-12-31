@@ -48,16 +48,27 @@
 //!   Folders deeper than [`MAX_FOLDER_DEPTH`] go into the deepest one.
 
 use crate::codec::DType;
-use crate::{Conn, Device, ModbusDriver, Point, Table};
+use crate::{Conn, Device, Point, Table};
+#[cfg(not(feature = "native"))]
+use held::MAX_FOLDER_DEPTH;
 use serde_json::{Map as JsonMap, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
 use wyrm_core::meta::ActionResult;
 use wyrm_core::{ActionMeta, Perm, TypeCode, Value};
+use wyrm_driver_api::branch::{self, Level, Node};
+use wyrm_driver_api::{Args, Converted, LinkError, Params};
 use wyrm_link_api::serial::serial_path_ok;
-use wyrm_link_sdk::driver::branch::{self, Level, Node};
-use wyrm_link_sdk::driver::framework::{reserved_names, MAX_FOLDER_DEPTH};
-use wyrm_link_sdk::driver::{Converted, Params};
-use wyrm_link_sdk::{Args, LinkError};
+#[cfg(feature = "native")]
+use wyrm_link_sdk::driver::framework::MAX_FOLDER_DEPTH;
+
+/// The names that a node of this driver cannot have.
+#[cfg(feature = "native")]
+fn reserved_names() -> Vec<&'static str> {
+    wyrm_link_sdk::driver::framework::reserved_names::<crate::ModbusDriver>()
+}
+
+#[cfg(not(feature = "native"))]
+use held::reserved_names;
 
 /// The root action.
 pub const ACTION: &str = "import_dsa";
@@ -476,7 +487,7 @@ impl Conv {
     /// reserved names and those `taken` says are; a change goes in `renamed`.
     fn name(&mut self, name: &str, path: &str, at: &str, taken: impl Fn(&str) -> bool) -> String {
         let base = sanitize(name);
-        let reserved = reserved_names::<ModbusDriver>();
+        let reserved = reserved_names();
         let free = |n: &str| !reserved.contains(&n) && !taken(n);
         let id = if free(&base) {
             base
@@ -1244,10 +1255,57 @@ fn dtype(name: &str, bits: bool, bit: i64) -> Result<(DType, u64), (Attr, String
     }
 }
 
+/// What the framework says natively, for a component, which has no framework: it is in the
+/// broker. The test `the_component_knows_the_names_of_the_framework` holds the two together.
+#[cfg(any(not(feature = "native"), test))]
+mod held {
+    /// `wyrm_link_sdk::driver::framework::MAX_FOLDER_DEPTH`.
+    pub(super) const MAX_FOLDER_DEPTH: usize = 4;
+
+    wyrm_core::name_enum! {
+        /// `wyrm_link_sdk::driver::framework::reserved_names` of this driver, in its order.
+        pub(super) enum Reserved as "reserved name" without codec {
+            Status => "status",
+            Error => "error",
+            Requests => "requests",
+            Errors => "errors",
+            Timeouts => "timeouts",
+            Exceptions => "exceptions",
+            Reopens => "reopens",
+            LastRttMs => "last_rtt_ms",
+            AvgRttMs => "avg_rtt_ms",
+            Edit => "edit",
+            Remove => "remove",
+            Restart => "restart",
+            Start => "start",
+            Stop => "stop",
+            Export => "export",
+            Rescan => "rescan",
+            Copy => "copy",
+            Import => "import",
+        }
+    }
+
+    pub(super) fn reserved_names() -> Vec<&'static str> {
+        Reserved::NAMES.to_vec()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use wyrm_core::meta::{Editor, ParamMeta};
+
+    /// A component cannot ask the framework, which is in the broker: its copy is the framework's.
+    #[test]
+    fn the_component_knows_the_names_of_the_framework() {
+        use wyrm_link_sdk::driver::framework;
+        assert_eq!(
+            held::reserved_names(),
+            framework::reserved_names::<crate::ModbusDriver>()
+        );
+        assert_eq!(held::MAX_FOLDER_DEPTH, framework::MAX_FOLDER_DEPTH);
+    }
 
     /// The form as it was written out before the struct declared it.
     #[test]

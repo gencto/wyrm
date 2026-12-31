@@ -11,9 +11,74 @@ use std::time::Duration;
 use wyrm_core::{Perm, Quality, Status, Value};
 use wyrm_link_modbus::{sim, Modbus};
 use wyrm_link_sdk::driver::Tree;
-use wyrm_link_sdk::TestHarness;
+use wyrm_link_sdk::{Link, TestHarness};
+use wyrm_link_wasm::driver::DriverConfig;
+use wyrm_link_wasm::DriverLink;
+use wyrm_wasm_host::NetPolicy;
 
-type H = TestHarness<Modbus>;
+#[path = "component/mod.rs"]
+mod component;
+
+/// A form of the link, started on the simulator at `port`.
+trait Form {
+    type L: Link;
+    fn config(port: u16) -> <Self::L as Link>::Config;
+}
+
+type H<F> = TestHarness<<F as Form>::L>;
+
+/// The driver compiled in.
+struct Native;
+
+impl Form for Native {
+    type L = Modbus;
+    fn config(port: u16) -> Tree {
+        tree(port)
+    }
+}
+
+/// The driver as a component (ADR 0086), through the host.
+struct Component;
+
+impl Form for Component {
+    type L = DriverLink;
+    fn config(port: u16) -> DriverConfig {
+        DriverConfig {
+            // loopback needs an entry of `net` beside the address that was entered
+            net: NetPolicy::parse(&format!("127.0.0.1:{port}")).unwrap(),
+            ..component::config(tree(port))
+        }
+    }
+}
+
+/// Each scenario in both forms; the component's skip without the target wasm32-unknown-unknown.
+macro_rules! forms {
+    ($($test:ident,)*) => {
+        mod native {
+            $(#[tokio::test(flavor = "multi_thread")]
+            async fn $test() {
+                super::$test::<super::Native>().await;
+            })*
+        }
+        mod wasm {
+            $(#[tokio::test(flavor = "multi_thread")]
+            async fn $test() {
+                if super::component::package().is_none() {
+                    eprintln!("SKIP: target wasm32-unknown-unknown is not installed");
+                    return;
+                }
+                super::$test::<super::Component>().await;
+            })*
+        }
+    };
+}
+
+forms! {
+    scan_finds_the_models_and_the_identification,
+    no_marker_is_not_found,
+    create_makes_scaled_points_and_merges_again,
+    a_selected_model_with_writable_settings_writes_through_its_scale_factor,
+}
 
 fn map(kv: &[(&str, Value)]) -> Value {
     Value::Map(
@@ -46,12 +111,17 @@ async fn wait(what: &str, mut f: impl FnMut() -> bool) {
     }
 }
 
-fn connected(h: &H) -> bool {
+fn connected(h: &TestHarness<impl Link>) -> bool {
     matches!(h.ctx().last("c1/status").map(|s| s.v), Some(Value::UInt(i))
         if wyrm_link_sdk::driver::NodeState::NAMES.get(i as usize) == Some(&"connected"))
 }
 
-async fn act(h: &H, action: &str, args: Value, perm: Perm) -> (Option<Status>, Value, String) {
+async fn act(
+    h: &TestHarness<impl Link>,
+    action: &str,
+    args: Value,
+    perm: Perm,
+) -> (Option<Status>, Value, String) {
     let mut r = h.invoke("c1/inv", action, args, Some(h.ptok(perm))).await;
     assert_eq!(r.len(), 1, "{action}: one reply");
     let r = r.remove(0);
@@ -88,17 +158,17 @@ fn strs(v: &Value) -> Vec<String> {
     }
 }
 
-async fn start() -> (H, sim::Device) {
+async fn start<F: Form>() -> (H<F>, sim::Device) {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().region = Some(sim::sunspec_inverter().unwrap());
-    let h = H::start(tree(addr.port())).await;
+    let h: H<F> = TestHarness::start(F::config(addr.port())).await;
     wait("connected", || connected(&h)).await;
     // the server task lives as long as the test
     std::mem::forget(_task);
     (h, dev)
 }
 
-fn last(h: &H, p: &str) -> Option<wyrm_core::Sample> {
+fn last(h: &TestHarness<impl Link>, p: &str) -> Option<wyrm_core::Sample> {
     h.ctx().last(&format!("c1/inv/sunspec/{p}"))
 }
 
@@ -106,9 +176,8 @@ fn near(v: &Value, want: f64) -> bool {
     v.as_f64().is_some_and(|x| (x - want).abs() < 1e-9)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn scan_finds_the_models_and_the_identification() {
-    let (h, _dev) = start().await;
+async fn scan_finds_the_models_and_the_identification<F: Form>() {
+    let (h, _dev) = start::<F>().await;
     let (s, v, m) = act(&h, "sunspec_scan", map(&[]), Perm::Read).await;
     assert_eq!(s, Some(Status::Ok), "{m}");
     assert_eq!(get(&v, "base"), &Value::UInt(40_000));
@@ -137,10 +206,9 @@ async fn scan_finds_the_models_and_the_identification() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn no_marker_is_not_found() {
+async fn no_marker_is_not_found<F: Form>() {
     let (addr, _dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
-    let h = H::start(tree(addr.port())).await;
+    let h: H<F> = TestHarness::start(F::config(addr.port())).await;
     wait("connected", || connected(&h)).await;
     let (s, _, m) = act(&h, "sunspec_scan", map(&[]), Perm::Read).await;
     assert_eq!(s, Some(Status::NotFound), "{m}");
@@ -148,9 +216,8 @@ async fn no_marker_is_not_found() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn create_makes_scaled_points_and_merges_again() {
-    let (h, dev) = start().await;
+async fn create_makes_scaled_points_and_merges_again<F: Form>() {
+    let (h, dev) = start::<F>().await;
     let args = map(&[("poll_s", Value::Float(0.05))]);
     let (s, v, m) = act(&h, "create_from_sunspec", args.clone(), Perm::Config).await;
     assert_eq!(s, Some(Status::Ok), "{m}");
@@ -220,9 +287,8 @@ async fn create_makes_scaled_points_and_merges_again() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_selected_model_with_writable_settings_writes_through_its_scale_factor() {
-    let (h, dev) = start().await;
+async fn a_selected_model_with_writable_settings_writes_through_its_scale_factor<F: Form>() {
+    let (h, dev) = start::<F>().await;
     let args = map(&[
         ("select", "battery".into()),
         ("folder", "bat".into()),

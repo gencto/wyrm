@@ -31,6 +31,7 @@ jobs:
       - run: cargo build -p wyrm-link-bacnet --no-default-features --features wasm --lib --target wasm32-unknown-unknown
       - run: cargo build -p wyrm-link-enip --no-default-features --features wasm --lib --target wasm32-unknown-unknown
       - run: cargo build -p wyrm-link-s7 --no-default-features --features wasm --lib --target wasm32-unknown-unknown
+      - run: cargo build -p wyrm-link-modbus --no-default-features --features wasm --lib --target wasm32-unknown-unknown
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       # ADR 0073: a build names the links it carries; the smaller sets must keep building
       - run: cargo clippy -p wyrmd --no-default-features -- -D warnings

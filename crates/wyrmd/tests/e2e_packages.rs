@@ -2708,8 +2708,8 @@ async fn a_link_goes_from_process_to_component_and_back() {
     call(node.clone(), "update", params).await;
     reads(2, "the component reads the agent with the sealed passwords").await;
 
-    let e = c.invoke_one(&node, "use_package", to("snmp")).await;
-    assert!(e.unwrap_err().to_string().contains("no net list"));
+    let e = refusal_of_the_new_router(&c, &node, "use_package", to("snmp")).await;
+    assert!(e.contains("no net list"), "{e}");
     let back = map(&[("package", "snmp".into()), ("accept", Value::Bool(true))]);
     let r = invoke_rebuilt(&env, &node, "use_package", back).await;
     r.unwrap();
@@ -2724,6 +2724,24 @@ async fn a_link_goes_from_process_to_component_and_back() {
     assert_eq!(params, map(&[]));
     reads(3, "the process reads the agent again").await;
     env.stop().await;
+}
+
+/// The refusal of `action` on `node`, from the broker that is up. A rebuild of the router ends
+/// with a short time in which the new router answers and the broker still says `busy: the broker
+/// is restarting; try again`: the caller tries again, as the text says, and so does this.
+async fn refusal_of_the_new_router(
+    c: &WyrmClient,
+    node: &str,
+    action: &str,
+    args: Value,
+) -> String {
+    eventually("the new router answers", 40, || async {
+        let e = c.invoke_one(node, action, args.clone()).await.unwrap_err();
+        use wyrm_core::Status::{Busy, Disconnected, Timeout};
+        let not_yet = [Timeout, Disconnected, Busy].into_iter().any(|s| e.is(s));
+        (!not_yet).then(|| e.to_string())
+    })
+    .await
 }
 
 /// ADR 0086, step 4: the same for a driver on a serial line. The port that a person entered goes with
@@ -2800,8 +2818,8 @@ async fn a_serial_link_goes_from_process_to_component_and_back() {
     assert_eq!(now.grants, was.grants);
     says("the component has the port of the person and tries it").await;
 
-    let e = c.invoke_one(&node, "use_package", to("mbus", false)).await;
-    assert!(e.unwrap_err().to_string().contains("asks for"));
+    let e = refusal_of_the_new_router(&c, &node, "use_package", to("mbus", false)).await;
+    assert!(e.contains("asks for"), "{e}");
     let r = invoke_rebuilt(&env, &node, "use_package", to("mbus", true)).await;
     r.unwrap();
     let back = env.ctl.registry().links["m1"].clone();
@@ -3070,8 +3088,8 @@ async fn a_tcp_link_goes_from_process_to_component_and_back() {
     reads(2, "the component reads the controller").await;
     assert!(plc.lock().unwrap().c.sessions > sessions);
 
-    let e = c.invoke_one(&node, "use_package", to("enip", false)).await;
-    assert!(e.unwrap_err().to_string().contains("no net list"));
+    let e = refusal_of_the_new_router(&c, &node, "use_package", to("enip", false)).await;
+    assert!(e.contains("no net list"), "{e}");
     let r = invoke_rebuilt(&env, &node, "use_package", to("enip", true)).await;
     r.unwrap();
     let back = env.ctl.registry().links["e1"].clone();
@@ -3189,8 +3207,8 @@ async fn the_s7_link_goes_from_process_to_component_and_back() {
     call(node.clone(), "update", params).await;
     reads(2, "the component reads the PLC").await;
 
-    let e = c.invoke_one(&node, "use_package", to("s7", false)).await;
-    assert!(e.unwrap_err().to_string().contains("no net list"));
+    let e = refusal_of_the_new_router(&c, &node, "use_package", to("s7", false)).await;
+    assert!(e.contains("no net list"), "{e}");
     let r = invoke_rebuilt(&env, &node, "use_package", to("s7", true)).await;
     r.unwrap();
     let back = env.ctl.registry().links["p1"].clone();
@@ -3216,6 +3234,175 @@ fn a_directory_belongs_to_one_test() {
     let refused = as_test("two").unwrap_err();
     let said = refused.downcast_ref::<String>().unwrap();
     assert!(said.contains("of the test one: two needs"), "{said}");
+}
+
+/// ADR 0086, step 5: the same for a driver over TCP, with Modbus. The address that a person
+/// entered goes with the link, and the component dials that one alone; a slave of the link stays
+/// in the tree and says that it needs the process package.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_modbus_link_goes_from_process_to_component_and_back() {
+    use wyrm_link_modbus::sim;
+    let Some(component) = component_with("wyrm-link-modbus", &["--no-default-features"]) else {
+        eprintln!("SKIP a_modbus_link_goes_from_process: no wasm32-unknown-unknown target");
+        return;
+    };
+    let map = |kv: &[(&str, Value)]| {
+        let own = |(k, v): &(&str, Value)| ((*k).to_owned(), v.clone());
+        Value::Map(kv.iter().map(own).collect())
+    };
+    let (addr, device, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
+    let env = Env::start("usemodbus", "").await;
+    let c = env.client().await.with_timeout(Duration::from_secs(60));
+    // who installs the component reads where an address is a grant, and that it opens a port
+    let wasm = |serial: Option<u32>| {
+        let caps = wyrm_link_sdk::package::Capabilities {
+            serial,
+            ..Default::default()
+        };
+        let world = "wyrm:driver@0.1.0";
+        echo_app_zip_of_world("modbus-wasm", "1.0.0", &component, caps, world)
+    };
+    let (ok, msg) = install_zip(&c, "other", wasm(None)).await;
+    assert!(!ok && msg.contains("serial"), "{msg}");
+    let host = "host of ip_connection (tcp to the port in port, default 502)";
+    // the slave has the mark too: the form of each kind lists the ports of the host
+    let port = "each connection may open the serial port that a person enters in serial_port of \
+                serial_connection, serial_port of serial_slave";
+    let (ok, msg) = install_zip_with(&c, "other", wasm(Some(1)), false).await;
+    assert!(!ok && msg.contains(host) && msg.contains(port), "{msg}");
+    let (ok, msg) = install_zip(&c, "other", wasm(Some(1))).await;
+    assert!(ok, "{msg}");
+    assert!(msg.contains(host) && msg.contains(port), "{msg}");
+    let other = format!("wy/{SITE}/sys/links/other");
+    c.invoke_one(&other, "remove", map(&[])).await.unwrap();
+
+    let zip = driver_package_with("modbus", "1.0.0", "Modbus as a process", "modbus", None);
+    // a new process link rebuilds the router, and an answer on its way then is lost
+    let watch = BrokerWatch::new(&env).await;
+    let (ok, msg) = install_zip(&c, "m1", zip).await;
+    assert!(ok, "{msg}");
+    watch.rebuilt("the rebuild after the install of m1").await;
+    let root = format!("wy/{SITE}/downstream/m1");
+    let call = |path: String, action: &'static str, args: Value| {
+        let c = &c;
+        async move {
+            eventually(action, 30, || {
+                let (args, path) = (args.clone(), path.clone());
+                async move {
+                    let r = c.invoke_one(&path, action, args).await;
+                    r.inspect_err(|e| eprintln!("{path} {action}: {e}")).ok()
+                }
+            })
+            .await
+        }
+    };
+    let conn = map(&[
+        ("name", "c1".into()),
+        ("host", "127.0.0.1".into()),
+        ("port", Value::UInt(addr.port().into())),
+        ("timeout_ms", Value::UInt(500)),
+    ]);
+    call(root.clone(), "add_ip_connection", conn).await;
+    let dev = map(&[("name", "d1".into()), ("ping", "none".into())]);
+    call(format!("{root}/c1"), "add_device", dev).await;
+    let point = map(&[
+        ("name", "n".into()),
+        ("table", "holding".into()),
+        ("addr", Value::UInt(10)),
+        ("dtype", "u16".into()),
+        ("poll_s", Value::Float(0.05)),
+    ]);
+    call(format!("{root}/c1/d1"), "add_point", point).await;
+    let listen = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let slave_port = listen.local_addr().unwrap().port();
+    drop(listen);
+    let slave = map(&[
+        ("name", "s1".into()),
+        ("listen_port", Value::UInt(slave_port.into())),
+    ]);
+    call(root.clone(), "add_ip_slave", slave).await;
+    let key = format!("{root}/c1/d1/n");
+    let reads = |n: u16, what: &'static str| {
+        device.lock().unwrap().holding[10] = n;
+        let (c, key) = (&c, key.clone());
+        async move {
+            eventually(what, 40, || async {
+                let v = last_val(c, &key).await?.as_f64()?;
+                (v == f64::from(n)).then_some(())
+            })
+            .await
+        }
+    };
+    let says = |leaf: &'static str, part: &'static str| {
+        let (c, key) = (&c, format!("{root}/{leaf}/error"));
+        async move {
+            eventually(part, 40, || async {
+                let v = last_val(c, &key).await?;
+                matches!(&v, Value::Str(s) if s.contains(part)).then_some(())
+            })
+            .await
+        }
+    };
+    reads(1, "the process reads the device").await;
+    let listens = || std::net::TcpStream::connect(("127.0.0.1", slave_port)).is_ok();
+    eventually("the slave of the process listens", 40, || async {
+        listens().then_some(())
+    })
+    .await;
+    let was = env.ctl.registry().links["m1"].clone();
+    let node = format!("wy/{SITE}/sys/links/m1");
+    let to = |p: &str, accept: bool| map(&[("package", p.into()), ("accept", Value::Bool(accept))]);
+    // the move names the address that the component gets, and the client may still be on its way
+    // to the new router, which answers `busy` until all of the broker is up
+    let e = eventually("the new router answers", 40, || async {
+        let r = c.invoke_one(&node, "use_package", to("modbus-wasm", false));
+        let e = r.await.unwrap_err();
+        use wyrm_core::Status::{Busy, Disconnected, Timeout};
+        let not_yet = [Timeout, Disconnected, Busy].into_iter().any(|s| e.is(s));
+        (!not_yet).then_some(e)
+    })
+    .await;
+    let e = e.to_string();
+    assert!(e.contains(host) && e.contains(port), "{e}");
+    let r = invoke_rebuilt(&env, &node, "use_package", to("modbus-wasm", true)).await;
+    r.unwrap();
+    let now = env.ctl.registry().links["m1"].clone();
+    assert_eq!(
+        (now.driver.as_str(), now.mode),
+        ("pkg:modbus-wasm", wyrm_admin::Mode::Embedded)
+    );
+    assert_eq!(now.grants, was.grants);
+    // The typed address is loopback, so the component is refused until `net` lets it. The slave
+    // is kept and says where it runs.
+    says("c1", "net list").await;
+    says("s1", "process package modbus").await;
+    assert!(!listens(), "no slave listens in the component");
+    let before = device.lock().unwrap().connections;
+    let net = format!("127.0.0.1:{}", addr.port());
+    let params = map(&[("params", map(&[("net", net.as_str().into())]))]);
+    call(node.clone(), "update", params).await;
+    reads(2, "the component reads the device").await;
+    assert!(device.lock().unwrap().connections > before);
+
+    let e = refusal_of_the_new_router(&c, &node, "use_package", to("modbus", false)).await;
+    assert!(e.contains("asks for") || e.contains("no net list"), "{e}");
+    let r = invoke_rebuilt(&env, &node, "use_package", to("modbus", true)).await;
+    r.unwrap();
+    let back = env.ctl.registry().links["m1"].clone();
+    assert_eq!(
+        (back.driver.as_str(), back.mode),
+        ("pkg:modbus", wyrm_admin::Mode::Process)
+    );
+    assert_eq!(back.grants, was.grants);
+    // nothing of the component is left in its params
+    let params: Value = wyrm_core::codec::from_slice(&back.params).unwrap();
+    assert_eq!(params, map(&[]));
+    reads(3, "the process reads the device again").await;
+    eventually("the slave of the process listens again", 40, || async {
+        listens().then_some(())
+    })
+    .await;
+    env.stop().await;
 }
 
 /// ADR 0086: an update that changes nothing but the default of an address asks.
