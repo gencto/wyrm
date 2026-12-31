@@ -2850,7 +2850,12 @@ async fn a_bacnet_link_goes_from_process_to_component_and_back() {
     let to = |p: &str, accept: bool| map(&[("package", p.into()), ("accept", Value::Bool(accept))]);
     let e = c.invoke_one(&node, "use_package", to("bacnet-wasm", false));
     let e = e.await.unwrap_err().to_string();
-    for asks in ["udp:bind:47808", "udp:broadcast:47808", "broadcast", "bbmd"] {
+    for asks in [
+        "udp:bind:47808",
+        "udp:broadcast:47808",
+        "broadcast (udp to its port or 47808; broadcast is 255.255.255.255:47808 at first)",
+        "bbmd (udp to its port or 47808)",
+    ] {
         assert!(e.contains(asks), "{asks}: {e}");
     }
     let r = invoke_rebuilt(&env, &node, "use_package", to("bacnet-wasm", true)).await;

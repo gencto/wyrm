@@ -1580,9 +1580,13 @@ async fn who_is_to_a_broadcast_address_native() {
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 async fn who_is_to_a_broadcast_address_wasm() {
-    if component::package().is_some() {
-        who_is_to_a_broadcast_address::<Component>().await;
+    if component::package().is_none() {
+        eprintln!(
+            "SKIP who_is_to_a_broadcast_address: target wasm32-unknown-unknown is not installed"
+        );
+        return;
     }
+    who_is_to_a_broadcast_address::<Component>().await;
 }
 
 /// The component sends to the addresses of its `net` list only: a device elsewhere fails alone
@@ -1591,6 +1595,7 @@ async fn who_is_to_a_broadcast_address_wasm() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_component_keeps_to_its_net_list() {
     if component::package().is_none() {
+        eprintln!("SKIP the_component_keeps_to_its_net_list: target wasm32-unknown-unknown is not installed");
         return;
     }
     let (addr, _dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
