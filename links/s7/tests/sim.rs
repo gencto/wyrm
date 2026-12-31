@@ -106,6 +106,7 @@ both_forms! {
     a_lost_plc_fails_the_connection_and_reconnects,
     a_late_reply_is_dropped,
     a_plc_that_never_stops_sending_is_a_timeout,
+    the_bookkeeping_of_dropped_replies_is_bounded,
     ping_and_commissioning_actions,
     rack_slot_and_type_make_the_tsap,
     add_point_validates_the_address,
@@ -959,6 +960,58 @@ async fn a_plc_that_never_stops_sending_is_a_timeout<F: Form>() {
         .await;
         h.stop().await;
     }
+}
+
+/// Dropped replies are counted, not kept, for a timeout of seconds: the connection stays, the
+/// diagnostics have each timeout and a bounded number of late replies for it, and
+/// `connection_info` has them all.
+async fn the_bookkeeping_of_dropped_replies_is_bounded<F: Form>() {
+    let (addr, dev, _sim) = sim::spawn("127.0.0.1:0").await.unwrap();
+    dev.lock().unwrap().db(1, 1000)[1] = 5;
+    let points = map(&[("v", pt("DB1.DBW0", &[]))]);
+    let conn = [("timeout_ms", Value::UInt(3000))];
+    let h = start::<F>(addr.port(), tree(addr.port(), &conn, &[], points)).await;
+    wait("good", || q(&h, "v") == Some(Quality::Good)).await;
+    let connections = dev.lock().unwrap().connections;
+    dev.lock().unwrap().flood = Some(sim::Flood::Late);
+    wait("a request timed out", || {
+        q(&h, "v").is_some_and(|q| q != Quality::Good)
+    })
+    .await;
+    dev.lock().unwrap().flood = None;
+    wait("good again", || q(&h, "v") == Some(Quality::Good)).await;
+    assert_eq!(
+        dev.lock().unwrap().connections,
+        connections,
+        "the connection was not opened again"
+    );
+    let (s, info, _) = act(&h, "c1", "connection_info", map(&[]), Perm::Read).await;
+    assert_eq!(s, Some(Status::Ok));
+    let Some(Value::Map(info)) = info else {
+        panic!("{info:?}");
+    };
+    let Some(Value::UInt(all)) = info.get("late_replies") else {
+        panic!("{info:?}");
+    };
+    let count = |leaf: &str| match h.ctx().last(&format!("c1/{leaf}")).map(|s| s.v) {
+        Some(Value::UInt(n)) => n,
+        _ => 0,
+    };
+    // the leaves are published every 10 s
+    let t0 = std::time::Instant::now();
+    while count("timeouts") == 0 && t0.elapsed() < Duration::from_secs(15) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (timeouts, late) = (count("timeouts"), count("late_replies"));
+    assert!(timeouts > 0, "the timeout is counted beside {late} replies");
+    let most = u64::from(wyrm_link_s7::client::MAX_LATE_COUNTED);
+    // the request that was on its way when the PLC stopped may add its own
+    assert!(
+        (1..=most * (timeouts + 1)).contains(&late),
+        "{late} late replies of {all} in the diagnostics, {timeouts} timeouts"
+    );
+    assert!(*all > most, "{all} in all");
+    h.stop().await;
 }
 
 /// The PLC goes away: the connection fails with an `error` leaf, its

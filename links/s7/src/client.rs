@@ -24,6 +24,10 @@ wyrm_core::name_enum! {
     }
 }
 
+/// Late replies one [`Client::take_outcomes`] tells the diagnostics at most; [`Client::late`]
+/// has them all.
+pub const MAX_LATE_COUNTED: u16 = 1024;
+
 /// The smallest PDU this link works with.
 pub const MIN_PDU: u16 = 96;
 
@@ -58,6 +62,9 @@ pub struct Client {
     pub remote_tsap: u16,
     /// Late replies dropped so far.
     pub late: u64,
+    /// `late` when the outcomes were last taken.
+    late_told: u64,
+    /// The fate of each request; a late reply adds to `late` and has no entry here.
     outcomes: Vec<Outcome>,
 }
 
@@ -104,6 +111,7 @@ impl Client {
             local_tsap: t.local_tsap,
             remote_tsap: t.remote_tsap,
             late: 0,
+            late_told: 0,
             outcomes: Vec::new(),
         };
         c.send(&proto::cotp_cr(t.local_tsap, t.remote_tsap).map_err(protocol)?)
@@ -153,7 +161,7 @@ impl Client {
             )));
         }
         c.setup = setup;
-        c.outcomes.clear();
+        c.take_outcomes();
         debug!(
             pdu = setup.pdu,
             amq_calling = setup.amq_calling,
@@ -167,8 +175,17 @@ impl Client {
         self.setup.pdu
     }
 
+    /// The outcomes since the last call: the requests, then their late replies (at most
+    /// [`MAX_LATE_COUNTED`]).
     pub fn take_outcomes(&mut self) -> Vec<Outcome> {
-        std::mem::take(&mut self.outcomes)
+        let mut out = std::mem::take(&mut self.outcomes);
+        let late = self.late - std::mem::replace(&mut self.late_told, self.late);
+        let late = u16::try_from(late).map_or(MAX_LATE_COUNTED, |n| n.min(MAX_LATE_COUNTED));
+        out.extend(std::iter::repeat_n(
+            Outcome::count(Diag::LateReplies),
+            late.into(),
+        ));
+        out
     }
 
     /// Count a reply: an exception when the PLC refused (part of) it.
@@ -295,7 +312,6 @@ impl Client {
             };
             if got != r {
                 self.late += 1;
-                self.outcomes.push(Outcome::count(Diag::LateReplies));
                 debug!(
                     got,
                     want = r,
