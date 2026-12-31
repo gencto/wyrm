@@ -1569,9 +1569,9 @@ CPU, ms per second:
 | CPU of the start with 50 points, ms | 3.8 / 14.3 / 399 | 10.1 |
 | Peak resident memory of that start, MiB | 14.2 / 28.8 / 45.7 | 20.3 |
 
-The row with 10 000 points has medians of seven runs. The first three were 314 / 337 / 791, and 936 with the code kept: the
-other builds held those starts up, since they took no more CPU than the later ones. The p99 of `~set` differs from run
-to run by up to four times (process 3.9 to 18.0) and says little.
+The row with 10 000 points has medians of seven runs. The first series of three gave 314 / 337 / 791, and 936 with the
+code kept. That last one was held up by the other builds: it took no more CPU than in the second series. The p99 of `~set`
+differs from run to run by more than four times (process 3.9 to 18.0) and says little.
 
 Private memory at rest, MiB, one device with 50 points for a connection; the host without a link has 3.5:
 
