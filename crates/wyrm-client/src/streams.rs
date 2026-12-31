@@ -340,7 +340,8 @@ pub(crate) async fn list(client: WyrmClient, node: String) -> Result<EventStream
                         }
                         Some(ListEvent::Refreshed(snap))
                     }
-                    // the owner is gone: its next `Put` lists again
+                    // the owner is gone (the router said so): its next `Put` lists
+                    // again; no word of its token is another error, read again below
                     Err(e) if e.is(wyrm_core::Status::Disconnected) => {
                         Some(ListEvent::Disconnected(None))
                     }
@@ -376,8 +377,8 @@ fn known_of(kids: &[Child]) -> HashMap<String, u32> {
 const SILENT_PAUSE_FIRST: Duration = Duration::from_secs(1);
 const SILENT_PAUSE_MAX: Duration = Duration::from_secs(30);
 
-/// Links of a links-root list whose token is there but which are not listed
-/// yet: each `~meta` read runs on its own task, so the list goes on with
+/// Links of a links-root list whose token is there (or was, when the router last answered
+/// for it) but which are not listed yet: each `~meta` read runs on its own task, so the list goes on with
 /// every other event meanwhile and no link waits for another. A read is
 /// bounded by [`LIST_READ_WINDOW`](crate::LIST_READ_WINDOW); a link that
 /// kept silent through it is read again after a pause (1 s, doubled up to

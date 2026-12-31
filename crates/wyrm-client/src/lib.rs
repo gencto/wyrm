@@ -587,8 +587,9 @@ impl WyrmClient {
         budget: Duration,
         per_try: Duration,
     ) -> Result<Response> {
-        // Under a link, `timeout` means its token is there (`no_reply`
-        // asked): reads go on through the route gap (see `read_through_gap`).
+        // Under a link, `timeout` means that its token is not known to be gone
+        // (`no_reply` asked: it is there, or the ask had no answer): reads go on
+        // through the route gap (see `read_through_gap`).
         let owned = owner_key(key).is_some();
         read_through_gap(budget, per_try, owned, |within| async move {
             match self
@@ -618,7 +619,7 @@ impl WyrmClient {
             Ok(m) => LinkMeta::Read(m),
             // its token is gone (or the session): a `Delete` follows
             Err(e) if e.is(Status::Disconnected) => LinkMeta::Gone,
-            // the token is there, but no reply came in the whole budget
+            // no reply in the whole budget, and the token is there or not known
             Err(e) if e.is(Status::Timeout) => LinkMeta::Silent,
             // the link answered with a refusal: the name, nothing more
             Err(e) => {
@@ -674,7 +675,7 @@ impl WyrmClient {
     /// from `view=list` (paged), consistent on the parent's `rev`.
     ///
     /// On the links root (`wy/<site>/downstream`) a link whose `~meta` gave
-    /// no reply in the whole timeout, while its token is there, is left out:
+    /// no reply in the whole timeout, while its token is not known to be gone, is left out:
     /// a child always comes with the meta its link answered (`docs/links.md`
     /// "A link that has just appeared"). A link that refused the read is
     /// listed with an empty meta.
@@ -1012,7 +1013,8 @@ pub(crate) enum LinkMeta {
     Read(NodeMeta),
     /// Its token is gone.
     Gone,
-    /// Its token is there, but no reply came in the whole budget.
+    /// No reply came in the whole budget, and its token is there, or the ask for it had no
+    /// answer either: the link is read again.
     Silent,
 }
 
@@ -1022,12 +1024,17 @@ pub(crate) enum LinkMeta {
 /// liveliness tokens are routed about one routing-tree computation (Zenoh
 /// 1.10.1 debounces it by 100 ms) before queries to it are, and in that gap
 /// a query toward it ends at once with no reply. With `owned` (the key is
-/// under a link, so `timeout` means `no_reply` found the link's token) the
-/// token proves that the responder exists, and the read is sent again after
-/// a short pause (25 ms, doubled up to 200 ms) until it has an answer, the
-/// token is gone (`disconnected`), or `budget` is spent. Without `owned`,
-/// two tries: a key that no queryable serves fails at once. `read` gets the
-/// timeout of its try, at most `per_try`.
+/// under a link, so `timeout` means that `no_reply` found the link's token,
+/// or had no answer about it) the responder is taken to exist, and the read
+/// is sent again after a short pause (25 ms, doubled up to 200 ms) until it
+/// has an answer, the token is gone (`disconnected`), or `budget` is spent.
+/// Without `owned`, two tries: a key that no queryable serves fails at once.
+/// `read` gets the timeout of its try, at most `per_try`.
+///
+/// A router that answers nothing (no reply, and no answer about the token)
+/// therefore costs the whole `budget` and one ask more: 9 s of a timeout of
+/// 8 s, 11 s of the default, with `timeout`, whether the link is there or
+/// not. A router that answers says at once that a link is not there.
 pub(crate) async fn read_through_gap<T, F, Fut>(
     budget: Duration,
     per_try: Duration,
