@@ -204,6 +204,9 @@ pub struct Meter {
     pub push_protection: Option<Protection>,
     /// Data notifications sent.
     pub pushes: u64,
+    /// One push asked for ([`Sim::push`]) is sent again without end, until
+    /// this is taken away.
+    pub push_on: bool,
     /// Offer Set and Action in blocks (conformance bits 12 and 13).
     pub blocks: bool,
     /// Blocks of long Sets and Actions taken.
@@ -379,6 +382,7 @@ impl Meter {
             push_client: PUSH_CLIENT,
             push_protection: None,
             pushes: 0,
+            push_on: false,
             blocks: true,
             blocks_in: 0,
             too_long: 0,
@@ -1366,6 +1370,20 @@ struct Signals {
     push: watch::Receiver<u64>,
 }
 
+/// Send `frame`, once or as long as [`Meter::push_on`] says.
+async fn send_push<S>(io: &mut S, meter: &Mutex<Meter>, frame: &[u8]) -> std::io::Result<()>
+where
+    S: AsyncWrite + Unpin,
+{
+    io.write_all(frame).await?;
+    // many at a time: the reader must never find the stream empty
+    let many = frame.repeat(64 * 1024 / frame.len().max(1));
+    while lock(meter).push_on {
+        io.write_all(&many).await?;
+    }
+    Ok(())
+}
+
 async fn serve_hdlc<S>(mut io: S, meter: Arc<Mutex<Meter>>, mut sig: Signals)
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -1389,7 +1407,7 @@ where
                     return;
                 }
                 let frame = hdlc_push(&meter, server);
-                if io.write_all(&frame).await.is_err() {
+                if send_push(&mut io, &meter, &frame).await.is_err() {
                     return;
                 }
                 continue;
@@ -1437,7 +1455,7 @@ where
                     return;
                 }
                 if let Some(frame) = wrapper_push(&meter) {
-                    if io.write_all(&frame).await.is_err() {
+                    if send_push(&mut io, &meter, &frame).await.is_err() {
                         return;
                     }
                 }

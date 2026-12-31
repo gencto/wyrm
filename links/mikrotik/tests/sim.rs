@@ -495,6 +495,80 @@ async fn late_answers_are_never_taken_for_the_next() {
     h.stop().await;
 }
 
+/// The flood tests take turns: one flood is enough for the machine.
+static FLOODS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A command ends at its timeout while the router keeps sending, whatever it sends, and the
+/// connection answers again once the router stops.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_ends_while_the_router_keeps_sending() {
+    use wyrm_link_mikrotik::api::{Api, ApiError};
+    use wyrm_link_sdk::driver::Outcome;
+
+    let _alone = FLOODS.lock().await;
+    for what in [sim::Flood::OtherTag, sim::Flood::Rows, sim::Flood::Empty] {
+        let (addr, r, task) = sim::spawn("127.0.0.1:0").await.unwrap();
+        let io = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut api = Api::new(Box::new(io), Duration::from_millis(300));
+        api.login("wyrm", "wyrm-pass").await.unwrap();
+        r.lock().unwrap().flood = Some(what);
+        api.take_outcomes();
+        // on a task of its own: the bound holds whatever the command does
+        let asked = tokio::spawn(async move {
+            let got = api.command(&["/system/resource/print"], 4).await;
+            (got, api)
+        });
+        let ended = tokio::time::timeout(Duration::from_secs(10), asked).await;
+        r.lock().unwrap().flood = None;
+        let (got, mut api) = ended
+            .unwrap_or_else(|_| panic!("{what:?}: the command goes on"))
+            .unwrap();
+        assert_eq!(got, Err(ApiError::Timeout), "{what:?}");
+        let timeouts = api
+            .take_outcomes()
+            .into_iter()
+            .filter(|o| matches!(o, Outcome::Timeout))
+            .count();
+        assert_eq!(timeouts, 1, "{what:?}");
+        // what was sent before the end is read, and the next answer is found behind it
+        let again = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match api.command(&["/system/resource/print"], 4).await {
+                    Ok(a) => return a,
+                    Err(e) => assert_eq!(e, ApiError::Timeout, "{what:?}"),
+                }
+            }
+        });
+        assert_eq!(again.await.unwrap().rows.len(), 1, "{what:?}");
+        task.abort();
+    }
+}
+
+/// A command that the driver ends itself is cancelled at its bound, and answers what it has
+/// although the router keeps sending.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_is_cut_while_the_router_keeps_sending() {
+    use wyrm_link_mikrotik::api::Api;
+
+    let _alone = FLOODS.lock().await;
+    let (addr, r, task) = sim::spawn("127.0.0.1:0").await.unwrap();
+    let io = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let mut api = Api::new(Box::new(io), Duration::from_millis(300));
+    api.login("wyrm", "wyrm-pass").await.unwrap();
+    r.lock().unwrap().flood = Some(sim::Flood::Rows);
+    let asked = tokio::spawn(async move {
+        let words = ["/interface/monitor-traffic", "=interface=ether1"];
+        api.command_within(&words, 4, Duration::from_millis(300), true)
+            .await
+    });
+    let ended = tokio::time::timeout(Duration::from_secs(12), asked).await;
+    r.lock().unwrap().flood = None;
+    let got = ended.expect("the command goes on").unwrap().unwrap();
+    assert!(got.cut && got.truncated);
+    assert_eq!(got.rows.len(), 4);
+    task.abort();
+}
+
 fn tls_config() -> (Arc<rustls::ServerConfig>, String) {
     let ck = rcgen::generate_simple_self_signed(vec!["router.local".into()]).unwrap();
     let der = ck.cert.der().clone();

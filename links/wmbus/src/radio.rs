@@ -185,6 +185,7 @@ async fn reply(
 ) -> Result<Vec<u8>, OpenError> {
     let deadline = Instant::now() + wait;
     let mut buf = [0u8; 512];
+    let mut again = false;
     loop {
         while let Some(m) = dec.message() {
             match m {
@@ -195,6 +196,11 @@ async fn reply(
                 Message::Reply { .. } => {}
             }
         }
+        // `timeout_at` does not look at its timer while reads are ready
+        if again && Instant::now() >= deadline {
+            return Err(OpenError::NoAnswer(what));
+        }
+        again = true;
         let n = tokio::time::timeout_at(deadline, io.read(&mut buf))
             .await
             .map_err(|_e| OpenError::NoAnswer(what))?

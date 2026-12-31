@@ -384,11 +384,19 @@ impl Api {
             Err(elapsed) => return Err(self.broken(format!("write: {elapsed}"))),
         }
         let mut answer = Answer::default();
+        let mut again = false;
         loop {
-            let reply = match tokio::time::timeout_at(deadline, self.next_reply()).await {
-                Ok(Ok(r)) => r,
-                Ok(Err(e)) => return Err(self.broken(e)),
-                Err(_) => {
+            // `timeout_at` does not look at its timer while reads are ready
+            let next = if again && Instant::now() >= deadline {
+                Ok(None)
+            } else {
+                self.next_reply(deadline).await
+            };
+            again = true;
+            let reply = match next {
+                Ok(Some(r)) => r,
+                Err(e) => return Err(self.broken(e)),
+                Ok(None) => {
                     if stream && !answer.cut {
                         self.cancel(&tag, &mut answer).await?;
                         deadline = Instant::now() + CANCEL_GRACE;
@@ -492,25 +500,30 @@ impl Api {
         ApiError::Broken(m)
     }
 
-    /// The next sentence, read into the connection's buffer (safe to drop).
-    async fn next_reply(&mut self) -> Result<Reply, String> {
+    /// The next sentence, read into the connection's buffer; `None` when it is not there at
+    /// `deadline` (what came of it stays in the buffer).
+    async fn next_reply(&mut self, deadline: Instant) -> Result<Option<Reply>, String> {
         loop {
             if let Some((words, used)) = parse_sentence(&self.buf).map_err(|e| e.to_string())? {
                 self.buf.drain(..used);
-                if words.is_empty() {
-                    continue; // an empty sentence is ignored
+                if !words.is_empty() {
+                    return Reply::parse(words).map(Some).map_err(|e| e.to_string());
                 }
-                return Reply::parse(words).map_err(|e| e.to_string());
+                // an empty sentence is ignored
+                if Instant::now() >= deadline {
+                    return Ok(None);
+                }
+                continue;
             }
             if self.buf.len() > MAX_SENTENCE + 16 {
                 return Err(format!("a sentence of more than {MAX_SENTENCE} bytes"));
             }
             self.buf.reserve(16 * 1024);
-            let n = self
-                .io
-                .read_buf(&mut self.buf)
-                .await
-                .map_err(|e| format!("read: {e}"))?;
+            let read = tokio::time::timeout_at(deadline, self.io.read_buf(&mut self.buf));
+            let Ok(got) = read.await else {
+                return Ok(None);
+            };
+            let n = got.map_err(|e| format!("read: {e}"))?;
             if n == 0 {
                 return Err("the router closed the connection".into());
             }

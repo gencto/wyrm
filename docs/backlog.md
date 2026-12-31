@@ -2716,11 +2716,34 @@ process form ended its requests by tokio's timing, not by the driver.
   engine) and is fixed, with an agent that never stops sending in both
   forms. `recv` of a connected `UdpSocket` in a component
   (`wyrm-link-io`) had it too and is fixed there.
-- **Open:** the other protocol links were not read for it: `opcua`,
-  `knx`, `dnp3`, `iec104`, `dlms`, `mbus`, `wmbus`, `can`, `lorawan`,
-  `mqtt`, `mikrotik`. For each: find the loops that drop and read again,
-  add a simulator that never stops sending and a test that the request
-  ends as a timeout.
+- **Read (2026-12-31):** the other protocol links and the shared clients.
+  Where a test is named, its peer never stops sending and the request ends
+  at its timeout.
+  - `opcua` (our code around the library): no such loop; each request has
+    the timeout of the library or one around the whole exchange.
+  - `knx`: a connect and a search look at their deadline on each turn
+    (`tests/tunnel.rs`), the task of a tunnel at its timers.
+  - `dnp3`: the task of a channel waits for reads and for its deadline
+    together; the caller has a bound of its own.
+  - `iec104`: the same for IEC 104; the wait for a link answer of IEC 101 looks at its deadline
+    on each turn (`link101.rs`).
+  - `dlms`: one timeout is around each whole exchange; `Session::drain`
+    reads for 50 ms at most and goes on at its next call (`tests/sim.rs`).
+  - `mbus`: the deadline is read on each turn, and what must pass before
+    and after a request has a bound of its own (`tests/sim.rs`, both forms).
+  - `wmbus`: the setup of a stick looks at its deadline on each turn
+    (`tests/sim.rs`); the reader after it serves no request.
+  - `can`: no such loop; an SDO transfer waits for each answer in a queue,
+    and an answer that does not fit ends it.
+  - `lorawan`, `mqtt`: one timeout is around each whole exchange; the reader
+    after it serves no request.
+  - `mikrotik`: the deadline is read for each sentence (`tests/sim.rs`).
+  - `http`, `prometheus`: one timeout is around the whole exchange, and the
+    body has a bound.
+  - `crates/wyrm-net`: no such loop; its callers have the timeout, a body
+    has a bound.
+  - `crates/wyrm-link-net`: each part of a response has a bound of bytes,
+    the trailers too.
 
 **A second shape: one entry for each dropped message.** A driver counts the
 messages it drops, and each was an entry in the list of outcomes that the

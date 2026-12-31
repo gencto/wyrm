@@ -379,7 +379,13 @@ impl Bus {
             .map_err(io("send the connect request"))?;
         let deadline = Instant::now() + cfg.timeout;
         let mut buf = vec![0u8; 512];
+        let mut again = false;
         let (channel, address, data) = loop {
+            // `timeout_at` does not look at its timer while reads are ready
+            if again && Instant::now() >= deadline {
+                return Err(OpenError::Timeout(cfg.timeout.as_millis()));
+            }
+            again = true;
             let got = tokio::time::timeout_at(deadline, sock.recv_from(&mut buf)).await;
             let Ok(got) = got else {
                 return Err(OpenError::Timeout(cfg.timeout.as_millis()));
@@ -1128,7 +1134,13 @@ pub async fn search(
     let deadline = Instant::now() + wait;
     let mut buf = vec![0u8; 1024];
     let mut found: Vec<Found> = Vec::new();
+    let mut again = false;
     while found.len() < MAX_FOUND {
+        // `timeout_at` does not look at its timer while reads are ready
+        if again && Instant::now() >= deadline {
+            break;
+        }
+        again = true;
         let Ok(got) = tokio::time::timeout_at(deadline, sock.recv_from(&mut buf)).await else {
             break;
         };

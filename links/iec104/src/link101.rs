@@ -280,6 +280,7 @@ impl Task {
     /// answered (balanced) or skipped. `None`: nothing in time.
     async fn answer(&mut self, addr: u16, deadline: Instant) -> Result<Option<Frame>, End> {
         let mut buf = [0u8; 512];
+        let mut again = false;
         loop {
             while let Some(f) = self.decoder.next_frame() {
                 let f = match f {
@@ -301,6 +302,11 @@ impl Task {
                     Some(_) => trace!("answer of another link address: skipped"),
                 }
             }
+            // `timeout_at` does not look at its timer while reads are ready
+            if again && Instant::now() >= deadline {
+                return Ok(None);
+            }
+            again = true;
             let read = tokio::time::timeout_at(deadline, self.rd.read(&mut buf)).await;
             let Ok(r) = read else {
                 return Ok(None);
@@ -686,6 +692,45 @@ mod tests {
         let next = seen.recv().await.unwrap();
         assert_eq!(next.objects, command(false).objects);
         assert!(seen.try_recv().is_err());
+    }
+
+    /// A station that sends frames of another link address without end: the request fails as with
+    /// a silent station, the stations of the link are told, and the line goes on.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_request_ends_while_the_station_keeps_sending() {
+        let (ours, far) = tokio::io::duplex(256 * 1024);
+        let cfg = Cfg {
+            mode: Mode::Unbalanced,
+            addr_size: 1,
+            sizes: SIZES,
+            originator: 0,
+            link_timeout: Duration::from_millis(60),
+            retries: 1,
+            poll: Duration::from_millis(50),
+            timeout: Duration::from_secs(5),
+        };
+        let shared = Arc::new(Shared::default());
+        shared.lock().links.insert(ADDR, ADDR);
+        let (chan, task) = start(Box::new(ours), cfg, shared.clone());
+        let mut tasks = tokio::task::JoinSet::new();
+        tasks.spawn(task);
+        let other = Frame::Fixed {
+            c: Ctrl::secondary(secondary::ACK, false, false),
+            addr: ADDR + 1,
+        };
+        let many = other.encode(1).unwrap().repeat(1000);
+        let (mut rd, mut wr) = tokio::io::split(far);
+        tasks.spawn(async move { while wr.write_all(&many).await.is_ok() {} });
+        // what the line sends is taken off it
+        tasks.spawn(async move { while matches!(rd.read(&mut [0u8; 512]).await, Ok(1..)) {} });
+        for _ in 0..2 {
+            let r = chan.request(command(true), Want::Con, Keep::Nothing);
+            // well before the bound of the caller itself (5 s)
+            let r = tokio::time::timeout(Duration::from_secs(4), r).await;
+            let r = r.expect("the request goes on");
+            assert!(matches!(r, Err(ChanError::Link { ca: ADDR, .. })), "{r:?}");
+            assert!(shared.lock().station(ADDR).link_down.is_some());
+        }
     }
 
     #[tokio::test]
