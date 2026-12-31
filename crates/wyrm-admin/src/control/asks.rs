@@ -761,6 +761,196 @@ async fn a_link_has_the_asks_of_each_component() {
     assert_eq!(b.state().0["o"].driver, "app");
 }
 
+/// A link names a component before its package is here: the first install of the package asks for
+/// the link too, whoever brings it, and the link gets what was asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_install_of_a_component_that_a_link_names() {
+    let here = Here::new("asks-named-first");
+    let p = here.package(&sense("eyes", "plc", "1.0.0"));
+    here.link("e", &p, &map(&[]), Vec::new());
+    let runs = |code: &str| map(&[("component", code.into())]);
+    let b = here.start().await;
+    let backup = b.link_backup("e");
+    let gone = || {
+        for id in ["e", "n", "w"] {
+            if b.ctl.registry().links.contains_key(id) {
+                b.ctl.apply(Op::Remove(id.into())).unwrap();
+            }
+        }
+        b.ctl.apply(Op::RemovePackage("eyes".into())).unwrap();
+        std::fs::remove_dir_all(b.ctl.packages_root().join("eyes")).unwrap();
+    };
+    let named = || async {
+        let args = map(&[
+            ("id", "w".into()),
+            ("driver", "wasm".into()),
+            (
+                "params",
+                map(&[("connections", map(&[("a", runs("eyes"))]))]),
+            ),
+        ]);
+        b.act("links", "install", args).await.unwrap();
+        assert_eq!(b.state().0["w"].grants, []);
+    };
+    let has = |path: &str, perm: Perm| {
+        let (id, path) = ("w".into(), grant(path, perm).path);
+        let level = perm.code();
+        b.ctl.apply(Op::SetLinkGrant { id, path, level }).unwrap();
+    };
+    let accepted = |args: Value| {
+        let Value::Map(mut args) = args else {
+            panic!("a map")
+        };
+        args.insert("accept".into(), Value::Bool(true));
+        Value::Map(args)
+    };
+    let reads = "read on wy/{site}/downstream/plc";
+    let of_w = format!("link w: {reads}");
+    let runs_w = "link w: runs other code: package eyes 1.0.0";
+
+    gone();
+    named().await;
+    let args = as_link("n", sense("eyes", "plc", "1.0.0"));
+    assert_eq!(
+        b.asks("links", "install_zip", args.clone()).await,
+        installs("eyes 1.0.0", &[reads, runs_w, &of_w])
+    );
+    let done = b.act("links", "install_zip", accepted(args)).await.unwrap();
+    let Value::Map(done) = done else {
+        panic!("a map")
+    };
+    let said = text(&done["message"]);
+    assert!(said.contains("; links that name it: w"), "{said}");
+    for id in ["n", "w"] {
+        assert_eq!(b.state().0[id].grants, [grant("plc", Perm::Read)], "{id}");
+    }
+
+    // the link has all that the package asks for, or it asks for nothing: it is other code
+    let silent = zip("eyes", "1.0.0", PackageKind::Wasm, json!({}), "");
+    // a process under the name of the component is asked for in the same way
+    let more = json!({
+        "requester": [{ "path": "wy/{site}/downstream/plc", "level": "read" }],
+        "host": {},
+    });
+    let process = zip("eyes", "1.0.0", PackageKind::Process, more, "");
+    let component = sense("eyes", "plc", "1.0.0");
+    for (zip, own) in [
+        (component, Some(reads)),
+        (silent, None),
+        (process, Some(reads)),
+    ] {
+        gone();
+        named().await;
+        has("plc", Perm::Write);
+        let rows: Vec<&str> = own.into_iter().chain([runs_w]).collect();
+        let args = as_link("n", zip);
+        assert_eq!(
+            b.asks("links", "install_zip", args.clone()).await,
+            installs("eyes 1.0.0", &rows)
+        );
+        b.act("links", "install_zip", accepted(args)).await.unwrap();
+        assert_eq!(b.state().0["w"].grants, [grant("plc", Perm::Write)]);
+    }
+
+    gone();
+    named().await;
+    let of_package = format!("package eyes: {reads}");
+    assert_eq!(
+        b.asks("links", "install_backup", backup.clone()).await,
+        restores_link("e", &[&of_package, runs_w, &of_w])
+    );
+    b.act("links", "install_backup", accepted(backup.clone()))
+        .await
+        .unwrap();
+    assert_eq!(b.state().0["w"].grants, [grant("plc", Perm::Read)]);
+
+    // as another link, with a link here that has the id in the backup
+    gone();
+    named().await;
+    let mut e = b.state().0["w"].clone();
+    e.id = "e".into();
+    b.ctl.apply(Op::Remove("w".into())).unwrap();
+    b.ctl.apply(Op::Install(e)).unwrap();
+    let Value::Map(mut as_m) = backup else {
+        panic!("a map")
+    };
+    // the id of a removed process is not used again
+    as_m.insert("id".into(), "m".into());
+    let (runs_e, of_e) = (
+        runs_w.replace("link w", "link e"),
+        of_w.replace("link w", "link e"),
+    );
+    assert_eq!(
+        b.asks("links", "install_backup", Value::Map(as_m.clone()))
+            .await,
+        restores_link("e", &[&of_package, &runs_e, &of_e])
+    );
+    b.act("links", "install_backup", accepted(Value::Map(as_m)))
+        .await
+        .unwrap();
+    assert_eq!(b.state().0["e"].grants, [grant("plc", Perm::Read)]);
+}
+
+/// The backup of a link names a component that the link here does not run: its package asks, as in
+/// an edit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_backup_over_a_link_that_adds_a_component() {
+    let here = Here::new("asks-backup-adds");
+    let p = here.package(&sense("eyes", "plc", "1.0.0"));
+    here.package(&sense("ears", "meter", "1.0.0"));
+    here.link("w", &p, &map(&[]), Vec::new());
+    let runs = |codes: &[&str]| {
+        let on = codes
+            .iter()
+            .map(|c| (*c, map(&[("component", (*c).into())])));
+        map(&[("connections", map(&on.collect::<Vec<_>>()))])
+    };
+    let mut def = here.ctl.registry().links["w"].clone();
+    (def.id, def.driver) = ("v".into(), "wasm".into());
+    def.params = encode_params(&runs(&["eyes", "ears"])).unwrap();
+    here.ctl.apply(Op::Install(def)).unwrap();
+    let b = here.start().await;
+    let Value::Map(mut backup) = b.link_backup("v") else {
+        panic!("a map")
+    };
+    let to = |codes: &[&str]| {
+        let (id, mode) = ("v".to_owned(), Mode::Embedded);
+        let params = encode_params(&runs(codes)).unwrap();
+        b.ctl.apply(Op::Update { id, mode, params }).unwrap();
+    };
+    to(&["eyes"]);
+    assert_eq!(
+        b.asks("links", "install_backup", Value::Map(backup.clone()))
+            .await,
+        restores_link(
+            "v",
+            &[
+                "package ears: read on wy/{site}/downstream/meter",
+                "runs other code: driver wasm with ears, eyes",
+            ]
+        )
+    );
+    backup.insert("accept".into(), Value::Bool(true));
+    b.act("links", "install_backup", Value::Map(backup.clone()))
+        .await
+        .unwrap();
+    // it gets what was asked, as from an edit, and a higher grant stays
+    assert_eq!(b.state().0["v"].grants, [grant("meter", Perm::Read)]);
+    to(&["eyes"]);
+    let write = grant("meter", Perm::Write);
+    let (id, path, level) = ("v".into(), write.path.clone(), write.perm.code());
+    b.ctl.apply(Op::SetLinkGrant { id, path, level }).unwrap();
+    b.act("links", "install_backup", Value::Map(backup.clone()))
+        .await
+        .unwrap();
+    assert_eq!(b.state().0["v"].grants, [write]);
+    // what it runs already is not asked for
+    backup.insert("accept".into(), Value::Bool(false));
+    b.act("links", "install_backup", Value::Map(backup))
+        .await
+        .unwrap();
+}
+
 /// An update of a package gives each link that runs its component what it asks for more, beside
 /// what the link has from its other packages.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -966,7 +1156,7 @@ async fn an_output_by_the_name_of_its_package() {
 
 /// The manifest of a package cannot be read, so nobody knows what it asks for: no link is made.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_driver_whose_package_has_no_manifest() {
+async fn a_driver_whose_package_has_mo_manifest() {
     let here = Here::new("asks-driver-manifest");
     let p = here.package(&relay(1));
     let dir = packages::dir(&here.ctl.packages_root(), &p);

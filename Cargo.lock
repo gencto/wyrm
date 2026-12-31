@@ -7835,12 +7835,24 @@ name = "wyrm-link-s7"
 version = "0.4.3"
 dependencies = [
  "clap",
+ "ed25519-dalek",
+ "rcgen",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "wit-component 0.263.0",
+ "wyrm-bench",
  "wyrm-core",
+ "wyrm-driver-api",
+ "wyrm-link-guest",
+ "wyrm-link-io",
  "wyrm-link-s7",
  "wyrm-link-sdk",
+ "wyrm-link-wasm",
+ "wyrm-malloc",
+ "wyrm-wasm-cache",
+ "wyrm-wasm-host",
+ "zenoh",
 ]
 
 [[package]]

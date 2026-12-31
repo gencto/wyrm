@@ -234,6 +234,7 @@ wyrm-link-modbus = { workspace = true, features = ["sim"] }
 wyrm-link-snmp = { workspace = true, features = ["sim"] }
 wyrm-link-bacnet = { workspace = true, features = ["sim"] }
 wyrm-link-enip = { workspace = true, features = ["sim"] }
+wyrm-link-s7 = { workspace = true, features = ["sim"] }
 wyrm-link-probe.workspace = true
 wyrm-gateway-client.workspace = true
 wyrm-client.workspace = true

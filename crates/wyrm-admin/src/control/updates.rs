@@ -474,6 +474,14 @@ pub(super) struct Change {
     pub asks: Asks,
 }
 
+impl Change {
+    /// The links in the message of a first install.
+    pub fn names(&self) -> String {
+        let ids: Vec<&str> = self.links.iter().map(|l| l.id.as_str()).collect();
+        format!("; links that name it: {}", ids.join(", "))
+    }
+}
+
 /// What the new version `def` asks for beyond what `links` have: grants
 /// and network places.
 fn rights_asked(
@@ -1547,7 +1555,7 @@ impl Admin {
     /// installer accepted, then a start (a hot start where it may) of each.
     /// What did not go is added to the result `m`. Returns whether a link was hot started, and
     /// why the rights were not all applied: the update then ends as one that failed.
-    async fn links_on_new_version(
+    pub(super) async fn links_on_new_version(
         &self,
         links: &[LinkDef],
         def: &PackageDef,
@@ -1574,19 +1582,29 @@ impl Admin {
         (hot, not_given)
     }
 
-    /// The links that run `old`, with what they are asked for on the version `new`.
+    /// The links that run the package of `new` but for `without`, with what they are asked for on
+    /// this version. `old`: the installed one. Without it these links name a component that is not
+    /// here yet, and each is asked for the code itself, whatever rights it has.
     pub(super) async fn change_to(
         &self,
-        old: &PackageDef,
+        old: Option<&PackageDef>,
         new: &packages::Unpacked,
         marks: Marks,
+        without: Option<&str>,
     ) -> Result<Change, UpdateError> {
-        let links = links_of(&self.ctl, &old.name);
-        let asks = self
+        let mut links = links_of(&self.ctl, &new.def.name);
+        links.retain(|l| Some(l.id.as_str()) != without);
+        let mut asks = Asks::default();
+        for l in links.iter().filter(|_| old.is_none()) {
+            let code = format!("package {} {}", new.def.name, new.def.version);
+            asks.each(&Owner::Link(l.id.clone()), [Ask::OtherCode(code)]);
+        }
+        let more = self
             .ctl
-            .asks_of_change(&links, Some(old), &new.def, new.app.as_ref(), marks)
+            .asks_of_change(&links, old, &new.def, new.app.as_ref(), marks)
             .await
             .map_err(UpdateError::Looks)?;
+        asks.append(more);
         Ok(Change { links, asks })
     }
 

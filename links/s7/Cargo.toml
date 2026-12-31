@@ -8,12 +8,22 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[lib]
+# cdylib: the driver as a WebAssembly component (`--no-default-features --features wasm`,
+# wasm32-unknown-unknown, ADR 0086); rlib: everything else
+crate-type = ["cdylib", "rlib"]
+
 [features]
+default = ["native"]
+# What runs the driver natively. Without it the crate has what a component has.
+native = ["dep:wyrm-link-sdk"]
+# The component: `wyrm_link_guest::export_driver!(S7Driver, tcp)`.
+wasm = ["dep:wyrm-link-guest"]
 # In-process S7 PLC simulator for tests and demos.
-sim = []
+sim = ["native", "tokio/rt", "tokio/time", "tokio/macros", "tokio/sync", "tokio/net"]
 bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
 # The link as a package binary (ADR 0021).
-process = ["wyrm-link-sdk/process"]
+process = ["native", "wyrm-link-sdk/process"]
 
 [[bin]]
 name = "wyrm-s7-sim"
@@ -25,16 +35,34 @@ required-features = ["process"]
 
 [dependencies]
 thiserror.workspace = true
+# These build for wasm32: keep the others optional.
 wyrm-core.workspace = true
-wyrm-link-sdk.workspace = true
-tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
+wyrm-driver-api.workspace = true
+wyrm-link-io = { workspace = true, features = ["net"] }
+wyrm-link-sdk = { workspace = true, optional = true }
+# the traits of a stream only: the socket, the clock and the tasks are those of `wyrm-link-io`
+tokio = { workspace = true, features = ["io-util"] }
 tracing.workspace = true
 clap = { workspace = true, optional = true }
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+wyrm-link-guest = { workspace = true, optional = true }
+
 [dev-dependencies]
-wyrm-link-s7 = { path = ".", features = ["sim"] }
+wyrm-link-s7 = { path = ".", features = ["sim", "process"] }
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+# the driver as a component (ADR 0086)
+wyrm-link-wasm.workspace = true
+wyrm-wasm-host.workspace = true
+wit-component.workspace = true
+# `examples/s7_forms.rs`, the bench of ADR 0086
+wyrm-bench.workspace = true
+wyrm-malloc.workspace = true
+wyrm-wasm-cache.workspace = true
+ed25519-dalek.workspace = true
+rcgen.workspace = true
+zenoh = { workspace = true, features = ["transport_tls"] }
 
 # The package (ADR 0021): `wyr link pack`.
 [package.metadata.wyrm-link]
@@ -42,6 +70,11 @@ name = "s7"
 description = "Siemens S7-300/400/1200/1500 PLCs over S7comm (ISO-on-TCP): batched Read Var, Write Var with read-back"
 bin = "wyrm-link-s7"
 features = ["process"]
+
+# its component (ADR 0086)
+[package.metadata.wyrm-link.wasm]
+name = "s7-wasm"
+default-features = false
 
 [lints]
 workspace = true

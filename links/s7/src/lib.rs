@@ -63,16 +63,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
-use wyrm_link_sdk::driver::params::{field, ParamSpec};
+use wyrm_driver_api::params::{field, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
-use wyrm_link_sdk::driver::{
-    Counters, Driver, DriverError, Framework, Level, Outcome, Params, PointId, Target,
+use wyrm_driver_api::{
+    Args, Counters, Driver, DriverError, Level, LinkError, Outcome, ParamEnum, Params, PointId,
+    Target,
 };
-use wyrm_link_sdk::{Args, LinkError};
-use wyrm_link_sdk::{ParamEnum, Params};
 
 /// The `s7` link: the framework running [`S7Driver`].
-pub type S7 = Framework<S7Driver>;
+#[cfg(feature = "native")]
+pub type S7 = wyrm_link_sdk::driver::Framework<S7Driver>;
+
+// Only on wasm32: natively the exports would be bare global `open`/`close`… symbols.
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+wyrm_link_guest::export_driver!(S7Driver, tcp);
 
 /// The connection resource type of the remote TSAP.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
@@ -98,7 +102,14 @@ impl ConnType {
 /// A PLC.
 #[derive(Debug, Clone, PartialEq, Params)]
 pub struct Conn {
-    #[param(display = "Host", placeholder = "192.168.0.1", dest)]
+    /// What a person enters here is all that a component may dial (ADR 0086).
+    #[param(
+        display = "Host",
+        placeholder = "192.168.0.1",
+        dest,
+        reach = "tcp",
+        port = "port"
+    )]
     pub host: String,
     #[param(default = 102, display = "Port", dest)]
     pub port: u16,
@@ -208,7 +219,7 @@ impl Params for Dev {
         DevParams::schema()
     }
 
-    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+    fn from_map(m: &BTreeMap<String, Value>) -> Result<Self, LinkError> {
         let p = DevParams::from_map(m)?;
         let ping_addr = Address::parse(&p.ping_address)
             .map_err(|e| LinkError::invalid_parameter(format!("ping_address: {e}")))?;
@@ -292,7 +303,7 @@ impl Params for Point {
         ]
     }
 
-    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+    fn from_map(m: &BTreeMap<String, Value>) -> Result<Self, LinkError> {
         let bad = |e: String| LinkError::invalid_parameter(e);
         let refused = |e: AddrError| LinkError::invalid_parameter(e.to_string());
         let address = field::string(m, "address")?.trim().to_owned();
@@ -971,5 +982,21 @@ mod tests {
         // the first pass: merged, 512 bytes in 7 requests, or (points read
         // alone) 4 + 4; then again alone: 4 + 4
         assert_eq!(plan.worst_requests, 8 + 8);
+    }
+
+    /// What a component may dial is the address a person enters in `host`, on the port in `port`,
+    /// and nothing else a connection, a device or a point has (ADR 0086).
+    #[test]
+    fn only_the_host_of_a_connection_opens_the_network() {
+        use wyrm_driver_api::params::{Reach, ReachPort};
+        let marks = |s: Vec<ParamSpec>| -> Vec<(String, Reach)> {
+            let marked = s
+                .into_iter()
+                .filter_map(|p| Some((p.name.into(), p.reach?)));
+            marked.collect()
+        };
+        let host = Reach::Tcp(ReachPort::Param("port"));
+        assert_eq!(marks(Conn::schema()), [("host".to_owned(), host)]);
+        assert!(marks(Dev::schema()).is_empty() && marks(Point::schema()).is_empty());
     }
 }
