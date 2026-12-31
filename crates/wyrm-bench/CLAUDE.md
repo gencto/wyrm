@@ -13,3 +13,7 @@ Later iterations (see wiki 07 План): 2 control-plane, 3 flow, 4 two brokers,
 ## When iteration 1 is done
 
 Iteration 1 is done when `wyr bench` prints numbers on ARM64 against targets in the wiki (subscribe p99 < 2 ms LAN, list 1000 < 50 ms, 50k samples/s < 50 % CPU on 4 cores).
+
+## The counting allocator
+
+`Counting` counts for the process (`Allocs::read`) and for each thread (`Allocs::thread`). A test that states what its own work holds or allocates reads its thread: libtest allocates on its main thread right after it spawns a test, so a process count taken in the first moments of a test has those bytes now and then. A bench that measures work on many threads (a runtime) reads the process.

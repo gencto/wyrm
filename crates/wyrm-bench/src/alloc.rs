@@ -1,7 +1,12 @@
 //! A global allocator that counts: calls, frees, bytes allocated and bytes freed. It hands
 //! every call to `System` unchanged.
+//!
+//! It counts twice: for the whole process ([`Allocs::read`]) and for each thread alone
+//! ([`Allocs::thread`]). A test that states what its own work holds reads its thread: the
+//! process count also has what the test harness does on its main thread while the test runs.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static CALLS: AtomicU64 = AtomicU64::new(0);
@@ -18,14 +23,46 @@ fn size(l: Layout) -> u64 {
     u64::try_from(l.size()).unwrap_or(u64::MAX)
 }
 
+thread_local! {
+    // A constant with no destructor: reading it allocates nothing and registers nothing, so the
+    // allocator may use it at any moment of a thread's life.
+    static THREAD: Cell<Allocs> = const {
+        Cell::new(Allocs {
+            calls: 0,
+            frees: 0,
+            bytes: 0,
+            freed: 0,
+        })
+    };
+}
+
+/// Count on this thread too.
+fn thread(f: impl FnOnce(&mut Allocs)) {
+    THREAD.with(|t| {
+        let mut a = t.get();
+        f(&mut a);
+        t.set(a);
+    });
+}
+
 fn took(bytes: u64) {
     CALLS.fetch_add(1, Ordering::Relaxed);
     BYTES.fetch_add(bytes, Ordering::Relaxed);
+    thread(|a| {
+        a.calls += 1;
+        a.bytes = a.bytes.saturating_add(bytes);
+    });
+}
+
+fn freed(bytes: u64) {
+    FREED.fetch_add(bytes, Ordering::Relaxed);
+    thread(|a| a.freed = a.freed.saturating_add(bytes));
 }
 
 fn gave(bytes: u64) {
     FREES.fetch_add(1, Ordering::Relaxed);
-    FREED.fetch_add(bytes, Ordering::Relaxed);
+    thread(|a| a.frees += 1);
+    freed(bytes);
 }
 
 // SAFETY: every method passes the caller's own arguments to `System`, which keeps the
@@ -57,7 +94,7 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
         // one call: the old block goes, a block of `new` bytes comes
         took(u64::try_from(new).unwrap_or(u64::MAX));
-        FREED.fetch_add(size(l), Ordering::Relaxed);
+        freed(size(l));
         // SAFETY: `p` came from `System` with layout `l`; `new` is the caller's, non-zero by
         // the `realloc` contract.
         unsafe { System.realloc(p, l, new) }
@@ -85,6 +122,13 @@ impl Allocs {
             bytes: BYTES.load(Ordering::Relaxed),
             freed: FREED.load(Ordering::Relaxed),
         }
+    }
+
+    /// What the calling thread alone did, from its start: the blocks it took and the blocks it
+    /// gave back, whichever thread took them. Other threads (a test harness, a runtime) do
+    /// not show in it.
+    pub fn thread() -> Self {
+        THREAD.with(Cell::get)
     }
 
     /// `true` when this binary runs on [`Counting`] (something was counted).
