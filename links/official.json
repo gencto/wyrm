@@ -190,8 +190,11 @@
       "version": "0.4.3",
       "wyrm_link": 1,
       "min_broker": "0.1.0",
+      "wasm_min_broker": "0.5.0",
+      "prefer": "process",
       "forms": {
         "builtin": "enip",
+        "wasm": "enip-wasm",
         "process": "enip"
       }
     },
