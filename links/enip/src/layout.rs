@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use wyrm_core::Value;
-use wyrm_link_sdk::LinkError;
+use wyrm_driver_api::LinkError;
 
 /// What one member holds.
 #[derive(Debug, Clone, PartialEq)]

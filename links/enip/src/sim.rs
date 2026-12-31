@@ -115,6 +115,9 @@ pub struct Plc {
     pub page: usize,
     /// Read requests, answer nothing.
     pub silent: bool,
+    /// Answer a request with replies to an earlier one, without end, and
+    /// never with its own.
+    pub flood: bool,
     /// Send a reply to an earlier request before the next reply.
     pub late_next: bool,
     /// Send this before the next connected reply, its value changed.
@@ -173,6 +176,7 @@ impl Default for Plc {
             max_connection: 4002,
             page: 20,
             silent: false,
+            flood: false,
             late_next: false,
             stray_next: None,
             claimed_words: None,
@@ -1149,10 +1153,13 @@ fn answer(plc: &mut Plc, p: &Packet, session: &mut u32) -> Option<Vec<Packet>> {
             let rep = plc.unconnected(&req);
             let data = encap::cpf(&encap::unconnected(rep)).ok()?;
             let mut out = Vec::new();
-            if std::mem::take(&mut plc.late_next) {
+            if std::mem::take(&mut plc.late_next) || plc.flood {
                 let mut late = reply(data.clone(), 0);
                 late.context.iter_mut().for_each(|b| *b ^= 0xFF);
                 out.push(late);
+            }
+            if plc.flood {
+                return Some(out);
             }
             out.push(reply(data, 0));
             Some(out)
@@ -1173,10 +1180,13 @@ fn answer(plc: &mut Plc, p: &Packet, session: &mut u32) -> Option<Vec<Packet>> {
             let room = usize::from(c.size).saturating_sub(2);
             let rep = plc.request(body.get(2..)?, room);
             let mut out = Vec::new();
-            if std::mem::take(&mut plc.late_next) {
+            if std::mem::take(&mut plc.late_next) || plc.flood {
                 let stale =
                     encap::cpf(&encap::connected(c.t_o_id, seq.wrapping_sub(1), &rep)).ok()?;
                 out.push(reply(stale, 0));
+            }
+            if plc.flood {
+                return Some(out);
             }
             if let Some(kind) = plc.stray_next.take() {
                 let mut rep = rep.clone();
@@ -1206,9 +1216,18 @@ async fn serve(mut s: TcpStream, dev: Device) {
         let Some(replies) = answer(&mut lock(&dev), &p, &mut session) else {
             return;
         };
+        let mut last = Vec::new();
         for r in replies {
             let Ok(bytes) = r.encode() else { return };
             if s.write_all(&bytes).await.is_err() {
+                return;
+            }
+            last = bytes;
+        }
+        // many at a time: the reader must never find the socket empty
+        let many = last.repeat((256 * 1024 / last.len().max(1)).max(1));
+        while !last.is_empty() && lock(&dev).flood {
+            if s.write_all(&many).await.is_err() {
                 return;
             }
         }

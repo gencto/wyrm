@@ -19,10 +19,9 @@ use crate::path;
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
-use tokio::time::Instant;
 use tracing::debug;
-use wyrm_link_sdk::driver::{DriverError, Outcome};
+use wyrm_driver_api::{DriverError, Outcome};
+use wyrm_link_io::{Instant, TcpStream};
 
 wyrm_core::name_enum! {
     /// The driver's diagnostics counters beside the standard ones.
@@ -43,6 +42,7 @@ const RPI_US: u32 = 2_000_000;
 /// Timeout multiplier code: ×32.
 const MULTIPLIER: u8 = 3;
 /// Bound on closing the connections of a dropped session.
+#[cfg(feature = "native")]
 const CLOSE_BOUND: Duration = Duration::from_secs(1);
 
 /// How to reach the module a session talks to.
@@ -127,7 +127,23 @@ fn protocol(e: CipError) -> DriverError {
 /// originator serial): the clock's nanoseconds and the process id.
 fn seed() -> u32 {
     let nanos = wyrm_core::clock::since_epoch().subsec_nanos();
-    nanos ^ std::process::id().rotate_left(16)
+    nanos ^ instance().rotate_left(16)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn instance() -> u32 {
+    std::process::id()
+}
+
+/// A component has no process id, and its clock counts microseconds: random
+/// bytes of the host tell its instances apart.
+#[cfg(target_family = "wasm")]
+fn instance() -> u32 {
+    let mut b = [0; 4];
+    if let Err(e) = wyrm_link_io::random(&mut b) {
+        debug!("no random bytes: {e}");
+    }
+    u32::from_le_bytes(b)
 }
 
 impl Session {
@@ -135,7 +151,7 @@ impl Session {
     /// `timeout`, every error is a transport error.
     pub async fn connect(t: &Target) -> Result<Session, DriverError> {
         let target = format!("{}:{}", t.host, t.port);
-        let stream = tokio::time::timeout(t.timeout, TcpStream::connect(&target))
+        let stream = wyrm_link_io::timeout(t.timeout, TcpStream::connect(&target))
             .await
             .map_err(|e| DriverError::Transport(format!("connect {target}: {e}")))?
             .map_err(|e| io(&format!("connect {target}"), e))?;
@@ -158,7 +174,7 @@ impl Session {
         };
         let p = Packet::new(encap::REGISTER_SESSION, 0, [0; 8], encap::register_data());
         c.send(&p).await?;
-        let reply = tokio::time::timeout(t.timeout, c.read_packet())
+        let reply = wyrm_link_io::timeout(t.timeout, c.read_packet())
             .await
             .map_err(|e| DriverError::Transport(format!("register session: no reply ({e})")))??;
         if reply.command != encap::REGISTER_SESSION {
@@ -211,7 +227,7 @@ impl Session {
             return Err(DriverError::Transport("the session is closed".into()));
         };
         self.dirty = true;
-        tokio::time::timeout(self.timeout, stream.write_all(&bytes))
+        wyrm_link_io::timeout(self.timeout, stream.write_all(&bytes))
             .await
             .map_err(|e| DriverError::Transport(format!("send: {e}")))?
             .map_err(|e| io("send", e))?;
@@ -253,6 +269,12 @@ impl Session {
         );
     }
 
+    /// The request got no reply in its time: a device error.
+    fn no_reply(&mut self) -> DriverError {
+        self.outcomes.push(Outcome::Timeout);
+        DriverError::Device(format!("no reply within {} ms", self.timeout.as_millis()))
+    }
+
     /// Send an unconnected CIP message (`SendRRData`) and wait for its
     /// reply. No reply in time is a device error; a broken stream or an
     /// encapsulation status a transport error.
@@ -267,15 +289,16 @@ impl Session {
         }
         let sent = Instant::now();
         let deadline = sent + self.timeout;
+        let mut dropped = false;
         loop {
-            let r = match tokio::time::timeout_at(deadline, self.read_packet()).await {
-                Err(_elapsed) => {
-                    self.outcomes.push(Outcome::Timeout);
-                    return Err(DriverError::Device(format!(
-                        "no reply within {} ms",
-                        self.timeout.as_millis()
-                    )));
-                }
+            // `timeout_at` reads no clock while a packet is ready at once, so
+            // a target that never stops sending would hold this loop
+            if dropped && Instant::now() >= deadline {
+                return Err(self.no_reply());
+            }
+            dropped = true;
+            let r = match wyrm_link_io::timeout_at(deadline, self.read_packet()).await {
+                Err(_elapsed) => return Err(self.no_reply()),
                 Ok(Err(e)) => {
                     self.error();
                     return Err(e);
@@ -316,15 +339,16 @@ impl Session {
         }
         let sent = Instant::now();
         let deadline = sent + self.timeout;
+        let mut dropped = false;
         loop {
-            let r = match tokio::time::timeout_at(deadline, self.read_packet()).await {
-                Err(_elapsed) => {
-                    self.outcomes.push(Outcome::Timeout);
-                    return Err(DriverError::Device(format!(
-                        "no reply within {} ms",
-                        self.timeout.as_millis()
-                    )));
-                }
+            // `timeout_at` reads no clock while a packet is ready at once, so
+            // a target that never stops sending would hold this loop
+            if dropped && Instant::now() >= deadline {
+                return Err(self.no_reply());
+            }
+            dropped = true;
+            let r = match wyrm_link_io::timeout_at(deadline, self.read_packet()).await {
+                Err(_elapsed) => return Err(self.no_reply()),
                 Ok(Err(e)) => {
                     self.error();
                     return Err(e);
@@ -555,9 +579,10 @@ impl Drop for Session {
     /// Close the connections and the session in a task: the controller's
     /// connection slots are free at once, not after their timeout.
     fn drop(&mut self) {
-        let Some(mut stream) = self.stream.take() else {
+        let Some(stream) = self.stream.take() else {
             return;
         };
+        #[cfg(feature = "native")]
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
             return;
         };
@@ -585,16 +610,32 @@ impl Drop for Session {
             // a cut request left the stream in an unknown state
             return;
         }
+        #[cfg(feature = "native")]
         rt.spawn(async move {
-            let close = async {
-                stream.write_all(&bytes).await?;
-                stream.shutdown().await
-            };
-            if let Err(e) = tokio::time::timeout(CLOSE_BOUND, close).await {
+            if let Err(e) = wyrm_link_io::timeout(CLOSE_BOUND, say_goodbye(stream, bytes)).await {
                 debug!("enip session close: {e}");
             }
         });
+        // A component has no task after the call that drops the session. The
+        // host takes a write at once or refuses it, so one poll is all of it.
+        #[cfg(not(feature = "native"))]
+        {
+            use std::future::Future as _;
+            use std::task::{Context, Poll, Waker};
+            let mut close = std::pin::pin!(say_goodbye(stream, bytes));
+            if let Poll::Ready(Err(e)) =
+                close.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+            {
+                debug!("enip session close: {e}");
+            }
+        }
     }
+}
+
+/// Send the closing requests and close the stream.
+async fn say_goodbye(mut stream: TcpStream, bytes: Vec<u8>) -> std::io::Result<()> {
+    stream.write_all(&bytes).await?;
+    stream.shutdown().await
 }
 
 /// The route of a device as the session takes it.

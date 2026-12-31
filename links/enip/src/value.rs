@@ -4,8 +4,7 @@
 
 use crate::cip::{CipType, TagType};
 use wyrm_core::{TypeCode, Value};
-use wyrm_link_sdk::driver::ParamEnum as _;
-use wyrm_link_sdk::ParamEnum;
+use wyrm_driver_api::ParamEnum;
 
 /// A point's data type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]

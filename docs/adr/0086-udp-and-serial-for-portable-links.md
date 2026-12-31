@@ -1610,6 +1610,124 @@ for each further one). Only the board says what a further link costs.
 wasm32-unknown-unknown`. Stop the broker and run `./bacnet_forms --component wyrm_link_bacnet.wasm`. It takes about
 half an hour. `--only <word>` takes a part of the cases (`cpu/`, `cpu-watched/`, `set/`, `memory/`, `start/`).
 
+### EtherNet/IP
+
+`enip` is the first link over TCP with both forms: the process package `enip` and the component package `enip-wasm`,
+from one source (`links/enip`). The driver, its tree, its actions and its statuses are the same code in both.
+
+- `links/enip/Cargo.toml`: the features `native` (default, with `wyrm-link-sdk` and tokio's runtime) and `wasm`
+  (`wyrm-link-guest`), as in `snmp` and `mbus`. The driver itself uses `wyrm-driver-api` and `wyrm-link-io` alone.
+- `links/enip/src/lib.rs`: `export_driver!(EnipDriver, tcp)`. The component imports `wyrm:io/tcp` and neither
+  datagrams nor a serial port (test `the_component_imports_tcp_alone`).
+- `links/official.json`: `wasm: "enip-wasm"`, `prefer: "process"`, `wasm_min_broker: "0.5.0"`, and no `wasm_lacks`.
+- `use_package` moves a link both ways and keeps its tree
+  (`a_tcp_link_goes_from_process_to_component_and_back` in `crates/wyrmd/tests/e2e_packages.rs`).
+
+**The grant.** One param of a connection is an address: `host`, marked `reach = "tcp", port = "port"`. The install
+and `use_package` ask with "host (tcp to the port in port, default 44818)". A tag, a path of a route (`route`) and the
+arguments of the actions name nothing that the host dials: a route goes inside the CIP messages to the device at
+`host`. So the grant on `host` covers in fact everything that this module routes to: a route may have an address
+of another network as a segment, the controller opens that connection itself, and the component builds its own CIP messages, so it can
+send any route and not only the entered one. The host limits the connection to `host` and sees no further. A simulator on loopback needs an entry of `net`, so the suite of the simulator cannot see a lost mark; the unit test
+`the_host_of_a_connection_is_its_grant` reads the mark from the schema, and
+`the_component_dials_only_what_was_granted` gives the component another port than it dials and expects no connection.
+No row of the pinned consent texts (`crates/wyrm-admin`) changed: the rows for a `tcp` mark came with the host side.
+
+**Decided here.**
+
+| Point | Decision |
+|---|---|
+| Which form a new link gets | The process form (`prefer: process`), as for M-Bus, until the owner reads the gates on the board |
+| What the component lacks | Nothing that the process form has, so `wasm_lacks` is empty. Neither form finds devices (ListIdentity over UDP): the link never did |
+| The end of a session | A controller has few places for connections, so both forms say Forward Close and UnRegisterSession when a connection stops. Natively a task sends them, with a bound of its own. In a component the `Drop` polls the write once, inside the 250 ms of the close; a request of this size fits the buffer of the socket. Neither form waits for the answer |
+| The first connection serial number | Natively from the id of the process, as before. A component has no process id (the call panics on wasm32), so it takes bytes of `wyrm:io` random. The number only has to differ between the clients of one device |
+| Integers | A value of a component crosses CBOR, so a non-negative integer arrives as an unsigned one. On the wire of the broker both forms send the same bytes; the tests compare numbers, not variants |
+| A target that never stops sending | A request waits for its reply and drops packets that are not it. `timeout_at` reads no clock while a packet is ready at once, in both forms, so such a target held the loop: natively without end, in a component until the host cut the call, with a trap and a new session. Both loops check their deadline now after each dropped packet, and the request ends as with a silent target (`a_target_that_never_stops_sending_is_a_timeout`). This changes the process form too, for this case alone |
+| The bench on ARMv7 | Not run: ARMv7 boards keep process packages, as decided in step 4 |
+
+**Tests.** `links/enip/tests/sim.rs` runs each of its 20 scenarios in both forms against the simulator of the crate
+(`both_forms!`), 40 tests, and four more: the manifest, the imports, the grant, and the variant of an integer in the
+driver compiled in, which the helpers of the suite hide. Each new check was broken once to
+see its test fail: without the mark on `host`, without `prefer` in the manifest, with the right port granted, without the check of the deadline (the flood test fails in both forms), and with
+an empty last message in the component's `Drop` (`a_stopped_connection_closes_its_connections` of the component
+fails, the native one holds).
+
+#### What was measured for EtherNet/IP
+
+`links/enip/examples/enip_forms.rs` runs the link in its three forms, as `snmp_forms` and `mbus_forms` do. The
+simulator (the PLCs) is a process of its own and is not counted. A case is links × PLCs × tags of a PLC, then the
+period of the polls. A poll reads the tags with Multiple Service Packets. Medians of three runs with windows of 20 s,
+on a Mac (M4 Max, macOS, in use by four other builds), with the binaries of this change from before the check of the deadline
+after a dropped packet. That check runs no instruction on a request whose first packet is its reply, so the figures stand.
+
+CPU, ms per second:
+
+| Case | Embedded / process / component | of the process |
+|---|---|---|
+| 1×1×50, 1 s | 0.34 / 0.80 / 0.44 | 0.54 |
+| 1×1×200, 1 s | 0.69 / 1.80 / 0.93 | 0.51 |
+| 1×5×50, 1 s | 2.21 / 3.00 / 2.76 | 0.92 |
+| 1×5×200, 1 s | 7.17 / 9.05 / 8.33 | 0.92 |
+| 1×1×200, 1 s, a subscriber on all values | 1.07 / 2.11 / 1.09 | 0.51 |
+| 1×5×50, 1 s, a subscriber on all values | 2.65 / 3.21 / 3.49 | 1.09 |
+
+Every poll of every case came (`missed_s` 0 in all 54 runs; the bench leaves out one poll of each PLC for the edges of
+the window). The single runs of the component stay within 0.43 to 0.45, 0.91 to 1.00, 2.62 to 2.90, 8.32 to 8.97,
+1.07 to 1.32 and 3.43 to 3.57; those of the process form spread more (1.47 to 2.70 at 200 tags).
+
+| Figure | Embedded / process / component |
+|---|---|
+| A write of a tag (`~set`), p50, µs | 296 / 775 / 564 |
+| The same, p99 | 1 082 / 24 847 / 21 664 |
+| The action `read_tag`, p50, µs | 245 / 375 / 266 |
+| The same, p99 | 8 294 / 889 / 411 |
+| First value after the start, 50 tags, ms | 11.7 / 16.2 / 574 |
+| The same, the compiled code kept from an earlier start | 20.7 |
+| First value after the start, 200 tags, ms | 12.1 / 20.9 / 592 |
+| The same, the code kept | 25.8 |
+| CPU of the start with 50 tags, ms | 5.6 / 17.5 / 551, code kept 13.2 |
+| Peak resident memory of that start, MiB | 14.5 / 29.1 / 55.1, code kept 22.0 |
+
+The p99 of 300 calls is their third slowest, on a machine in use: it says little here.
+
+Memory at rest, MiB, 50 tags of a PLC. macOS gives the physical footprint of a process only, not the private and the
+anonymous part as Linux does; for the process form it is the broker and its link processes together:
+
+| Links × PLCs | Embedded | Process | Component |
+|---|---|---|---|
+| no link | 3.5 | 3.5 | 3.5 |
+| 1 × 1 | 5.3 | 10.5 | 34.6 |
+| 1 × 5 | 8.6 | 14.6 | 42.1 |
+| 2 × 1, two components | 6.2 | 16.8 | 45.0 |
+| 4 × 1, four components | 7.9 | 29.6 | 54.0 |
+| 4 × 1, one package for the four | 7.8 | 29.4 | 44.0 |
+
+A further link costs 6.4 MiB as a process, 6.5 MiB as a component of its own package and 3.1 MiB as a component of
+a package that another link runs already. The figures of the component are not steady on macOS (24.8 to 37.7 for one
+link), so the board decides. There is no gate for memory since 2026-12-30.
+
+| Gate, decided on 2026-12-29 | Reading on the Mac (the gate is for the board) |
+|---|---|
+| CPU at most 1.5 times the process form | Holds: 0.51 to 1.09 in the six cases |
+| First value at most 5 s later than the process form | Holds: 0.56 s later with 50 tags and 0.57 s with 200; 0.005 s with the code kept. A slower core compiles longer |
+| No poll missed | Holds |
+
+One case ran in a linux/arm64 container on the same Mac with the static board binary, to see that it starts: first value
+8.1 / 21.0 / 689 ms, with the code kept 34.4 ms.
+
+**On a Raspberry Pi 4B.** *Not measured yet: the figures of the board go here*, in the tables above with a column of their
+own, and the three gates read again for 64-bit. Until then the reading above is of the Mac alone, and the gate is open.
+
+**The same on a board.** Build as in step 2, with `-p wyrm-link-enip --example enip_forms`, and the component with
+`cargo build --release -p wyrm-link-enip --lib --no-default-features --features wasm --target
+wasm32-unknown-unknown`. Stop the broker and run `./enip_forms --component wyrm_link_enip.wasm`. It needs no PLC.
+The whole run takes about 22 minutes on the Mac; `--runs 1` takes a third of it, `--secs <n>` sets the window, and `--only <word>` runs a
+part of the cases (`cpu/`, `cpu-watched/`, `set/`, `action/`, `memory/`, `start/`).
+
+**What breaks.** Nothing that is installed: the process package and its link are as before. `enip-wasm` needs a
+broker of 0.5.0 or later. A link moved to the component that reaches a PLC on a loopback or link-local address needs
+an entry of `net` first. The way back to the process package asks for consent, as for every process package.
+
 ## Compiled-code cache as built
 
 A start of the broker does not compile a component that it compiled before. The code is in
