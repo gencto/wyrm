@@ -74,6 +74,90 @@ pub struct Conn {
     #[cfg(feature = "kind")]
     #[param(default = "")]
     pub kind: String,
+    /// An address to connect to; the action `dial` connects where its caller wants.
+    #[cfg(feature = "tcp")]
+    #[param(default = "192.0.2.37", reach = "tcp", port = "plc_port")]
+    pub plc: String,
+    #[cfg(feature = "tcp")]
+    #[param(default = 102, min = 1, max = 65535)]
+    pub plc_port: u16,
+    /// What `open` does with a connection to `plc` that it never closes, or what the end of the
+    /// transport does with one.
+    #[cfg(feature = "tcp")]
+    #[param(default = "")]
+    pub leak: String,
+}
+
+/// Never closed by the driver: the host has to.
+#[cfg(feature = "tcp")]
+async fn leak(conn: &Conn) -> Result<Option<Bye>, DriverError> {
+    if conn.leak.is_empty() {
+        return Ok(None);
+    }
+    let told = |e: std::io::Error| DriverError::Transport(e.to_string());
+    let at = format!("{}:{}", conn.plc, conn.plc_port);
+    let s = wyrm_link_io::TcpStream::connect(&at).await.map_err(told)?;
+    let does = conn.leak.as_str();
+    if matches!(does, "bye" | "spin" | "calls" | "again" | "flood") {
+        return Ok(Some(Bye(s, does.to_owned(), at)));
+    }
+    std::mem::forget(s);
+    match does {
+        "fail" => Err(DriverError::Transport("as it was told".into())),
+        "panic" => panic!("as it was told"),
+        _ => Ok(None),
+    }
+}
+
+/// A connection, and what is done when the transport ends.
+#[cfg(feature = "tcp")]
+pub struct Bye(wyrm_link_io::TcpStream, String, String);
+
+#[cfg(feature = "tcp")]
+impl Drop for Bye {
+    fn drop(&mut self) {
+        use std::task::{Context, Waker};
+        use tokio::io::AsyncWrite;
+        let mut cx = Context::from_waker(Waker::noop());
+        // one poll: nothing runs a future any more
+        let mut send = |b: &[u8]| {
+            let sent = std::pin::Pin::new(&mut self.0).poll_write(&mut cx, b);
+            matches!(sent, std::task::Poll::Ready(Ok(_)))
+        };
+        if self.1 == "flood" {
+            let much = vec![0; 1 << 16];
+            while send(&much) {}
+            return;
+        }
+        // `spin` calls the host not once
+        if self.1 != "spin" {
+            std::hint::black_box(send(b"bye"));
+        }
+        match self.1.as_str() {
+            "again" => {
+                let mut more = std::pin::pin!(wyrm_link_io::TcpStream::connect(&self.2));
+                for _ in 0..8 {
+                    let r = std::future::Future::poll(more.as_mut(), &mut cx);
+                    if r.is_ready() {
+                        break;
+                    }
+                }
+            }
+            // long work for little fuel, so that only the time ends it
+            "spin" => {
+                let mut x = self.1.len() as f64;
+                while x > 0.0 {
+                    // each root waits for the one before
+                    x = (((x + 1.0).sqrt() + 1.0).sqrt() + 1.0).sqrt();
+                }
+                std::hint::black_box(x);
+            }
+            "calls" => loop {
+                std::hint::black_box(wyrm_link_io::Instant::now());
+            },
+            _ => {}
+        }
+    }
 }
 
 #[cfg(not(feature = "later"))]
@@ -117,6 +201,8 @@ pub struct Point {
 }
 
 pub struct Transport {
+    #[cfg(feature = "tcp")]
+    _bye: Option<Bye>,
     polls: u64,
     slow: Duration,
     ticks: Arc<AtomicU64>,
@@ -147,6 +233,8 @@ impl Driver for TestDev {
     type Plan = Vec<(PointId, Point)>;
 
     async fn open(conn: &Conn) -> Result<Transport, DriverError> {
+        #[cfg(feature = "tcp")]
+        let bye = leak(conn).await?;
         let ticks = Arc::new(AtomicU64::new(0));
         let task = conn.task.then(|| {
             let ticks = ticks.clone();
@@ -158,6 +246,8 @@ impl Driver for TestDev {
             })
         });
         Ok(Transport {
+            #[cfg(feature = "tcp")]
+            _bye: bye,
             polls: 0,
             slow: Duration::from_millis(conn.slow_ms.into()),
             ticks,
@@ -256,6 +346,14 @@ impl Driver for TestDev {
                     "say",
                     ActionMeta::new().param("to", ParamMeta::of(TypeCode::String).required(true)),
                 ),
+                #[cfg(feature = "tcp")]
+                (
+                    "dial",
+                    ActionMeta::new()
+                        .param("to", ParamMeta::of(TypeCode::String).required(true))
+                        .param("send", ParamMeta::of(TypeCode::Number))
+                        .timeout_ms(60_000),
+                ),
                 #[cfg(feature = "serial")]
                 (
                     "exchange",
@@ -297,6 +395,24 @@ impl Driver for TestDev {
                 Err(_) => Value::Null,
             });
         }
+        // `send` bytes, and what comes back
+        #[cfg(feature = "tcp")]
+        if action == "dial" {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let Value::Map(m) = args else {
+                return Err(LinkError::invalid_parameter("a map"));
+            };
+            let Some(Value::Str(to)) = m.get("to") else {
+                return Err(LinkError::invalid_parameter("to"));
+            };
+            let n = m.get("send").and_then(Value::as_f64).unwrap_or(5.0);
+            let told = |e: std::io::Error| LinkError::internal(e.to_string());
+            let mut s = wyrm_link_io::TcpStream::connect(to).await.map_err(told)?;
+            s.write_all(&vec![7; n as usize]).await.map_err(told)?;
+            let mut buf = [0; 64];
+            let n = s.read(&mut buf).await.map_err(told)?;
+            return Ok(Value::Bytes(buf[..n].to_vec()));
+        }
         #[cfg(feature = "serial")]
         if action == "exchange" {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -325,6 +441,8 @@ impl Driver for TestDev {
     fn root_imports() -> Vec<(&'static str, ActionMeta)> {
         let host = wyrm_core::meta::ParamMeta::of(TypeCode::String);
         let bring = ActionMeta::new().param("host", host);
+        #[cfg(feature = "tcp")]
+        let bring = bring.param("plc", ParamMeta::of(TypeCode::String));
         #[cfg(feature = "serial")]
         let bring = bring.param("port", ParamMeta::of(TypeCode::String));
         vec![("bring", bring)]

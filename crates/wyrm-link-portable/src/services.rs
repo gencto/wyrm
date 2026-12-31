@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -150,6 +151,24 @@ pub(crate) fn resolve_with(
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
+    let end = Instant::now() + wait;
+    resolve_until(host, port, end, held, |rx, left| {
+        Some(rx.recv_timeout(left))
+    })
+}
+
+/// What the resolver answered.
+pub(crate) type Found = std::io::Result<Vec<SocketAddr>>;
+
+/// The addresses of the name `host`. `wait` takes the answer, for the time left at most; its
+/// `None` ends the lookup for the caller. The thread of the resolver holds `held` until it ends.
+pub(crate) fn resolve_until(
+    host: &str,
+    port: u16,
+    end: Instant,
+    held: impl Send + 'static,
+    wait: impl FnOnce(&Receiver<Found>, Duration) -> Option<Result<Found, RecvTimeoutError>>,
+) -> Result<Vec<SocketAddr>, AppError> {
     let (tx, rx) = std::sync::mpsc::channel();
     let name = host.to_owned();
     std::thread::Builder::new()
@@ -163,7 +182,11 @@ pub(crate) fn resolve_with(
             );
         })
         .map_err(|e| net_err(Status::InternalError, format!("resolve {host}: {e}")))?;
-    match rx.recv_timeout(wait) {
+    let left = end.saturating_duration_since(Instant::now());
+    let Some(got) = wait(&rx, left) else {
+        return Err(net_err(Status::Timeout, "the call is over"));
+    };
+    match got {
         Ok(Ok(a)) if !a.is_empty() => Ok(a),
         Ok(Ok(_)) => Err(net_err(
             Status::Disconnected,

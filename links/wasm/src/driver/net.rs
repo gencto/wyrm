@@ -12,9 +12,10 @@ use wyrm_core::args::ArgValue;
 use wyrm_core::{Status, Value};
 use wyrm_link_api::io::{Datagram, Handle, ModemLines, PortId, SerialSettings, SockId, UdpOptions};
 use wyrm_link_api::serial::serial_path_ok;
-use wyrm_link_api::AppError;
+use wyrm_link_api::{AppError, ConnId};
 use wyrm_link_portable::io::direct::{refusal, DirectPort, Take};
-use wyrm_link_portable::io::{IoSetup, IoTable, Peer, SerialOpener};
+use wyrm_link_portable::io::stream::DirectStream;
+use wyrm_link_portable::io::{IoSetup, IoTable, Over, Peer, SerialOpener};
 use wyrm_link_sdk::driver::framework::{conn_fields, params_in};
 use wyrm_link_sdk::driver::params::{field, Kind, ParamSpec, Reach, ReachPort};
 use wyrm_wasm_host::{DriverIo, Pause, SerialGot};
@@ -22,24 +23,25 @@ use wyrm_wasm_host::{DriverIo, Pause, SerialGot};
 use super::shim::normal_in;
 
 /// The hosts that the params `m` of a connection grant: those of the params marked with
-/// `reach = "udp"`. One that is equal to its default is no grant, because nobody can tell it from one that
+/// `reach = "tcp"` or `"udp"`, each for its transport. One that is equal to its default is no grant, because nobody can tell it from one that
 /// was filled in; a port counts with its default. `m` is the stored tree's, never the guest's.
 pub fn peers(schema: &[ParamSpec], m: &BTreeMap<String, Value>) -> Vec<Peer> {
     let typed = schema.iter().filter_map(|s| match s.reach? {
-        Reach::Udp(port) => Some((s, port)),
+        Reach::Tcp(port) => Some((s, Over::Tcp, port)),
+        Reach::Udp(port) => Some((s, Over::Udp, port)),
         Reach::Serial => None,
     });
     typed
-        .filter_map(|(s, at)| {
+        .filter_map(|(s, over, at)| {
             let text = &field::string(m, s.name).ok()?;
             if s.default.as_ref() == m.get(s.name) || text.is_empty() {
                 return None;
             }
             match at {
-                ReachPort::Param(p) => Some(Peer::new(text, port(m.get(p)?)?)),
+                ReachPort::Param(p) => Some(Peer::new(over, text, port(m.get(p)?)?)),
                 ReachPort::Default(p) => match host_port(text) {
-                    Some((host, p)) => Some(Peer::new(host, p)),
-                    None => Some(Peer::new(text, p)),
+                    Some((host, p)) => Some(Peer::new(over, host, p)),
+                    None => Some(Peer::new(over, text, p)),
                 },
             }
         })
@@ -125,7 +127,7 @@ fn typed_by(kinds: &[Kind], raw: &Value) -> (Vec<Peer>, Option<String>) {
 /// The params of a connection in which an address is a grant, in words.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Marked {
-    /// Of a host that datagrams go to, each with its transport and port.
+    /// Of a host that the driver connects to or sends datagrams to, each with its transport and port.
     pub hosts: Vec<String>,
     /// Of a serial port.
     pub ports: Vec<String>,
@@ -148,10 +150,10 @@ pub(super) fn marks(kinds: &[Kind]) -> Marked {
             id => format!(" of {id}"),
         };
         for (name, r) in k.schema.iter().filter_map(|s| Some((s.name, s.reach?))) {
-            let port = match r {
-                Reach::Udp(ReachPort::Param(p)) => format!("the port in {p}{}", or(p)),
-                Reach::Udp(ReachPort::Default(p)) => format!("its port or {p}"),
-                Reach::Serial => {
+            let port = match r.port() {
+                Some(ReachPort::Param(p)) => format!("the port in {p}{}", or(p)),
+                Some(ReachPort::Default(p)) => format!("its port or {p}"),
+                None => {
                     let at =
                         default(name).map_or(String::new(), |d| format!(" (it is {d} at first)"));
                     out.ports.push(format!("{name}{of}{at}"));
@@ -202,6 +204,8 @@ pub struct Sockets {
     granted: Option<String>,
     opener: SerialOpener,
     port: Option<(PortId, DirectPort)>,
+    /// Its TCP connections, by handle.
+    streams: BTreeMap<u32, DirectStream>,
 }
 
 impl Sockets {
@@ -217,7 +221,27 @@ impl Sockets {
             granted: port,
             opener,
             port: None,
+            streams: BTreeMap::new(),
         }
+    }
+
+    /// Open handles beside the datagram sockets, which the table counts itself.
+    fn others(&self) -> usize {
+        self.streams.len() + usize::from(self.port.is_some())
+    }
+
+    /// The number of a handle that was opened. The next connection of this instance goes on
+    /// from it.
+    fn opened(&mut self) -> u32 {
+        let id = self.io.next_id();
+        self.handles.store(id, Ordering::Relaxed);
+        id
+    }
+
+    fn stream(&mut self, c: ConnId) -> Answer<&mut DirectStream> {
+        self.streams
+            .get_mut(&c.0)
+            .ok_or_else(|| AppError::new(Status::NotFound, "no such connection"))
     }
 
     fn port(&mut self, p: PortId) -> Answer<&mut DirectPort> {
@@ -231,8 +255,35 @@ impl Sockets {
 type Answer<T> = Result<T, AppError>;
 
 impl DriverIo for Sockets {
+    fn tcp_connect(
+        &mut self,
+        host: &str,
+        port: u16,
+        end: Instant,
+        pause: Pause<'_>,
+    ) -> Answer<ConnId> {
+        self.io.room(self.others())?;
+        let all = self.io.tcp_addresses(host, port, end, &mut *pause)?;
+        let s = DirectStream::connect(&all, end, pause)?;
+        let id = self.opened();
+        self.streams.insert(id, s);
+        Ok(ConnId(id))
+    }
+
+    fn tcp_send(&mut self, c: ConnId, data: &[u8], end: Instant, pause: Pause<'_>) -> Answer<()> {
+        self.stream(c)?.send(data, end, pause)
+    }
+
+    fn tcp_recv(&mut self, c: ConnId, max: u32) -> Answer<Option<Vec<u8>>> {
+        self.stream(c)?.recv(max)
+    }
+
+    fn tcp_close(&mut self, c: ConnId) {
+        self.streams.remove(&c.0);
+    }
+
     fn udp_bind(&mut self, o: &UdpOptions) -> Answer<SockId> {
-        let s = self.io.udp_bind(o, usize::from(self.port.is_some()));
+        let s = self.io.udp_bind(o, self.others());
         self.handles.store(self.io.last(), Ordering::Relaxed);
         s
     }
@@ -290,13 +341,12 @@ impl DriverIo for Sockets {
                 "a connection has one serial port",
             ));
         }
-        self.io.room(0)?;
+        self.io.room(self.others())?;
         let port = DirectPort::open(&self.opener, path, s, pause).map_err(|e| {
             tracing::warn!(port = path, error = %e, "serial port not opened");
             refusal(e.status)
         })?;
-        let id = PortId(self.io.next_id());
-        self.handles.store(id.0, Ordering::Relaxed);
+        let id = PortId(self.opened());
         self.port = Some((id, port));
         Ok(id)
     }
@@ -345,7 +395,10 @@ impl DriverIo for Sockets {
     fn fd(&self, handle: u32) -> Option<BorrowedFd<'_>> {
         match &self.port {
             Some((id, port)) if id.0 == handle => Some(port.fd()),
-            _ => self.io.fd(Handle(handle)),
+            _ => match self.streams.get(&handle) {
+                Some(s) => Some(s.fd()),
+                None => self.io.fd(Handle(handle)),
+            },
         }
     }
 
@@ -397,6 +450,50 @@ mod tests {
         assert_eq!(port(&[("port", "/dev/ttyS7".into())]), None);
         assert_eq!(port(&[]), None);
         assert_eq!(port(&[("port", "/etc/passwd".into())]), None);
+    }
+
+    /// Four handles in all, whatever they are, and no number twice.
+    #[test]
+    fn connections_count_with_the_other_handles() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap();
+        let net = wyrm_wasm_host::NetPolicy::parse(&at.to_string()).unwrap();
+        let handles = Arc::new(AtomicU32::new(40));
+        let opener = SerialOpener::new(|_, _| {
+            let (_far, near) = serialport::TTYPort::pair().unwrap();
+            Ok(near)
+        });
+        let setup = IoSetup {
+            after: 40,
+            ..IoSetup::of(net)
+        };
+        let mut s = Sockets::new(setup, Some("/dev/ttyUSB0".into()), opener, handles.clone());
+        let end = Instant::now() + Duration::from_secs(20);
+        let dial = |s: &mut Sockets| s.tcp_connect("127.0.0.1", at.port(), end, &mut |_| true);
+        let first = dial(&mut s).unwrap();
+        assert_eq!((first.0, handles.load(Ordering::Relaxed)), (41, 41));
+        assert!(s.fd(41).is_some() && s.fd(42).is_none());
+        let sock = s.udp_bind(&UdpOptions::default()).unwrap();
+        s.serial_open("/dev/ttyUSB0", &SerialSettings::default(), &mut |_| true)
+            .unwrap();
+        let last = dial(&mut s).unwrap();
+        assert_eq!(last.0, 44);
+        let full = |e: AppError| assert_eq!(e.status, Status::ResourceExhausted);
+        full(dial(&mut s).unwrap_err());
+        full(s.udp_bind(&UdpOptions::default()).unwrap_err());
+        s.udp_close(sock);
+        s.tcp_close(first);
+        assert!(s.tcp_recv(first, 1).is_err() && s.fd(41).is_none());
+        // two are open, and two more have room
+        let bound = std::iter::from_fn(|| s.udp_bind(&UdpOptions::default()).ok());
+        assert_eq!(bound.take(100).count(), 2);
+        s.tcp_close(last);
+        assert!(dial(&mut s).unwrap().0 > 46);
+        // a serial port counts the connections too
+        s.port = None;
+        dial(&mut s).unwrap();
+        let again = s.serial_open("/dev/ttyUSB0", &SerialSettings::default(), &mut |_| true);
+        full(again.unwrap_err());
     }
 
     #[test]

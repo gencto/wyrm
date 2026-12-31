@@ -33,6 +33,7 @@ interface poll {
 interface tcp {
   connect: func(host: string, port: u16, timeout-ms: u32) -> result<u32, list<u8>>;
   send: func(conn: u32, data: list<u8>, timeout-ms: u32) -> result<_, list<u8>>;
+  // empty: the peer closed; the error `timeout`: nothing came in `timeout-ms`, 0 does not wait
   recv: func(conn: u32, max: u32, timeout-ms: u32) -> result<list<u8>, list<u8>>;
   close: func(conn: u32);
 }
