@@ -8,44 +8,91 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[lib]
+# cdylib: the driver as a WebAssembly component (`--no-default-features --features wasm`,
+# wasm32-unknown-unknown, ADR 0086); rlib: everything else
+crate-type = ["cdylib", "rlib"]
+
 [features]
-# In-process Modbus TCP simulator for tests and demos (`diagslave` stand-in).
-sim = ["tokio-modbus/tcp-server", "tokio-modbus/rtu-over-tcp-server"]
+default = ["native"]
+# What runs the driver natively, with its slave kinds. Without it the crate has what a component has.
+native = [
+    "dep:wyrm-link-sdk",
+    "dep:tokio-serial",
+    "tokio/rt",
+    "tokio/time",
+    "tokio/macros",
+    "tokio/net",
+    "tokio-modbus/tcp",
+    "tokio-modbus/tcp-server",
+    "tokio-modbus/rtu-server",
+]
+# The component: `wyrm_link_guest::export_driver!(ModbusDriver, tcp, serial)`.
+wasm = ["dep:wyrm-link-guest"]
+# In-process Modbus TCP simulator for tests and demos (`diagslave` stand-in), and a serial line to it.
+sim = ["native", "tokio-modbus/tcp-server", "tokio-modbus/rtu-over-tcp-server", "dep:serialport"]
 bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
 # The link as a package binary (ADR 0021).
-process = ["wyrm-link-sdk/process"]
+process = ["native", "wyrm-link-sdk/process"]
+# Pseudo-terminals in place of serial devices: for this crate's own tests and bench, never for a
+# product (as `stand-in` of `wyrm-link-io`).
+stand-in = ["native"]
 
 [[bin]]
 name = "wyrm-modbus-sim"
 required-features = ["bin"]
 
 [dependencies]
+# These build for wasm32: keep the others optional.
 wyrm-core.workspace = true
+wyrm-driver-api.workspace = true
+wyrm-link-io = { workspace = true, features = ["net", "serial"] }
 # the rule for serial device paths, shared with portable links (ADR 0086)
 wyrm-link-api.workspace = true
-wyrm-link-sdk.workspace = true
-tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net"] }
-# Slave mode (ADR 0024) serves Modbus TCP and RTU.
-tokio-modbus = { workspace = true, features = ["tcp", "rtu", "tcp-server", "rtu-server"] }
-# Serial RTU; no libudev (port listing reads sysfs on Linux).
-tokio-serial = { version = "5.4", default-features = false }
+tokio = { workspace = true, features = ["sync", "io-util"] }
+# RTU framing for every form. Modbus TCP and the slave kinds (ADR 0024) need tokio's `net`: they
+# are of the native form, and a component frames Modbus TCP itself (`src/mbap.rs`).
+tokio-modbus = { workspace = true, features = ["rtu"] }
+# `Client` of tokio-modbus, for the Modbus TCP client of a component
+async-trait.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 # `import_dsa` reads a DSA `nodes.json` (a user file, not the wire codec).
 serde_json.workspace = true
+wyrm-link-sdk = { workspace = true, optional = true }
+# Serial RTU; no libudev (port listing reads sysfs on Linux).
+tokio-serial = { version = "5.4", default-features = false, optional = true }
+# The far end of a serial line of the simulator (as links/mbus).
+serialport = { version = "4.10", default-features = false, optional = true }
 clap = { workspace = true, optional = true }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wyrm-link-guest = { workspace = true, optional = true }
 
 # `EAFNOSUPPORT` for the slave listener's bind (already in the lock file).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
-wyrm-link-modbus = { path = ".", features = ["sim"] }
-wyrm-link-sdk = { workspace = true, features = ["harness"] }
+wyrm-link-modbus = { path = ".", features = ["sim", "process", "stand-in"] }
+wyrm-link-sdk = { workspace = true, features = ["harness", "package"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "test-util"] }
 # A master against the slave kinds; a log capture for the warning test.
 tokio-modbus = { workspace = true, features = ["tcp", "rtu"] }
 tracing-subscriber.workspace = true
+# the driver as a component (ADR 0086)
+wyrm-link-wasm.workspace = true
+wyrm-link-portable.workspace = true
+wyrm-wasm-host.workspace = true
+wit-component.workspace = true
+serialport = { version = "4.10", default-features = false }
+# `examples/modbus_forms.rs`, the bench of ADR 0086
+wyrm-bench.workspace = true
+wyrm-malloc.workspace = true
+wyrm-wasm-cache.workspace = true
+ed25519-dalek.workspace = true
+rcgen.workspace = true
+zenoh = { workspace = true, features = ["transport_tls"] }
 
 [[bin]]
 name = "wyrm-link-modbus"
@@ -59,6 +106,13 @@ bin = "wyrm-link-modbus"
 features = ["process"]
 # what it needs of the host beyond its own directory (ADR 0085)
 host = { serial_ports = true, listen = true }
+
+# its component (ADR 0086): the master kinds; a slave needs the process
+[package.metadata.wyrm-link.wasm]
+name = "modbus-wasm"
+description = "Modbus TCP and RTU (over TCP or serial) devices: FC1-4 batched reads, FC5/6/15/16/22 writes"
+default-features = false
+capabilities = { serial = 1 }
 
 [lints]
 workspace = true

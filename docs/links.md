@@ -225,7 +225,8 @@ messenger and history sync apps check the same.
   that serves the tree's values to masters (ADR 0024); `import_dsa` takes
   a `dslink-java-modbus` tree. Its `Scaling` multiplies where DSA's
   divides: read the guide first,
-  [`docs/modbus.md`](modbus.md).
+  [`docs/modbus.md`](modbus.md). Also as the component `modbus-wasm`, for the master
+  kinds (ADR 0086; the guide, section 18).
 - **HTTP** (`links/http`, driver `http`): JSON REST APIs polled on the
   driver framework. Guide: [`docs/http.md`](http.md).
 - **BACnet** (`links/bacnet`): BACnet/IP devices (driver `bacnet`, package `bacnet`). Also as the component `bacnet-wasm`, whose `net` needs the network of the devices (ADR 0086). Guide: [`docs/bacnet.md`](bacnet.md).

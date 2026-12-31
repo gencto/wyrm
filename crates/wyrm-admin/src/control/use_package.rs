@@ -333,8 +333,11 @@ mod tests {
         for driver in ["s7", "pkg:s7", "pkg:s7-wasm"] {
             assert_eq!(forms_of(driver), ["s7", "s7-wasm"], "{driver}");
         }
+        for driver in ["modbus", "pkg:modbus", "pkg:modbus-wasm"] {
+            assert_eq!(forms_of(driver), ["modbus", "modbus-wasm"], "{driver}");
+        }
         // one form, and none
-        for driver in ["modbus", "pkg:modbus", "pkg:mine", "mine"] {
+        for driver in ["mqtt", "pkg:mqtt", "pkg:mine", "mine"] {
             assert!(forms_of(driver).is_empty(), "{driver}");
         }
     }

@@ -421,6 +421,174 @@ pub async fn spawn(
     Ok((local, device, task))
 }
 
+/// How fast a serial line is: a request takes its time on it, and so does the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pace {
+    /// Characters of 10 bits (8N1) at this rate; 0: at once.
+    pub baud: u32,
+    /// The adapter hands over what came in this time (a USB adapter: 16 ms); zero: each character.
+    pub every: Duration,
+}
+
+impl Pace {
+    pub const NONE: Pace = Pace {
+        baud: 0,
+        every: Duration::ZERO,
+    };
+
+    /// The time of `n` characters.
+    fn line(self, n: usize) -> Duration {
+        match u64::from(self.baud) {
+            0 => Duration::ZERO,
+            baud => Duration::from_micros(n as u64 * 10_000_000 / baud),
+        }
+    }
+
+    /// Send `bytes`, whose first character leaves the device at `begun`.
+    async fn send<S: tokio::io::AsyncWrite + Unpin>(
+        self,
+        to: &mut S,
+        bytes: &[u8],
+        begun: tokio::time::Instant,
+    ) -> std::io::Result<()> {
+        use tokio::io::AsyncWriteExt as _;
+        if self.baud == 0 {
+            return to.write_all(bytes).await;
+        }
+        let mut sent = 0;
+        while let Some(rest) = bytes.get(sent..).filter(|r| !r.is_empty()) {
+            // so many characters come in one turn of the adapter
+            let n = (1..rest.len())
+                .find(|n| self.line(*n) >= self.every)
+                .unwrap_or(rest.len());
+            sent += n;
+            tokio::time::sleep_until(begun + self.line(sent)).await;
+            to.write_all(rest.get(..n).unwrap_or(rest)).await?;
+        }
+        Ok(())
+    }
+}
+
+/// A running serial line (RTU) with one device behind it.
+#[cfg(unix)]
+pub struct SerialSim {
+    path: String,
+    device: Device,
+    kick: Arc<tokio::sync::Notify>,
+    // Held open: the line does not end when the master closes its side.
+    _near: serialport::TTYPort,
+}
+
+#[cfg(unix)]
+impl SerialSim {
+    /// The device a master opens: a pseudo-terminal. On macOS it takes no baud rate but 0.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The tables, to change them while the line runs.
+    pub fn device(&self) -> &Device {
+        &self.device
+    }
+
+    /// The adapter is pulled out.
+    pub fn stop(&self) {
+        self.kick.notify_one();
+    }
+}
+
+#[cfg(unix)]
+impl Drop for SerialSim {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// A serial line to a simulated device: what [`spawn_rtu_over_tcp`] serves, behind a
+/// pseudo-terminal. With a `pace` the request and its answer take the time of their characters,
+/// and the answer comes in the pieces that an adapter hands over.
+#[cfg(unix)]
+pub fn spawn_serial(pace: Pace) -> std::io::Result<SerialSim> {
+    use serialport::SerialPort;
+    let (far, near) = serialport::TTYPort::pair()?;
+    let path = near
+        .name()
+        .ok_or_else(|| std::io::Error::other("the pseudo-terminal has no name"))?;
+    let device = Device::default();
+    let kick = Arc::new(tokio::sync::Notify::new());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let (d, k) = (device.clone(), kick.clone());
+    // a thread of its own: a native master waits in the system until the line has its bytes, and
+    // may hold a worker meanwhile
+    std::thread::Builder::new()
+        .name("modbus-line".into())
+        .spawn(move || {
+            runtime.block_on(async move {
+                if let Err(e) = line(far, pace, d, k).await {
+                    tracing::debug!("modbus line: {e}");
+                }
+            });
+        })?;
+    Ok(SerialSim {
+        path,
+        device,
+        kick,
+        _near: near,
+    })
+}
+
+/// Carry the bytes between the far end of the line and the device, until `kick`.
+#[cfg(unix)]
+async fn line(
+    far: serialport::TTYPort,
+    pace: Pace,
+    device: Device,
+    kick: Arc<tokio::sync::Notify>,
+) -> std::io::Result<()> {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut far = tokio_serial::SerialStream::try_from(far).map_err(std::io::Error::other)?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let mut dev = tokio::net::TcpStream::connect(listener.local_addr()?).await?;
+    tokio::spawn(async move {
+        if let Err(e) = serve_rtu_over_tcp(listener, device).await {
+            tracing::debug!("Modbus simulator (serial): {e}");
+        }
+    });
+    let (mut request, mut answer) = ([0u8; 512], [0u8; 512]);
+    let past = || std::io::Error::other("a read past its buffer");
+    // when the request on the line began, and how long it is so far
+    let mut asked: Option<(tokio::time::Instant, usize)> = None;
+    loop {
+        tokio::select! {
+            r = far.read(&mut request) => {
+                let n = r?;
+                if n == 0 {
+                    return Ok(());
+                }
+                let (began, len) = asked.unwrap_or((tokio::time::Instant::now(), 0));
+                asked = Some((began, len + n));
+                dev.write_all(request.get(..n).ok_or_else(past)?).await?;
+            }
+            r = dev.read(&mut answer) => {
+                let n = r?;
+                if n == 0 {
+                    return Ok(());
+                }
+                // a pseudo-terminal has the request at once, a device after its last character
+                let heard = asked.take().map_or_else(tokio::time::Instant::now, |(began, len)| {
+                    began + pace.line(len)
+                });
+                let begun = heard.max(tokio::time::Instant::now());
+                pace.send(&mut far, answer.get(..n).ok_or_else(past)?, begun)
+                    .await?;
+            }
+            () = kick.notified() => return Ok(()),
+        }
+    }
+}
+
 /// A SunSpec map for the simulator's [`Region`]: `SunS`, models, the end
 /// model.
 #[derive(Debug, Clone)]

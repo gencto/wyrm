@@ -374,8 +374,9 @@ fn read_describe(bytes: &[u8]) -> Result<wire::Describe> {
 /// Everything of `d` within its bounds; texts for people are cut to theirs.
 fn check(d: &mut wire::Describe) -> Result<()> {
     segment("name", &d.name)?;
-    if let Some(r) = &d.rescan {
-        check_action_name(r).map_err(|e| refuse(e.msg))?;
+    // the name for people of the root action `rescan`, not the name of an action
+    if let Some(r) = &mut d.rescan {
+        *r = wire::cut(std::mem::take(r), wire::MAX_TEXT);
     }
     for c in &d.diag_extra {
         segment("counter", c)?;
@@ -1274,6 +1275,33 @@ mod tests {
         let mut d = described(round(7200));
         d.dev[0].params = vec![host(mark(None, Some(1)))];
         assert!(load("names-reach", d).is_err());
+    }
+
+    /// `Driver::RESCAN` is what a person reads on the root action `rescan`: words, cut as the
+    /// other texts for people.
+    #[test]
+    fn the_name_of_a_rescan_is_a_text_for_people() {
+        let mut d = described(round(7300));
+        d.rescan = Some("Rescan for serial ports".into());
+        assert_eq!(
+            load("names-rescan", d).unwrap().rescan,
+            Some("Rescan for serial ports")
+        );
+        let mut d = described(round(7300));
+        d.rescan = Some("x".repeat(wire::MAX_TEXT + 1));
+        let kept = load("names-rescan", d).unwrap().rescan.unwrap();
+        assert_eq!(kept.len(), wire::MAX_TEXT);
+        // The key of the action is the framework's own `rescan`: the text is shown and names
+        // nothing, so what would be another key or a pattern in a name is only a text here. It
+        // is kept as the name of a kind is, the other text that a component gives for people.
+        for odd in ["Rescan a/b", "~act/../*", "Rescan\u{7}\nports"] {
+            let mut d = described(round(7300));
+            d.rescan = Some(odd.into());
+            d.point[0].display = odd.into();
+            let t = load("names-rescan", d).unwrap();
+            assert_eq!(t.rescan, Some(odd));
+            assert_eq!(t.kinds(Tier::Point)[0].display, odd);
+        }
     }
 
     /// Security: what each node gets a copy of is small.

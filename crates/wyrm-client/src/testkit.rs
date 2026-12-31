@@ -1,6 +1,6 @@
 //! Test hooks (feature `testkit`, dev only): the client's own machinery without a session.
 
-use crate::{EventStream, ValEvent};
+use crate::{EventStream, ValEvent, WyrmClient};
 use zenoh::handlers::Callback;
 use zenoh::sample::Sample;
 
@@ -28,4 +28,13 @@ pub fn value_stream_filtered(
 /// reply), the stream is what the consumer reads.
 pub fn value_stream_stored() -> (Callback<Sample>, Callback<Sample>, EventStream<ValEvent>) {
     crate::streams::fed_stored()
+}
+
+/// The next `n` times that `client` (and its clones) asks for a link's token, the ask has no
+/// answer, as when the router is busy or the connection to it closes (Zenoh ends such a
+/// liveliness get with its own `"Timeout"` reply). The token itself is not touched.
+pub fn tokens_unanswered(client: &WyrmClient, n: usize) {
+    client
+        .unanswered
+        .store(n, std::sync::atomic::Ordering::SeqCst);
 }

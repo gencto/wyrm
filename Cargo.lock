@@ -7621,19 +7621,34 @@ dependencies = [
 name = "wyrm-link-modbus"
 version = "0.4.3"
 dependencies = [
+ "async-trait",
  "clap",
+ "ed25519-dalek",
  "libc",
+ "rcgen",
  "serde_json",
+ "serialport",
  "thiserror 2.0.21",
  "tokio",
  "tokio-modbus",
  "tokio-serial",
  "tracing",
  "tracing-subscriber",
+ "wit-component 0.263.0",
+ "wyrm-bench",
  "wyrm-core",
+ "wyrm-driver-api",
  "wyrm-link-api",
+ "wyrm-link-guest",
+ "wyrm-link-io",
  "wyrm-link-modbus",
+ "wyrm-link-portable",
  "wyrm-link-sdk",
+ "wyrm-link-wasm",
+ "wyrm-malloc",
+ "wyrm-wasm-cache",
+ "wyrm-wasm-host",
+ "zenoh",
 ]
 
 [[package]]

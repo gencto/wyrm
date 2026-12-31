@@ -1804,6 +1804,158 @@ A further link with its own component costs about 2.5 MiB, as a process about 6.
 wasm32-unknown-unknown`. Stop the broker and run `./s7_forms --component wyrm_link_s7.wasm`. The whole run took 27 minutes on the
 Mac; `--runs 1` and `--only <word>` make it shorter (`cpu/`, `cpu-watched/`, `set/`, `start/`, `memory/`).
 
+### Modbus
+
+`links/modbus` in both forms from one source: the process package `modbus` and the component package
+`modbus-wasm`, for the master kinds (Modbus TCP, RTU over TCP, RTU on a serial port). The process form is still the
+one that a link gets (`prefer: process`); `use_package` moves a link to the other form and back. The world, the
+interfaces and the trait `Driver` did not change.
+
+- `links/modbus/Cargo.toml`: features `native` (default) and `wasm`, `export_driver!(ModbusDriver, tcp, serial)`,
+  `[package.metadata.wyrm-link.wasm]` with one serial port.
+- `host` of `ip_connection` has `reach = "tcp", port = "port"`, and `serial_port` of the serial kinds `reach =
+  "serial"`. An install, an update and `use_package` name them.
+- `links/modbus/src/mbap.rs`: Modbus TCP framing for the component. `tokio-modbus` has it only with tokio's sockets,
+  which do not build for wasm32. RTU is `tokio-modbus`'s own in both forms, on the stream or the port of the host.
+- `links/official.json`: the form `wasm` (`modbus-wasm`), `prefer: process`, `wasm_lacks: ["ip_slave",
+  "serial_slave"]`, `wasm_min_broker: 0.5.0`.
+- `links/wasm/src/driver/env.rs`: `Driver::RESCAN` is the text that a person reads on the root action `rescan`. The
+  host checked it as the name of an action, so no driver with the constant could be described. It is cut to
+  `wire::MAX_TEXT` now, as the name of a kind. The key of the action is the framework's and does not come from it.
+
+**Decided here, and why:**
+
+| Question | Decision | Why |
+|---|---|---|
+| Does the native form move to `wyrm_link_io` sockets and ports, as `mbus` did | No. Its `connect` is as it was: `tokio-modbus`'s TCP client and its own `tokio-serial` port. The component has a second `connect` | Modbus has DSA-parity behaviour that nothing may change: the reopen with `tcflush`, the lookup of a name, the options of a port. Only time (`timeout`, `sleep`, `Instant`) comes from `wyrm_link_io` in both forms, where natively it is tokio's |
+| Who frames Modbus TCP in a component | The link (`mbap.rs`): one request, then its reply; a reply with another transaction id, unit or function is a protocol error and drops the connection, as natively. The reply PDU is decoded by `tokio-modbus` | A test sends each request through both clients and compares the bytes |
+| The slaves (`ip_slave`, `serial_slave`) | Process form only. The kinds are in the component with their params and refuse themselves, with the name of the process package | Section 6: a component does not listen. A serial slave could open its port, but a link with half of the slave kinds explains worse than none |
+| The silence of 3.5 characters before an RTU request | The host keeps it for a component (`quiet_us`). Natively nobody does, as before | A request follows its answer by a turn of the guest, which is longer than the silence on most lines; the host costs nothing to ask. The native form did not change |
+| The guard of a serial port that is opened again after a timeout | The same time in both forms. Then the native form drops the input of the system, and the component reads away what came | The guest has no `tcflush`. What the host holds of a port is at most 64 KiB |
+| `serial_port` of `serial_slave` has the mark too | Yes, though the component refuses the kind | The host lists the serial ports for a param name only when every kind marks it. The text of an install therefore names `serial_port of serial_slave` |
+| Names that `import_dsa` must not give a node | The component has a copy of the framework's list and of the folder depth | The framework is in the broker. A test compares the copy with the framework |
+| `import_dsa` and `import` in a component | They work. An address or a port that came with them opens nothing until a person enters it with ▸ Edit | Section 5: an import is no grant |
+
+**Where the component differs for a person:**
+
+| What | Process form | Component |
+|---|---|---|
+| `timeout_ms` of a request on a serial line | from the call that hands the request to the system | from the last character of the request on the line: the write of the host returns then. At 9 600 baud that is 8 ms later for a read |
+| A name in `host` | looked up by the link at each connect, the first address is dialled | looked up by the host, each answer checked (step 5, TCP) |
+| *Rescan for serial ports* | the ports that the process sees | the ports that the broker sees |
+| Loopback and other special addresses | dialled | need an entry of the link's `net` beside the address |
+
+**What a person is asked.** No pinned row of `crates/wyrm-admin/src/control/asks.rs` changed: the rows for a `tcp`
+mark and for a serial port came with the TCP part and with step 4, and Modbus adds no new kind of question. The texts
+for Modbus itself are held by the e2e `a_modbus_link_goes_from_process_to_component_and_back`: an install of
+`modbus-wasm` says `1 serial port`, `host of ip_connection (tcp to the port in port, default 502)` and `serial_port of
+serial_connection, serial_port of serial_slave`; `use_package` to the component says the same and waits for `accept`.
+
+**Tests.** `links/modbus/tests/sim.rs` runs 28 scenarios natively and as a component through the host, two of them
+on a serial line (a pseudo-terminal in front of the RTU simulator, `sim::spawn_serial`); `tests/sunspec.rs` runs its
+four in both forms. `the_component_lacks_what_the_manifest_says` compares `wasm_lacks` with what the component
+refuses. The slave suites and `tests/dsa.rs` are native. Two scenarios stay native because they call the driver's
+functions directly (`poll_bound_grows_with_spans`, `a_late_reply_does_not_reach_another_unit`).
+
+**What breaks.** Nothing that is installed, and nothing in the process form. `modbus-wasm` needs a broker of this
+version. A link that is moved to the component loses its slaves until it is moved back; its master connections to
+loopback need a `net` entry.
+
+**Not tested:** a real adapter and a real device (as the native form), RS-485 direction control (Modbus has none in
+either form: the adapter turns the line), Windows.
+
+**A reply is read once.** No receive loop of the link drops a message and reads again. `mbap.rs` reads one header
+and one PDU; a reply of another transaction, unit or function ends the request with a protocol error. The RTU
+decoder of `tokio-modbus` gives up after 20 dropped bytes. So a peer that never stops sending cannot hold a request
+past its time in either form: the scenario `a_peer_that_never_stops_sending_ends_the_request` runs both framings
+natively and as a component. Nothing had to be fixed. The length of a Modbus TCP reply is the peer's (up to 64 KiB
+for one frame) in both forms: `tokio-modbus` has no other bound, and the component has the same.
+
+**Found on the way, and fixed for all links:** a native driver that marks an address had its imported connection
+opened again by an `edit` without a change, as a component needs it (`Erased::reads_imported`, its own change in
+the framework). With it the process form of Modbus restarts nothing more than before.
+
+#### What was measured for Modbus
+
+`links/modbus/examples/modbus_forms.rs` runs Modbus in its three forms, as `mbus_forms` does for M-Bus. The
+simulator is a process of its own: Modbus TCP on loopback, and RTU on pseudo-terminals where a request and its
+answer take the time of their characters and the answer comes in pieces of `every` ms (16 ms: a USB adapter; 0: each
+character by itself). A case is links × connections × devices × registers; each device is read with one request a
+second (100 holding registers, `ping: none`). The process form is the sum of the host and the link process.
+
+**On this Mac** (Apple silicon, macOS, release build, commit of this change; medians of three runs of 20 s). Four
+other builds ran on the machine, so small differences say little. CPU, ms per second:
+
+| Case | Embedded | Process | Component | of the process |
+|---|---|---|---|---|
+| TCP, 1 device × 100 registers | 0.36 | 1.24 | 0.78 | 0.63 |
+| TCP, 10 devices, a connection each | 6.70 | 9.50 | 9.32 | 0.98 |
+| TCP, 10 units behind one gateway | 2.47 | 7.37 | 4.13 | 0.56 |
+| RTU 9 600 baud, 2 devices, 16 ms | 1.31 | 2.39 | 2.38 | 0.99 |
+| the same, each character by itself | 4.43 | 5.90 | 15.31 | **2.59** |
+| RTU 19 200 baud, 4 devices, 16 ms | 2.86 | 5.32 | 4.54 | 0.85 |
+| TCP, 10 devices, a subscriber on all values | 9.85 | 10.49 | 11.83 | 1.13 |
+| RTU 19 200 baud, 4 devices, a subscriber | 3.43 | 3.66 | 3.18 | 0.87 |
+
+No form missed a poll in any case: the requests that the simulator counted are the polls that were due (1, 10, 10,
+2, 2, 4, 10 and 4 a second).
+
+| Figure | Embedded | Process | Component | Component, code kept |
+|---|---|---|---|---|
+| `read_registers` over TCP, p50 / p99, µs | 201 / 268 | 319 / 509 | 325 / 1 509 | |
+| `read_registers` at 19 200 baud, p50 / p99, ms | 20.4 / 133 | 20.9 / 142 | 20.5 / 125 | |
+| First value, TCP, 1 device, ms | 29 | 29 | 1 061 | 25 |
+| First value of every device, TCP, 10 connections, ms | 52 | 62 | 705 | 72 |
+| First value of every device, RTU 19 200 baud, 4 devices, ms | 473 | 483 | 1 920 | 514 |
+| CPU of the start, TCP, 1 device, ms | 16 | 26 | 766 | 17 |
+| Peak resident memory of that start, MiB | 16.5 | 31.3 | 69.8 | 25.3 |
+
+Private memory at rest (macOS physical footprint, which counts more than Linux does), MiB:
+
+| Links × connections | Embedded | Process | Component |
+|---|---|---|---|
+| no link | 3.6 | 3.7 | 3.6 |
+| 1 × 1 | 6.9 | 12.5 | 54.7 |
+| 2 × 1, two components | 9.1 | 20.1 | 70.3 |
+| 4 × 1, four components | 13.0 | 35.8 | 81.6 |
+| 1 × 10 | 26.5 | 33.4 | 80.5 |
+
+A further link costs 2.0 MiB embedded, 7.8 MiB as a process and 9.0 MiB as a component of its own (from one link to
+four). The first component of a process brings the compiler and its code: 48 MiB more than the embedded form here.
+A board has other figures (step 4 on a Raspberry Pi 4B: 19.9 MiB with one M-Bus component, 10.5 embedded).
+
+| Gate, decided on 2026-12-29 | Reading on the Mac (the gate is for the board) |
+|---|---|
+| CPU at most 1.5 times the process form | **Holds in seven of eight cases** (0.56 to 1.13) and **is passed in one**: 2.59 at 9 600 baud when the adapter hands over each character by itself (15.3 ms per second against 5.9) |
+| First value at most 5 s later than the process form | Holds: 1.03 s, 0.64 s and 1.44 s later; with the code kept 0.00 to 0.03 s |
+| No poll missed | Holds |
+
+Why one case costs more: each piece that the adapter hands over wakes the guest, which gives it to the RTU decoder
+of `tokio-modbus`: an answer of 205 characters is up to 205 turns of the guest. Not changed here. The decoder is the
+one of the native form, and an adapter that hands over each character by itself is the worst case, not the usual
+one.
+
+**On a Raspberry Pi 4B: not run yet.** <!-- RASPBERRY-PI-MODBUS: put the board's table and the reading of the three
+gates here, as step 4 has them -->
+
+**The same on a board.** The files are `modbus_forms-aarch64` (static, `aarch64-unknown-linux-gnu`) and
+`wyrm_link_modbus.wasm`. Build them as in step 2, with `-p wyrm-link-modbus --example modbus_forms`, and the
+component with `cargo build --release -p wyrm-link-modbus --lib --no-default-features --features wasm --target
+wasm32-unknown-unknown`. Stop the broker and run `./modbus_forms-aarch64 --component wyrm_link_modbus.wasm`. It
+needs no adapter and no device. The whole run takes about an hour; `--runs 1` takes a third of it, and `--only
+<word>` a part of the cases (`cpu/`, `cpu-watched/`, `action/`, `memory/`, `start/`, `tcp`, `Bd`).
+
+### What a driver counts
+
+A transport keeps its outcomes in `Outcomes` of `wyrm-driver-api`, for both forms: the events of one counter are one entry with a
+number (`u32`, saturating), a request has an entry of its own, 65 536 at most. A cap in the framework would come too late: the list
+grows inside the driver, before `take_outcomes` is called.
+
+The number crosses the boundary in `WireOutcome::Count` as a second, optional field; without it the outcome is one event. The world
+`wyrm:driver@0.1.0` is in no release yet and its WIT does not change. A component built before the number loads on a broker with it,
+and each entry counts as one. A component built with the number loads on a broker without it, which counts each entry as one event.
+A component tells 4096 outcomes for each operation, the counters first.
+
 ## Compiled-code cache as built
 
 A start of the broker does not compile a component that it compiled before. The code is in
