@@ -17,7 +17,6 @@
 
 use super::*;
 use crate::packages::{PackageError, MAX_ZIP};
-use crate::registry::PreviousDef;
 use crate::release;
 use std::io::Read as _;
 use wyrm_link_sdk::package::{PackageForm, RepoEntry};
@@ -701,15 +700,6 @@ fn drop_old_parts(dir: &Path) {
     }
 }
 
-/// What makes way for a newer version of a package ([`Control::make_way`]).
-struct Way {
-    previous: PreviousDef,
-    /// The links whose processes ran.
-    ran: Vec<LinkDef>,
-    /// Links in the broker stopped for the copies: the next router starts them.
-    stopped_here: bool,
-}
-
 /// An install that failed after it had copied or stopped links of the package. The same file
 /// is not tried again.
 #[derive(Debug)]
@@ -768,7 +758,7 @@ impl Control {
     }
 
     /// The registry has a change that the router needs and that was not told yet.
-    fn note_change(&self) {
+    pub(super) fn note_change(&self) {
         *self.unbuilt.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
     }
 
@@ -987,87 +977,9 @@ impl Control {
                 || std::fs::read_to_string(official_mark(path)).is_ok_and(|s| s == sha256))
     }
 
-    /// `new` was not registered: the component of the version `before` is the published one
-    /// again, as an update by a person leaves it, and the files of `new` go.
-    fn keep_version(&self, before: Option<&PackageDef>, new: &PackageDef) {
-        let Some(before) = before else { return };
-        if before.kind == PackageKind::Wasm {
-            if let Err(e) = self.publish_component(before) {
-                error!(package = %before.name, version = %before.version, "its component is not back: {e}");
-            }
-        }
-        let left = packages::dir(&self.packages_root(), new);
-        if let Err(e) = crate::nofollow::remove_any(&left) {
-            warn!(package = %new.name, version = %new.version, "its files stay: {e}");
-        }
-    }
-
-    /// `def` as the installed version of its package.
-    fn register(&self, def: &PackageDef) -> Result<(), InstallError> {
-        if def.kind == PackageKind::Wasm {
-            self.publish_component(def)?;
-        }
-        self.apply(Op::PutPackage(def.clone()))
-            .map(drop)
-            .map_err(InstallError::Registry)
-    }
-
-    /// Before the version `old` of a package is replaced by one that reads the store formats
-    /// `reads`: a restore point of each of its links, as an update by a person takes them.
-    /// The links stop for that when the store format changes.
-    fn make_way(&self, old: &PackageDef, reads: &[u32]) -> Result<Way, InstallError> {
-        let changes_state = !reads.contains(&old.state());
-        let links = updates::links_of(self, &old.name);
-        let ran: Vec<LinkDef> = links
-            .iter()
-            .filter(|l| l.mode == Mode::Process && self.supervisor.state(&l.id).is_some())
-            .cloned()
-            .collect();
-        let stopped_here = changes_state && self.stop_embedded(&links);
-        if changes_state {
-            self.stop_processes(&ran);
-        }
-        let mut points = Vec::new();
-        for l in &links {
-            let made = self.restore_point_now(&l.id, &old.name, &old.version, None);
-            let (status, detail) = match &made {
-                Ok(p) => (
-                    Status::Ok,
-                    format!("{} {} {} {} B", p.id, old.name, old.version, p.size),
-                ),
-                Err(e) => (Status::InternalError, e.to_string()),
-            };
-            self.record("system", AuditOp::RestorePoint, &l.id, status, &detail);
-            match made {
-                Ok(p) => points.push((l.id.clone(), p.id)),
-                Err(source) => {
-                    self.start_processes(&ran);
-                    if stopped_here {
-                        self.note_change();
-                    }
-                    let link = l.id.clone();
-                    let e = updates::TakePointError::Point { link, source };
-                    return Err(updates::UpdateError::Point(e).into());
-                }
-            }
-        }
-        let now = now_s();
-        Ok(Way {
-            previous: PreviousDef {
-                def: old.bare(),
-                keep_until: now + self.keep_previous_s(),
-                replaced: now,
-                changes_state,
-                points,
-            },
-            ran,
-            stopped_here,
-        })
-    }
-
     /// Stops those of `links` that run in the broker; `true`: there was one. The rebuild of the
     /// router starts them again. As [`Self::stop_processes`], on a blocking thread.
-    fn stop_embedded(&self, links: &[LinkDef]) -> bool {
+    pub(super) fn stop_embedded(&self, links: &[LinkDef]) -> bool {
         let running = self
             .embedded
             .lock()
@@ -1084,14 +996,14 @@ impl Control {
 
     /// Stops the processes of `links`. There are some only while the broker runs, and then
     /// this is on a blocking thread ([`Control::settle`]).
-    fn stop_processes(&self, links: &[LinkDef]) {
+    pub(super) fn stop_processes(&self, links: &[LinkDef]) {
         for l in links {
             tokio::runtime::Handle::current().block_on(self.supervisor.stop(&l.id));
         }
     }
 
     /// Starts the processes of `links`, each on the installed version of its package.
-    fn start_processes(&self, links: &[LinkDef]) {
+    pub(super) fn start_processes(&self, links: &[LinkDef]) {
         // as they are now: the new version may have brought grants
         let reg = self.registry();
         let now = links.iter().filter_map(|l| reg.links.get(&l.id));

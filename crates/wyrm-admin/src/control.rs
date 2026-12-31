@@ -82,6 +82,7 @@ mod params_reach;
 mod peers;
 mod profiles;
 mod quarantine;
+mod replace;
 mod running;
 mod runtime;
 mod sys_values;
