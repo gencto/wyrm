@@ -774,7 +774,9 @@ async fn a_component_has_a_short_time_to_close() {
         cfg.call_ms = 20_000;
         let h = TestHarness::<DriverLink>::start(cfg).await;
         up(&h, "c").await;
-        assert_eq!((p.came(), p.ended()), (1, 0));
+        // the kernel takes the connection before the device counts it
+        wait("counted", 10, || p.came() == 1).await;
+        assert_eq!(p.ended(), 0);
         assert!(p.heard.lock().unwrap().is_empty());
         let begun = Instant::now();
         let a = act(&h, "c", "stop", map(&[])).await;

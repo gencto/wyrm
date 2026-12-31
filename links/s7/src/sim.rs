@@ -63,6 +63,8 @@ pub struct Plc {
     pub max_items: usize,
     /// Do not answer anything.
     pub silent: bool,
+    /// Answer a job with this, without end, and never with its reply.
+    pub flood: Option<Flood>,
     /// Delay before every reply.
     pub latency: Duration,
     /// Answer the next job that much later (once).
@@ -76,7 +78,9 @@ pub struct Plc {
     pub deny_put_get: bool,
     /// Answer SZL reads with userdata error 0xD401.
     pub no_szl: bool,
-    /// Jobs received, the last [`LOG_MAX`].
+    /// Jobs received since the start.
+    pub requests: u64,
+    /// The last [`LOG_MAX`] of them.
     pub log: VecDeque<Job>,
     /// Remote TSAPs of the connection requests.
     pub tsaps: Vec<u16>,
@@ -85,6 +89,15 @@ pub struct Plc {
     pub oversize: u64,
     /// The PDU agreed on the last connection.
     pub agreed_pdu: u16,
+}
+
+/// What a PLC that never stops sending sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flood {
+    /// Replies to an earlier job.
+    Late,
+    /// Fragments with no data, none of them the last.
+    Empty,
 }
 
 pub const LOG_MAX: usize = 10_000;
@@ -101,12 +114,14 @@ impl Default for Plc {
             pdu_size: 480,
             max_items: 20,
             silent: false,
+            flood: None,
             latency: Duration::ZERO,
             delay_once: None,
             delay_at: None,
             close_next: false,
             deny_put_get: false,
             no_szl: false,
+            requests: 0,
             log: VecDeque::new(),
             tsaps: Vec::new(),
             connections: 0,
@@ -296,6 +311,7 @@ async fn serve(mut s: TcpStream, dev: Device) {
                     delay += d;
                 }
             }
+            p.requests += 1;
             p.log.push_back(job);
             if p.close_next {
                 p.close_next = false;
@@ -318,6 +334,28 @@ async fn serve(mut s: TcpStream, dev: Device) {
         let Some(frame) = dt(&reply) else {
             return;
         };
+        let flood = plc(&dev).flood;
+        if let Some(flood) = flood {
+            let one = match flood {
+                Flood::Late => {
+                    let mut late = reply;
+                    late[4] ^= 0x80;
+                    dt(&late)
+                }
+                Flood::Empty => tpkt(&[2, 0xF0, 0]),
+            };
+            let Some(one) = one else {
+                return;
+            };
+            // many at a time: the reader must never find the socket empty
+            let many = one.repeat(256 * 1024 / one.len());
+            while plc(&dev).flood.is_some() {
+                if s.write_all(&many).await.is_err() {
+                    return;
+                }
+            }
+            continue;
+        }
         if s.write_all(&frame).await.is_err() {
             return;
         }

@@ -339,6 +339,7 @@ mod tests {
         let bacnet = "udp:bind:47808 udp:broadcast:47808";
         assert_eq!(asks("wyrm-link-bacnet"), (bacnet.into(), 0));
         assert_eq!(asks("wyrm-link-enip"), (String::new(), 0));
+        assert_eq!(asks("wyrm-link-s7"), (String::new(), 0));
     }
 
     fn krate(name: &str, version: &str, meta: serde_json::Value, cdylib: bool) -> CargoPackage {

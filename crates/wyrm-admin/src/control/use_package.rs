@@ -330,6 +330,9 @@ mod tests {
         for driver in ["bacnet", "pkg:bacnet", "pkg:bacnet-wasm"] {
             assert_eq!(forms_of(driver), ["bacnet", "bacnet-wasm"], "{driver}");
         }
+        for driver in ["s7", "pkg:s7", "pkg:s7-wasm"] {
+            assert_eq!(forms_of(driver), ["s7", "s7-wasm"], "{driver}");
+        }
         // one form, and none
         for driver in ["modbus", "pkg:modbus", "pkg:mine", "mine"] {
             assert!(forms_of(driver).is_empty(), "{driver}");
