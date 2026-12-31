@@ -918,7 +918,11 @@ async fn a_silent_plc_goes_stale_then_bad<F: Form>() {
     wait("good", || q(&h, "v") == Some(Quality::Good)).await;
     let seen = samples(&h, "c1/d1/v").await;
     dev.lock().unwrap().silent = true;
-    wait("bad", || q(&h, "v") == Some(Quality::Bad)).await;
+    // the subscriber may be behind the link's own last value
+    wait("bad", || {
+        seen.lock().unwrap().iter().any(|s| s.q == Quality::Bad)
+    })
+    .await;
     let qs: Vec<Quality> = seen.lock().unwrap().iter().map(|s| s.q).collect();
     let first_bad = qs.iter().position(|x| *x == Quality::Bad).unwrap();
     assert!(
@@ -997,9 +1001,11 @@ async fn the_bookkeeping_of_dropped_replies_is_bounded<F: Form>() {
         Some(Value::UInt(n)) => n,
         _ => 0,
     };
-    // the leaves are published every 10 s
+    // the leaves are published every 10 s, one after another
     let t0 = std::time::Instant::now();
-    while count("timeouts") == 0 && t0.elapsed() < Duration::from_secs(15) {
+    while (count("timeouts") == 0 || count("late_replies") == 0)
+        && t0.elapsed() < Duration::from_secs(15)
+    {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let (timeouts, late) = (count("timeouts"), count("late_replies"));
