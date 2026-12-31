@@ -877,8 +877,8 @@ mod tests {
         }
     }
 
-    /// The backup of a link brings the package that the link runs on, and no other: a link that
-    /// names another package in the file gets nothing of it.
+    /// The package in the backup of a link is the one that the link runs on. Another one is refused
+    /// before anything is asked, also under the name of a component that is installed here.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_package_in_a_backup_that_its_link_does_not_run_on() {
         let gate = gate();
@@ -886,33 +886,43 @@ mod tests {
         let (ctl, _asks) = control_asking("backup-other-package", Arc::new(Slow(gate.clone())));
         let b = attached_to(ctl, gate, Vec::new()).await;
         let admin = b.admin();
-        let asks = serde_json::json!({
-            "requester": [{ "path": "wy/{site}/downstream/plc", "level": "read" }],
-        });
-        let zip = super::super::asks::zip("acme", "1.0.0", PackageKind::Wasm, asks, "");
-        let opts = UpdateOpts {
-            accept: true,
-            ..UpdateOpts::default()
+        let zip = |kind| {
+            let more = match kind {
+                PackageKind::Process => serde_json::json!({ "host": {} }),
+                PackageKind::Wasm => serde_json::json!({}),
+            };
+            super::super::asks::zip("acme", "1.0.0", kind, more, "")
         };
-        let source = PackageSource::person("zip");
-        admin
-            .install_package("e", zip, source, "t", opts)
-            .await
-            .unwrap();
+        let install = |id, kind| {
+            let source = PackageSource::person("zip");
+            admin.install_package(id, zip(kind), source, "t", UpdateOpts::default())
+        };
+        install("e", PackageKind::Process).await.unwrap();
         let file = b.ctl.cfg.data_dir.join("e.wyrm-link");
         b.ctl.link_backup_to("e", &file).unwrap();
-        let mut r = b.ctl.read_link_backup(&file, None).unwrap();
-        assert!(r.package.is_some());
-        r.def.driver = "quick".into();
         b.ctl.apply(Op::Remove("e".into())).unwrap();
         b.ctl.apply(Op::RemovePackage("acme".into())).unwrap();
-        b.ctl.apply(Op::Install(names_acme("s"))).unwrap();
-        let said = admin.install_restored(r, "x".into(), true, "t").await;
-        let said = said.unwrap();
-        assert!(!said.contains("links that name it"), "{said}");
-        let reg = b.ctl.registry();
-        assert!(reg.links.contains_key("x") && reg.packages.is_empty());
-        assert_eq!(reg.links["s"].grants, []);
+        let names = names_acme("x");
+        for here in [false, true] {
+            if here {
+                install("c", PackageKind::Wasm).await.unwrap();
+            }
+            for (driver, runs) in [("wasm", "wasm"), ("pkg:other", "other")] {
+                let before = b.ctl.registry();
+                for accept in [false, true] {
+                    let mut r = b.ctl.read_link_backup(&file, None).unwrap();
+                    assert!(r.package.is_some());
+                    (r.def.driver, r.def.mode) = (driver.into(), Mode::Embedded);
+                    r.def.params = names.params.clone();
+                    let e = admin.install_restored(r, "x".into(), accept, "t").await;
+                    assert_eq!(
+                        e.unwrap_err().to_string(),
+                        format!("the backup holds package acme, the link runs {runs}")
+                    );
+                }
+                assert!(b.ctl.registry() == before);
+            }
+        }
         b.at.stop().await;
         b.session.close().await.unwrap();
     }

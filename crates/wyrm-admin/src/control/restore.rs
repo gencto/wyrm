@@ -525,6 +525,20 @@ impl LinkLayout {
 }
 
 impl LinkRestore {
+    /// A backup holds the package that its link runs on, or none: what is asked and what is
+    /// installed are of one package.
+    fn check_package(&self) -> Result<(), RestoreError> {
+        let driver = &self.def.driver;
+        let on = driver.strip_prefix(packages::DRIVER_PREFIX);
+        match &self.package {
+            Some(p) if on != Some(p.def.name.as_str()) => Err(RestoreError::PackageOther {
+                holds: p.def.name.clone(),
+                runs: on.unwrap_or(driver).to_owned(),
+            }),
+            _ => Ok(()),
+        }
+    }
+
     fn files_dir(&self) -> PathBuf {
         self.stage.0.join("files")
     }
@@ -1341,6 +1355,7 @@ impl Admin {
         // a backup of a broker that had the driver built in (ADR 0083)
         ctl.onto_package(&mut r.def)
             .map_err(RestoreError::NoPackage)?;
+        r.check_package()?;
         // The link and the packages it runs are this restore's from here to its end
         // (ADR 0048 §1.9): no update, rollback, backup or other restore of
         // them runs meanwhile.
@@ -1561,9 +1576,7 @@ impl Admin {
             .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
         let of = Owner::Link(id.to_owned());
         let mut asks = ctl.asks_of_backup(&r.def, id, brings, existing).await;
-        // only the package that the link of the backup runs on is installed with it
-        let on = r.def.driver.strip_prefix(packages::DRIVER_PREFIX);
-        let others = match brings.filter(|p| on == Some(p.def.name.as_str())) {
+        let others = match brings {
             Some(p) => self.others_on(p, id).await?,
             None => None,
         };
@@ -1885,12 +1898,6 @@ impl Admin {
                 // as `install_package` does with a package that came as a
                 // zip: the record is the validator's, never the backup's
                 let (def, app) = (p.def.clone(), p.app.clone());
-                if def.name != name {
-                    return Err(RestoreError::PackageOther {
-                        holds: def.name,
-                        runs: name,
-                    });
-                }
                 if def.kind == PackageKind::Process && ctl.cfg.link_endpoint.is_none() {
                     return Err(RestoreError::NoListener);
                 }
