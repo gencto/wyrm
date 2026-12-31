@@ -829,6 +829,94 @@ mod tests {
         b.session.close().await.unwrap();
     }
 
+    /// Link `id` on the driver `wasm`, whose one connection names the component `acme`.
+    fn names_acme(id: &str) -> LinkDef {
+        let map = |k: &str, v: Value| Value::Map([(k.to_owned(), v)].into());
+        let params = map("connections", map("a", map("component", "acme".into())));
+        LinkDef {
+            params: encode_params(&params).unwrap(),
+            ..def(id, "wasm", 1)
+        }
+    }
+
+    /// The seed of an image installs a package that a link names already: its maker answered for a
+    /// link of `wyrmd.json5`. A stored link is somebody else's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn who_made_the_image_answers_for_the_links_of_its_file() {
+        let none = serde_json::json!({});
+        let zip = super::super::asks::zip("acme", "1.0.0", PackageKind::Wasm, none, "");
+        let seed = r#"{"format": "wyrm-seed/1", "links": [{"link": "n", "file": "acme.zip"}]}"#;
+        for origin in [Origin::Config, Origin::Runtime] {
+            let gate = gate();
+            gate.go.add_permits(20);
+            let name = format!("image-links-{origin:?}");
+            let (ctl, _asks) = control_asking(&name, Arc::new(Slow(gate.clone())));
+            let named = LinkDef {
+                origin,
+                ..names_acme("s")
+            };
+            let b = attached_to(ctl, gate, vec![named]).await;
+            let dir = b.ctl.cfg.data_dir.join("seed");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("acme.zip"), &zip).unwrap();
+            std::fs::write(dir.join(seed::SEED_FILE), seed).unwrap();
+            b.admin().apply_seed(&dir).await;
+            let done = std::fs::read(b.ctl.cfg.data_dir.join(seed::SEED_DONE)).unwrap();
+            let done: serde_json::Value = serde_json::from_slice(&done).unwrap();
+            let said = done["links"]["n"].as_str().unwrap();
+            let is_here = b.ctl.registry().packages.contains_key("acme");
+            if origin == Origin::Config {
+                assert_eq!((said, is_here), ("ok", true));
+            } else {
+                let code = "link s: runs other code: package acme 1.0.0";
+                assert!(said.contains(code), "{said}");
+                assert!(!is_here);
+            }
+            b.at.stop().await;
+            b.session.close().await.unwrap();
+        }
+    }
+
+    /// The backup of a link brings the package that the link runs on, and no other: a link that
+    /// names another package in the file gets nothing of it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_package_in_a_backup_that_its_link_does_not_run_on() {
+        let gate = gate();
+        gate.go.add_permits(20);
+        let (ctl, _asks) = control_asking("backup-other-package", Arc::new(Slow(gate.clone())));
+        let b = attached_to(ctl, gate, Vec::new()).await;
+        let admin = b.admin();
+        let asks = serde_json::json!({
+            "requester": [{ "path": "wy/{site}/downstream/plc", "level": "read" }],
+        });
+        let zip = super::super::asks::zip("acme", "1.0.0", PackageKind::Wasm, asks, "");
+        let opts = UpdateOpts {
+            accept: true,
+            ..UpdateOpts::default()
+        };
+        let source = PackageSource::person("zip");
+        admin
+            .install_package("e", zip, source, "t", opts)
+            .await
+            .unwrap();
+        let file = b.ctl.cfg.data_dir.join("e.wyrm-link");
+        b.ctl.link_backup_to("e", &file).unwrap();
+        let mut r = b.ctl.read_link_backup(&file, None).unwrap();
+        assert!(r.package.is_some());
+        r.def.driver = "quick".into();
+        b.ctl.apply(Op::Remove("e".into())).unwrap();
+        b.ctl.apply(Op::RemovePackage("acme".into())).unwrap();
+        b.ctl.apply(Op::Install(names_acme("s"))).unwrap();
+        let said = admin.install_restored(r, "x".into(), true, "t").await;
+        let said = said.unwrap();
+        assert!(!said.contains("links that name it"), "{said}");
+        let reg = b.ctl.registry();
+        assert!(reg.links.contains_key("x") && reg.packages.is_empty());
+        assert_eq!(reg.links["s"].grants, []);
+        b.at.stop().await;
+        b.session.close().await.unwrap();
+    }
+
     /// The time of the action ends while the link still stops: it goes onto the other form, comes
     /// up there, and the router is rebuilt for it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -474,6 +474,14 @@ pub(super) struct Change {
     pub asks: Asks,
 }
 
+impl Change {
+    /// The links in the message of a first install.
+    pub fn names(&self) -> String {
+        let ids: Vec<&str> = self.links.iter().map(|l| l.id.as_str()).collect();
+        format!("; links that name it: {}", ids.join(", "))
+    }
+}
+
 /// What the new version `def` asks for beyond what `links` have: grants
 /// and network places.
 fn rights_asked(
@@ -1575,8 +1583,8 @@ impl Admin {
     }
 
     /// The links that run the package of `new` but for `without`, with what they are asked for on
-    /// this version. `old`: the installed one; without it these links name a component that is
-    /// not here yet.
+    /// this version. `old`: the installed one. Without it these links name a component that is not
+    /// here yet, and each is asked for the code itself, whatever rights it has.
     pub(super) async fn change_to(
         &self,
         old: Option<&PackageDef>,
@@ -1586,11 +1594,17 @@ impl Admin {
     ) -> Result<Change, UpdateError> {
         let mut links = links_of(&self.ctl, &new.def.name);
         links.retain(|l| Some(l.id.as_str()) != without);
-        let asks = self
+        let mut asks = Asks::default();
+        for l in links.iter().filter(|_| old.is_none()) {
+            let code = format!("package {} {}", new.def.name, new.def.version);
+            asks.each(&Owner::Link(l.id.clone()), [Ask::OtherCode(code)]);
+        }
+        let more = self
             .ctl
             .asks_of_change(&links, old, &new.def, new.app.as_ref(), marks)
             .await
             .map_err(UpdateError::Looks)?;
+        asks.append(more);
         Ok(Change { links, asks })
     }
 

@@ -1112,11 +1112,12 @@ fn history_row(path: String, v: Value) -> Result<(String, u64, Value, Quality), 
 /// them in other connections, it says what runs.
 fn asks_of(
     def: &LinkDef,
+    id: &str,
     of_package: Asks,
     known: params_reach::Known<'_>,
     existing: Option<&LinkDef>,
 ) -> Asks {
-    let of = Owner::Link(def.id.clone());
+    let of = Owner::Link(id.to_owned());
     let mut asks = of_package;
     let reach = ParamsReach::of(def, known);
     // its driver is the same, or the restore is refused; an external link runs elsewhere
@@ -1148,10 +1149,24 @@ struct Others {
     app: Option<wyrm_link_sdk::package::Capabilities>,
 }
 
-fn not_accepted(def: &LinkDef, asks: &Asks) -> RestoreError {
+/// The installed packages whose components the link `def` of a backup names and `existing` does
+/// not run, but for the one that `def` is on.
+fn added_packages<'a>(
+    reg: &'a Registry,
+    def: &LinkDef,
+    existing: Option<&LinkDef>,
+) -> Vec<&'a PackageDef> {
+    let on = def.driver.strip_prefix(packages::DRIVER_PREFIX);
+    let ran = existing.map(params_reach::packages_of).unwrap_or_default();
+    let mut named = params_reach::packages_of(def);
+    named.retain(|n| on != Some(n.as_str()) && !ran.contains(n));
+    named.iter().filter_map(|n| reg.packages.get(n)).collect()
+}
+
+fn not_accepted(def: &LinkDef, id: &str, asks: &Asks) -> RestoreError {
     RestoreError::Asks {
         link: def.id.clone(),
-        asks: in_words(&def.id, asks),
+        asks: in_words(id, asks),
     }
 }
 
@@ -1178,6 +1193,7 @@ impl Control {
     async fn asks_of_backup(
         self: &Arc<Self>,
         def: &LinkDef,
+        id: &str,
         brings: Option<&packages::Unpacked>,
         existing: Option<&LinkDef>,
     ) -> Asks {
@@ -1187,13 +1203,13 @@ impl Control {
         };
         let reg = self.snapshot();
         // what each installed package asks whose component the link names and did not run here
-        let on = def.driver.strip_prefix(packages::DRIVER_PREFIX);
-        let ran = existing.map(params_reach::packages_of).unwrap_or_default();
-        let mut named = params_reach::packages_of(def);
-        named.retain(|n| on != Some(n.as_str()) && !ran.contains(n));
-        for p in named.iter().filter_map(|n| reg.packages.get(n)) {
+        for p in added_packages(&reg, def, existing) {
             match self.capabilities_here(p) {
-                Ok(caps) => {
+                Ok(mut caps) => {
+                    if let (Some(c), Some(_)) = (&mut caps, existing) {
+                        // the params of the backup say its network
+                        c.net.clear();
+                    }
                     let marks = self.marks_here(p).await;
                     let caps = caps.as_ref();
                     of_package.append(asks_of_new_link(p, caps, &marks, Trust::Person));
@@ -1225,7 +1241,7 @@ impl Control {
             typed: &typed,
             ports: &ports,
         };
-        asks_of(def, of_package, known, existing)
+        asks_of(def, id, of_package, known, existing)
     }
 }
 
@@ -1340,7 +1356,7 @@ impl Admin {
         let from = format!("{}@{} of {}", r.def.id, r.manifest.site, r.manifest.created);
         let params = self.check_restored(&r, &id, existing.as_ref())?;
         // a fault of the answer shows here, while nothing has changed
-        let given = self.given_to_restored(&r.def, existing.as_ref(), &accepted)?;
+        let given = self.given_to_restored(&r.def, &id, existing.as_ref(), &accepted)?;
         // Review AI-3 holds for a restore as for an edit: when the backup's params move an
         // existing agent link to another `api_base` or `api_key_ref`, its API key does not
         // stay. The old secrets go before the backup's are placed (those are added to what
@@ -1419,13 +1435,12 @@ impl Admin {
             })
             .map_err(RestoreError::Registry)?;
         }
-        given.check(&id, &r.def.driver);
         if let (Some(old), Some(host)) = (&existing, &r.def.host) {
-            ctl.set_host(&id, old.host.as_ref(), host, sub)
+            ctl.set_host(&id, old.host.as_ref(), &host.with(&given.host), sub)
                 .map_err(RestoreError::SetGrant)?;
         }
         let mut grants = false;
-        for g in &given.into_rights().grants {
+        for g in &given.grants {
             match self.set_grant(&id, &g.path, g.perm, sub) {
                 Ok(changed) => grants |= changed,
                 Err(e) if new => {
@@ -1539,9 +1554,11 @@ impl Admin {
             .package
             .as_ref()
             .filter(|p| existing.is_none() || !ctl.registry().packages.contains_key(&p.def.name));
-        let of = Owner::Link(r.def.id.clone());
-        let mut asks = ctl.asks_of_backup(&r.def, brings, existing).await;
-        let others = match brings {
+        let of = Owner::Link(id.to_owned());
+        let mut asks = ctl.asks_of_backup(&r.def, id, brings, existing).await;
+        // only the package that the link of the backup runs on is installed with it
+        let on = r.def.driver.strip_prefix(packages::DRIVER_PREFIX);
+        let others = match brings.filter(|p| on == Some(p.def.name.as_str())) {
             Some(p) => self.others_on(p, id).await?,
             None => None,
         };
@@ -1552,8 +1569,8 @@ impl Admin {
             asks.each(&of, [Ask::StoredData]);
         }
         asks.each(&of, self.take_host(r, existing).await?);
-        let answer = asks.answer(Owner::Link(id.to_owned()), accept);
-        let accepted = answer.map_err(|asks| not_accepted(&r.def, &asks))?;
+        let answer = asks.answer(of, accept);
+        let accepted = answer.map_err(|asks| not_accepted(&r.def, id, &asks))?;
         Ok((accepted, others))
     }
 
@@ -1562,18 +1579,39 @@ impl Admin {
     fn given_to_restored(
         &self,
         def: &LinkDef,
+        id: &str,
         existing: Option<&LinkDef>,
         accepted: &Accepted,
-    ) -> Result<consent::Given, RestoreError> {
+    ) -> Result<LinkRights, RestoreError> {
         let had = existing.map(|o| self.ctl.host_of(o)).unwrap_or_default();
         let host = def.host.as_ref().map(|h| h.beyond(&had));
         let rights = LinkRights {
             host: host.unwrap_or_default(),
             grants: def.grants.clone(),
         };
-        accepted
-            .gives(&Owner::Link(def.id.clone()), rights)
-            .map_err(RestoreError::Install)
+        let given = accepted
+            .gives(&Owner::Link(id.to_owned()), rights)
+            .map_err(RestoreError::Install)?;
+        given.check(id, &def.driver);
+        let mut rights = given.into_rights();
+        let Some(old) = existing else {
+            return Ok(rights);
+        };
+        // as an edit gives them: what each package that the link did not run asks for and the
+        // link does not have with the grants of the backup
+        let mut after = old.clone();
+        let kept = |g: &crate::registry::LinkGrant| !def.grants.iter().any(|b| b.path == g.path);
+        after.grants.retain(kept);
+        after.grants.extend(def.grants.iter().cloned());
+        let reg = self.ctl.snapshot();
+        for p in added_packages(&reg, def, existing) {
+            let (grants, _net) = updates::missing_rights(&after, p, None);
+            let host = self.ctl.host_missing(old, p);
+            let of = Owner::Package(p.name.clone());
+            let more = accepted.gives(&of, LinkRights { host, grants });
+            rights = rights.and(more.map_err(RestoreError::Install)?.into_rights());
+        }
+        Ok(rights)
     }
 
     /// The links but `id` that name the package `p` of a backup, when no version of it is here.
@@ -1605,12 +1643,12 @@ impl Admin {
         sub: &str,
     ) -> Result<String, RestoreError> {
         let Others { change, def, app } = others;
+        let mut m = change.names();
         let answer = change.asks.answer(Owner::Package(def.name.clone()), accept);
         let accepted = answer.map_err(|asks| RestoreError::Asks {
             link: def.name.clone(),
             asks: asks.words(),
         })?;
-        let mut m = String::new();
         self.links_on_new_version(&change.links, &def, app.as_ref(), &accepted, sub, &mut m)
             .await;
         Ok(m.strip_prefix("; ")
@@ -1732,7 +1770,7 @@ impl Admin {
             grants: Vec::new(),
         };
         let given = accepted
-            .gives(&Owner::Link(r.def.id.clone()), rights)
+            .gives(&Owner::Link(id.to_owned()), rights)
             .map_err(RestoreError::Install)?;
         let reply = self
             .install_link(
@@ -2310,7 +2348,7 @@ mod tests {
         let of_package = package.map(|p| package_asks(p, &marks));
         in_words(
             &def.id,
-            &super::asks_of(def, of_package.unwrap_or_default(), known, None),
+            &super::asks_of(def, &def.id, of_package.unwrap_or_default(), known, None),
         )
     }
 
@@ -2334,7 +2372,7 @@ mod tests {
         };
         for (mode, asks) in [(Mode::External, 0), (Mode::Embedded, 1)] {
             let (def, old) = (link(mode, "second"), link(mode, "first"));
-            let said = super::asks_of(&def, Asks::default(), NONE, Some(&old));
+            let said = super::asks_of(&def, &def.id, Asks::default(), NONE, Some(&old));
             assert_eq!(said.rows().len(), asks, "{}", mode.name());
         }
     }
