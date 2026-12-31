@@ -11,7 +11,9 @@ Code: `links/modbus` (`wyrm-link-modbus`): `src/lib.rs` (the driver and
 its params), `src/codec.rs` (data types, batches), `src/slave.rs` (slave
 mode), `src/dsa.rs` (`import_dsa`), `src/sim.rs` (the test simulator).
 The link is a built-in driver of `wyrmd` (*Install Link ▸ from Driver*,
-driver `modbus`) and the package `modbus` (`wyr link pack`).
+driver `modbus`) and the package `modbus` (`wyr link pack`). The package
+`modbus-wasm` is the same driver as a WebAssembly component, for the master
+kinds (section 18).
 
 ## 1. Read this first: scaling is not DSA's
 
@@ -617,6 +619,8 @@ served coils, discrete inputs, input or holding registers of its unit
 | `discard data delay`, `max write register count` (DSA) | reopen and guard after a timeout (section 7); one write carries up to 123 registers | |
 | local slave over UDP (DSA) | no UDP | `ip_slave` |
 
+| a slave in the component `modbus-wasm` | a component does not listen (ADR 0086, section 6) | the package `modbus` (section 18) |
+
 ## 15. Better than DSA
 
 What the DSA link (`dslink-java-modbus`, commit `0745d7d`) does wrong and
@@ -722,3 +726,43 @@ hand-typed points. On a device of a master connection:
   numbers: look the codes up in the model (github.com/sunspec/models).
 - The definitions are generated from the SunSpec models by
   `tool/sunspec/gen.py` into `links/modbus/src/sunspec/models.rs`.
+
+## 18. As a component (`modbus-wasm`)
+
+The same source is built in two forms (ADR 0086): the process package `modbus`, and the
+package `modbus-wasm`, a WebAssembly component that runs inside the broker in a sandbox. A
+new link gets the process package. *Use package* on `sys/links/<id>` moves a link to the
+other form and back; its tree, passwords and grants stay.
+
+What the component has: `ip_connection` (Modbus TCP and RTU over TCP) and
+`serial_connection` (RTU), with every device and point param, the actions, the import from
+DSA and SunSpec.
+
+What it does not have: `ip_slave` and `serial_slave`. Such a connection stays in the tree
+with its params and says `a slave runs in the process package modbus of this link only`.
+Move the link back, or keep the slave in a link of its own on the package `modbus`.
+
+What it may reach is what a person entered:
+
+- **An address.** `host` of an `ip_connection`, with its `port`. The component dials this
+  address and no other. An install, an update and *Use package* name the param before you
+  accept. An address on this machine or of another special class (loopback, link-local)
+  needs an entry of the link's `net` too, for example `127.0.0.1:502`.
+- **A serial port.** `serial_port` of a `serial_connection`: one port for a connection, a
+  name of a serial device as in the process form.
+- **An import grants nothing.** The address or the port of a connection that came with
+  `import` or `import_dsa` opens nothing until you enter it with ▸ Edit. The connection
+  says so in its `error` meanwhile. A default (`502`) is no grant either.
+
+Where the component behaves differently:
+
+| What | Process form | Component |
+|---|---|---|
+| The time of a request on a serial line (`timeout_ms`) | counts from the moment the request is handed to the system | counts from the last character of the request on the line: at 9 600 baud a request of 8 characters adds 8 ms |
+| Silence before a request on a serial line | not kept: the request goes out when it is ready | the broker keeps 3.5 character times (at least 1.75 ms) since the last character on the line |
+| A serial port opened again after a timeout | waits the guard, then drops the input of the system (`tcflush`) | waits the guard, then reads away what came |
+| Modbus TCP frames | `tokio-modbus` | the link's own MBAP framing, byte for byte the same requests; replies are decoded by `tokio-modbus` in both |
+| A name in `host` | looked up by the link at every connect; the first address is dialled | looked up by the broker, which checks each answer against the rules of an address |
+| *Rescan for serial ports* | the ports that the link's process sees | the ports that the broker sees |
+
+The component needs a broker of version 0.5.0 or later.

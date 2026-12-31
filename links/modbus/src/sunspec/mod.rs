@@ -11,7 +11,7 @@
 //!   (known or not) and the common model's identification;
 //! * `create_from_sunspec` (device, config) reads the selected models and
 //!   answers a folder of points that the framework imports live
-//!   ([`wyrm_link_sdk::driver::Driver::reads_folder`]), merged by default:
+//!   ([`wyrm_driver_api::Driver::reads_folder`]), merged by default:
 //!   a point the device has keeps its settings and history.
 //!
 //! A point made here is a plain Modbus point with two params of its own:
@@ -37,9 +37,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Duration;
 use wyrm_core::meta::ActionResult;
 use wyrm_core::{ActionMeta, Perm, Status, TypeCode, Value};
-use wyrm_link_sdk::driver::branch::{Level as BLevel, Node};
-use wyrm_link_sdk::driver::{DriverError, FolderImport, Params};
-use wyrm_link_sdk::{Args, LinkError};
+use wyrm_driver_api::branch::{Level as BLevel, Node};
+use wyrm_driver_api::{Args, DriverError, FolderImport, LinkError, Params};
 
 pub const SCAN: &str = "sunspec_scan";
 pub const CREATE: &str = "create_from_sunspec";
@@ -465,7 +464,7 @@ async fn read(t: &mut Master, dev: &Device, addr: u16, n: u16) -> Result<Vec<u16
     Ok(out)
 }
 
-fn out_of_time(started: tokio::time::Instant) -> Result<(), LinkError> {
+fn out_of_time(started: wyrm_link_io::Instant) -> Result<(), LinkError> {
     if started.elapsed() > BUDGET {
         return Err(LinkError::timeout(
             "the SunSpec map takes longer to read than an action may run",
@@ -480,7 +479,7 @@ pub async fn discover(
     t: &mut Master,
     dev: &Device,
     base: Option<u16>,
-    started: tokio::time::Instant,
+    started: wyrm_link_io::Instant,
 ) -> Result<Map, LinkError> {
     if !t.select(dev.unit) {
         return Err(LinkError::invalid_parameter(NO_RTU_BROADCAST));
@@ -566,7 +565,7 @@ fn base_arg(b: Option<u64>) -> Result<Option<u16>, LinkError> {
 /// serial}}` (common when the device has model 1).
 pub async fn scan(t: &mut Master, dev: &Device, args: &Value) -> Result<Value, LinkError> {
     let a = Scan::decode(args.clone())?;
-    let started = tokio::time::Instant::now();
+    let started = wyrm_link_io::Instant::now();
     let found = discover(t, dev, base_arg(a.base)?, started).await?;
     let mut rows = Vec::new();
     let mut common = None;
@@ -643,7 +642,7 @@ pub async fn create(t: &mut Master, dev: &Device, args: &Value) -> Result<Value,
     if select.is_empty() {
         return Err(LinkError::invalid_parameter("select: no model named"));
     }
-    let started = tokio::time::Instant::now();
+    let started = wyrm_link_io::Instant::now();
     let found = discover(t, dev, base_arg(a.base)?, started).await?;
     let mut points = BTreeMap::new();
     let mut taken = Vec::new();

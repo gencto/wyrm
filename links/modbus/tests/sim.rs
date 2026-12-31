@@ -9,13 +9,387 @@
     reason = "test code: a failed step fails the test"
 )]
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use wyrm_core::{Perm, Quality, Status, Value};
 use wyrm_link_modbus::{codec, sim, Conn, Device, Modbus, ModbusDriver, Point};
 use wyrm_link_sdk::driver::{Driver, DriverError, ParamSpec, Params, Tree};
-use wyrm_link_sdk::TestHarness;
+use wyrm_link_sdk::{Link, LinkConfig, TestHarness};
+use wyrm_link_wasm::driver::DriverConfig;
+use wyrm_link_wasm::DriverLink;
+use wyrm_wasm_host::NetPolicy;
 
-type H = TestHarness<Modbus>;
+#[path = "component/mod.rs"]
+mod component;
+
+/// The driver in one of its forms.
+trait Form {
+    type L: Link;
+    /// The params of a link with this tree, whose connections reach `ports` of this machine.
+    fn config(tree: Tree, ports: &[u16]) -> <Self::L as Link>::Config;
+    /// The params of a link with this tree, whose serial connection is on `line`.
+    fn on_line(line: &Serial, tree: Tree) -> <Self::L as Link>::Config;
+    /// Whether the time of a request counts from its last character on the line: the host of a
+    /// component returns from a write then. Natively it counts from the call, as the system takes
+    /// the bytes at once.
+    const WAITS_FROM_THE_END: bool;
+}
+
+/// A serial line (a pseudo-terminal), and the device that a person enters for it.
+struct Serial(sim::SerialSim, String);
+
+impl Serial {
+    fn new() -> Self {
+        // not the port of `connection_kinds_ip_rtu_over_tcp_and_serial`, which does not exist
+        static NEXT: AtomicU32 = AtomicU32::new(300);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let sim = sim::spawn_serial(sim::Pace::NONE).unwrap();
+        Self(sim, format!("/dev/ttyUSB{n}"))
+    }
+}
+
+type H<F> = TestHarness<<F as Form>::L>;
+
+/// The driver compiled in.
+struct Native;
+
+impl Form for Native {
+    type L = Modbus;
+    fn config(tree: Tree, _: &[u16]) -> Tree {
+        tree
+    }
+    fn on_line(line: &Serial, tree: Tree) -> Tree {
+        wyrm_link_modbus::stand_in::put(&line.1, line.0.path());
+        tree
+    }
+    const WAITS_FROM_THE_END: bool = false;
+}
+
+/// The driver as a component.
+struct Component;
+
+impl Form for Component {
+    type L = DriverLink;
+    fn config(tree: Tree, ports: &[u16]) -> DriverConfig {
+        // loopback needs an entry of `net` beside the address that was entered
+        let net: Vec<String> = ports.iter().map(|p| format!("127.0.0.1:{p}")).collect();
+        DriverConfig {
+            net: NetPolicy::parse(&net.join(",")).expect("net"),
+            ..component::config(tree)
+        }
+    }
+    /// The host opens the pseudo-terminal for the path that was entered.
+    fn on_line(line: &Serial, tree: Tree) -> DriverConfig {
+        DriverConfig {
+            opener: component::opener(&line.1, line.0.path()),
+            ..component::config(tree)
+        }
+    }
+    const WAITS_FROM_THE_END: bool = true;
+}
+
+/// The ports that the connections of `tree` name.
+fn ports(tree: &Tree) -> Vec<u16> {
+    let Value::Map(root) = &tree.0 else {
+        return Vec::new();
+    };
+    let Some(Value::Map(conns)) = root.get("connections") else {
+        return Vec::new();
+    };
+    let port = |c: &Value| match c {
+        Value::Map(c) => match c.get("port") {
+            Some(Value::UInt(p)) => u16::try_from(*p).ok(),
+            _ => None,
+        },
+        _ => None,
+    };
+    conns.values().filter_map(port).collect()
+}
+
+async fn start<F: Form>(tree: Tree) -> H<F> {
+    start_net::<F>(tree, &[]).await
+}
+
+/// [`start`] for a tree that gets a connection to `more` later.
+async fn start_net<F: Form>(tree: Tree, more: &[u16]) -> H<F> {
+    let mut all = ports(&tree);
+    all.extend(more);
+    TestHarness::start(F::config(tree, &all)).await
+}
+
+async fn start_with<F: Form>(tree: Tree, tune: impl FnOnce(&mut LinkConfig)) -> H<F> {
+    let all = ports(&tree);
+    TestHarness::start_with(F::config(tree, &all), tune).await
+}
+
+/// Each scenario in the forms that run here: the driver compiled in, and as a WebAssembly
+/// component (ADR 0086) through the host. The component is built here; its tests skip when the
+/// target wasm32-unknown-unknown is missing.
+macro_rules! forms {
+    ($($test:ident,)*) => {
+        mod native {
+            $(#[tokio::test(flavor = "multi_thread")]
+            async fn $test() {
+                super::$test::<super::Native>().await;
+            })*
+        }
+        mod wasm {
+            $(#[tokio::test(flavor = "multi_thread")]
+            async fn $test() {
+                if super::component::package().is_none() {
+                    eprintln!(
+                        "SKIP {}: target wasm32-unknown-unknown is not installed \
+                         (rustup target add wasm32-unknown-unknown)",
+                        stringify!($test)
+                    );
+                    return;
+                }
+                super::$test::<super::Component>().await;
+            })*
+        }
+    };
+}
+
+forms! {
+    data_types_and_batched_reads,
+    write_paths_and_read_back,
+    exception_point_and_lost_device,
+    invalid_point_config_keeps_node,
+    connection_kinds_ip_rtu_over_tcp_and_serial,
+    stored_config_without_folders_loads,
+    tcp_units_0_and_255_read_and_write,
+    rtu_unit_0_is_refused,
+    bits16_and_m10k_poll_and_write,
+    stored_writable_text_beyond_one_write,
+    single_mode_writes_a_series_of_fc6,
+    a_timeout_is_retried_once,
+    an_exception_is_not_retried,
+    a_late_reply_is_not_taken,
+    a_partial_series_shows_the_real_state,
+    tcp_retry_goes_out_on_a_fresh_connection,
+    a_slow_series_write_is_not_cut,
+    diagnostics_count_requests_and_reopens,
+    commissioning_action_levels,
+    read_registers_returns_words_and_value,
+    read_registers_bounds,
+    read_device_id_returns_objects,
+    scan_units_finds_answering_units,
+    actions_during_a_scan_answer_busy_at_once,
+    a_set_during_a_scan_is_never_written,
+    a_serial_line_reads_and_writes,
+    a_late_reply_on_a_serial_line_is_not_taken,
+}
+
+/// A serial connection `c1` on `line` with `devices`.
+fn serial_tree(line: &Serial, conn: &[(&str, Value)], devices: Value) -> Tree {
+    let mut c: Vec<(&str, Value)> = vec![
+        ("kind", "serial_connection".into()),
+        ("serial_port", line.1.as_str().into()),
+        ("timeout_ms", Value::UInt(500)),
+    ];
+    for (k, v) in conn {
+        c.retain(|(n, _)| n != k);
+        c.push((k, v.clone()));
+    }
+    c.push(("devices", devices));
+    Tree(map(&[("connections", map(&[("c1", map(&c))]))]))
+}
+
+/// RTU on a serial line: values are polled, a write goes out and is read back.
+async fn a_serial_line_reads_and_writes<F: Form>() {
+    let line = Serial::new();
+    {
+        let mut t = line.0.device().lock().unwrap();
+        t.holding[10] = 1010;
+        t.input[3] = 33;
+        t.coils[5] = true;
+    }
+    let writable = [("writable", Value::Bool(true))];
+    let points = map(&[
+        ("sp", pt("holding", 10, "u16", &writable)),
+        ("in", pt("input", 3, "u16", &[])),
+        ("coil", pt("coil", 5, "binary", &writable)),
+    ]);
+    let d1 = map(&[("unit", Value::UInt(7)), ("points", points)]);
+    let tree = serial_tree(&line, &[], map(&[("d1", d1)]));
+    let h: H<F> = TestHarness::start(F::on_line(&line, tree)).await;
+    wait("polled", || {
+        val(&h, "sp") == Some(Value::UInt(1010)) && val(&h, "coil") == Some(Value::Bool(true))
+    })
+    .await;
+    assert_eq!(val(&h, "in"), Some(Value::UInt(33)));
+    wait("device connected", || {
+        state(&h, "c1/d1").as_deref() == Some("connected")
+    })
+    .await;
+    let tok = || Some(h.ptok(Perm::Write));
+    assert_eq!(
+        status(&h.set("c1/d1/sp", 42u64, tok()).await),
+        Some(Status::Ok)
+    );
+    assert_eq!(line.0.device().lock().unwrap().holding[10], 42);
+    assert_eq!(val(&h, "sp"), Some(Value::UInt(42)), "read back");
+    assert_eq!(
+        status(&h.set("c1/d1/coil", false, tok()).await),
+        Some(Status::Ok)
+    );
+    assert!(!line.0.device().lock().unwrap().coils[5]);
+    assert_eq!(
+        line.0.device().lock().unwrap().units,
+        std::collections::BTreeSet::from([7])
+    );
+    // the adapter is pulled out: the connection fails, the value stays, as bad
+    line.0.stop();
+    wait("sp goes bad", || {
+        h.ctx()
+            .last("c1/d1/sp")
+            .is_some_and(|s| s.q == Quality::Bad)
+    })
+    .await;
+    h.stop().await;
+}
+
+/// Ruling P10 on a line: unit 2 answers 60 ms after the 400 ms of its request are over. The port
+/// is opened again and waits for the frame gap, 117 ms at 300 baud, in which the late reply
+/// comes; it is thrown away. The next read of unit 2 (same function code and length) and the read
+/// of unit 3 return their own values. The 8 characters of the request take 267 ms.
+async fn a_late_reply_on_a_serial_line_is_not_taken<F: Form>() {
+    let line = Serial::new();
+    {
+        let mut t = line.0.device().lock().unwrap();
+        t.holding[10] = 1010;
+        t.holding[20] = 2020;
+        t.holding[30] = 3030;
+        let sent = match F::WAITS_FROM_THE_END {
+            true => 267,
+            false => 0,
+        };
+        t.delay_once = Some((2, 10, Duration::from_millis(sent + 460)));
+    }
+    let once = |a: u64| pt("holding", a, "u16", &[("poll_s", Value::Float(60.0))]);
+    let dev_of = |unit: u64, points: Value| {
+        map(&[
+            ("unit", Value::UInt(unit)),
+            ("ping", "none".into()),
+            // a and b in separate requests
+            ("contiguous_only", Value::Bool(true)),
+            ("points", points),
+        ])
+    };
+    let conn = [
+        ("timeout_ms", Value::UInt(400)),
+        ("baud_rate", Value::UInt(300)),
+    ];
+    let devices = map(&[
+        ("u2", dev_of(2, map(&[("a", once(10)), ("b", once(20))]))),
+        ("u3", dev_of(3, map(&[("c", once(30))]))),
+    ]);
+    let tree = serial_tree(&line, &conn, devices);
+    let h: H<F> = TestHarness::start(F::on_line(&line, tree)).await;
+    let (seen_b, seen_c) = (samples(&h, "c1/u2/b").await, samples(&h, "c1/u3/c").await);
+    let v = |p: &str| h.ctx().last(p).map(|s| s.v);
+    wait("b and c read", || {
+        v("c1/u2/b").is_some() && v("c1/u3/c").is_some()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(v("c1/u2/b"), Some(Value::UInt(2020)));
+    assert_eq!(v("c1/u3/c"), Some(Value::UInt(3030)));
+    for (p, seen) in [("b", &seen_b), ("c", &seen_c)] {
+        let seen = seen.lock().unwrap();
+        assert!(
+            seen.iter().all(|s| s.v != Value::UInt(1010)),
+            "{p} took the late reply: {seen:?}"
+        );
+    }
+    assert!(v("c1/u2/a").is_none(), "a timed out: {:?}", v("c1/u2/a"));
+    // the counters are published on a read
+    h.meta("c1").await;
+    wait("exactly one reopen", || {
+        v("c1/reopens") == Some(Value::UInt(1))
+    })
+    .await;
+    assert_eq!(v("c1/timeouts"), Some(Value::UInt(1)));
+    assert_eq!(state(&h, "c1").as_deref(), Some("connected"));
+    h.stop().await;
+}
+
+/// `links/official.json` tells before an install which kinds the component does not have: those
+/// that it keeps in the tree with an error that names the process package, and no other.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_component_lacks_what_the_manifest_says() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../official.json");
+    let all = wyrm_link_sdk::official::parse(&std::fs::read(file).unwrap()).unwrap();
+    let own = all.links.iter().find(|l| l.id == "modbus").unwrap();
+    assert_eq!(own.wasm_lacks, ["ip_slave", "serial_slave"]);
+    if component::package().is_none() {
+        eprintln!("SKIP: target wasm32-unknown-unknown is not installed");
+        return;
+    }
+    let (addr, _dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
+    let line = Serial::new();
+    let kinds: Vec<&str> = Conn::kinds().iter().map(|k| k.id).collect();
+    assert_eq!(
+        kinds,
+        [
+            "ip_connection",
+            "serial_connection",
+            "ip_slave",
+            "serial_slave"
+        ]
+    );
+    let conn = |kind: &str, more: &[(&'static str, Value)]| {
+        let mut kv = vec![("kind", Value::from(kind))];
+        kv.extend_from_slice(more);
+        map(&kv)
+    };
+    let port = ("serial_port", Value::from(line.1.as_str()));
+    let conns = map(&[
+        (
+            "ip_connection",
+            conn(
+                "ip_connection",
+                &[
+                    ("host", "127.0.0.1".into()),
+                    ("port", Value::UInt(addr.port().into())),
+                ],
+            ),
+        ),
+        (
+            "serial_connection",
+            conn("serial_connection", std::slice::from_ref(&port)),
+        ),
+        ("ip_slave", conn("ip_slave", &[])),
+        (
+            "serial_slave",
+            conn("serial_slave", std::slice::from_ref(&port)),
+        ),
+    ]);
+    let tree = Tree(map(&[("connections", conns)]));
+    let cfg = DriverConfig {
+        opener: component::opener(&line.1, line.0.path()),
+        ..Component::config(tree, &[addr.port()])
+    };
+    let h: H<Component> = TestHarness::start(cfg).await;
+    let mut lacks = Vec::new();
+    for kind in kinds {
+        wait("a state", || {
+            matches!(state(&h, kind).as_deref(), Some("connected" | "failed"))
+        })
+        .await;
+        let error = h.ctx().last(&format!("{kind}/error")).map(|s| s.v);
+        match &error {
+            Some(Value::Str(e)) if e.contains("process package modbus") => lacks.push(kind),
+            _ => assert_eq!(state(&h, kind).as_deref(), Some("connected"), "{error:?}"),
+        }
+    }
+    assert_eq!(lacks, own.wasm_lacks);
+    // a kind that the component lacks keeps its params, as they were entered
+    let (_, slave) = h.meta("ip_slave").await;
+    let cfg = slave.unwrap().cfg.unwrap();
+    assert_eq!(cfg["kind"], Value::from("ip_slave"));
+    h.stop().await;
+}
 
 fn map(kv: &[(&str, Value)]) -> Value {
     Value::Map(
@@ -60,7 +434,7 @@ fn conn_tree(port: u16, conn: &[(&str, Value)], dev: &[(&str, Value)], points: V
 }
 
 /// The `status` enum leaf as a state name (`connected`, `failed`, …).
-fn state(h: &H, base: &str) -> Option<String> {
+fn state(h: &TestHarness<impl Link>, base: &str) -> Option<String> {
     match h.ctx().last(&format!("{base}/status"))?.v {
         Value::UInt(i) => wyrm_link_sdk::driver::NodeState::NAMES
             .get(i as usize)
@@ -78,7 +452,7 @@ async fn wait(what: &str, mut f: impl FnMut() -> bool) {
     }
 }
 
-fn val(h: &H, p: &str) -> Option<Value> {
+fn val(h: &TestHarness<impl Link>, p: &str) -> Option<Value> {
     h.ctx().last(&format!("c1/d1/{p}")).map(|s| s.v)
 }
 
@@ -89,8 +463,7 @@ fn status(a: &wyrm_core::Attachment) -> Option<Status> {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn data_types_and_batched_reads() {
+async fn data_types_and_batched_reads<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut t = dev.lock().unwrap();
@@ -126,7 +499,7 @@ async fn data_types_and_batched_reads() {
         ),
         ("fan", pt("coil", 3, "binary", &[])),
     ]);
-    let h = H::start(tree(addr.port(), &[("ping", "none".into())], points)).await;
+    let h = start::<F>(tree(addr.port(), &[("ping", "none".into())], points)).await;
     wait("all values", || {
         val(&h, "fan").is_some() && val(&h, "scaled").is_some() && val(&h, "big").is_some()
     })
@@ -151,8 +524,7 @@ async fn data_types_and_batched_reads() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn write_paths_and_read_back() {
+async fn write_paths_and_read_back<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     fn w(extra: &[(&'static str, Value)]) -> Vec<(&'static str, Value)> {
         let mut e = vec![("writable", Value::Bool(true))];
@@ -168,7 +540,7 @@ async fn write_paths_and_read_back() {
             pt("holding", 30, "binary", &w(&[("bit", Value::UInt(3))])),
         ),
     ]);
-    let h = H::start(tree(addr.port(), &[], points)).await;
+    let h = start::<F>(tree(addr.port(), &[], points)).await;
     wait("polled", || val(&h, "bit").is_some()).await;
     let tok = || Some(h.ptok(Perm::Write));
     assert_eq!(
@@ -209,8 +581,7 @@ async fn write_paths_and_read_back() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn exception_point_and_lost_device() {
+async fn exception_point_and_lost_device<F: Form>() {
     let (addr, dev, task) = sim::spawn("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().holding[1] = 7;
     let points = map(&[
@@ -218,7 +589,7 @@ async fn exception_point_and_lost_device() {
         // beyond the simulator's 1000 registers: IllegalDataAddress
         ("bad", pt("holding", 5000, "u16", &[])),
     ]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr.port(),
         &[("contiguous_only", Value::Bool(true))],
         points,
@@ -253,8 +624,7 @@ async fn exception_point_and_lost_device() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn invalid_point_config_keeps_node() {
+async fn invalid_point_config_keeps_node<F: Form>() {
     let (addr, _dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[
         ("coilnum", pt("coil", 1, "u16", &[])),
@@ -264,7 +634,7 @@ async fn invalid_point_config_keeps_node() {
         ),
         ("good", pt("holding", 1, "u16", &[])),
     ]);
-    let h = H::start(tree(addr.port(), &[("ping", "fc17".into())], points)).await;
+    let h = start::<F>(tree(addr.port(), &[("ping", "fc17".into())], points)).await;
     wait("good polled", || val(&h, "good").is_some()).await;
     for p in ["coilnum", "rowrite"] {
         let s = h.ctx().last(&format!("c1/d1/{p}")).expect("node kept");
@@ -282,11 +652,10 @@ async fn invalid_point_config_keeps_node() {
 /// DSA's connection kinds: `Add IP Connection` (Modbus TCP or RTU over
 /// TCP) and `Add Serial Connection`, each with its own form; the kind is
 /// kept and shown; `Rescan For Serial Ports` at the root.
-#[tokio::test(flavor = "multi_thread")]
-async fn connection_kinds_ip_rtu_over_tcp_and_serial() {
+async fn connection_kinds_ip_rtu_over_tcp_and_serial<F: Form>() {
     let (addr, dev, _task) = sim::spawn_rtu_over_tcp("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().input[1] = 215;
-    let h = H::start(Tree(map(&[("connections", map(&[]))]))).await;
+    let h = start_net::<F>(Tree(map(&[("connections", map(&[]))])), &[addr.port()]).await;
     let (_, root) = h.meta("").await;
     let actions = root.unwrap().actions.unwrap();
     assert_eq!(
@@ -539,8 +908,7 @@ fn stored_config_still_loads() {
 /// the Task 1 fixture's stored params, loads as it did: every point at
 /// `<conn>/<dev>/<point>`, valid, polling the same values; devices now offer
 /// `add_folder`; the export still has no `folders` key.
-#[tokio::test(flavor = "multi_thread")]
-async fn stored_config_without_folders_loads() {
+async fn stored_config_without_folders_loads<F: Form>() {
     let doc: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/config-2026-10-29.json"))
             .expect("fixture is JSON");
@@ -605,7 +973,7 @@ async fn stored_config_without_folders_loads() {
             ("devices", map(&[("dev_minimal", Value::Map(dm))])),
         ]),
     );
-    let h = H::start(Tree(map(&[("connections", Value::Map(conns))]))).await;
+    let h = start::<F>(Tree(map(&[("connections", Value::Map(conns))]))).await;
     let devs = ["dev_full", "dev_minimal"];
     for c in ["ip_full", "ip_minimal", "serial_full", "serial_minimal"] {
         for d in devs {
@@ -797,15 +1165,14 @@ fn writable_u16(addr: u64) -> Value {
 
 /// Ruling 2: on Modbus TCP, units 0 and 255 are ordinary units (many TCP
 /// servers ignore the unit or expect 0 or 255).
-#[tokio::test(flavor = "multi_thread")]
-async fn tcp_units_0_and_255_read_and_write() {
+async fn tcp_units_0_and_255_read_and_write<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut t = dev.lock().unwrap();
         t.holding[10] = 7;
         t.holding[20] = 9;
     }
-    let h = H::start(units_tree(
+    let h = start::<F>(units_tree(
         addr.port(),
         "tcp",
         &[("u0", 0, writable_u16(10)), ("u255", 255, writable_u16(20))],
@@ -840,11 +1207,10 @@ async fn tcp_units_0_and_255_read_and_write() {
 /// broadcast (unit 0) cannot be sent there: no request goes out for it, a
 /// write is refused with `invalid_parameter`, the device fails with the
 /// reason; other units on the same bus work.
-#[tokio::test(flavor = "multi_thread")]
-async fn rtu_unit_0_is_refused() {
+async fn rtu_unit_0_is_refused<F: Form>() {
     let (addr, dev, _task) = sim::spawn_rtu_over_tcp("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().holding[20] = 9;
-    let h = H::start(units_tree(
+    let h = start::<F>(units_tree(
         addr.port(),
         "rtu_over_tcp",
         &[("u0", 0, writable_u16(10)), ("u1", 1, writable_u16(20))],
@@ -884,8 +1250,7 @@ async fn rtu_unit_0_is_refused() {
 
 /// Ruling 3 end to end: a register as 16 bools (an array value, written
 /// as the whole word) and a modulo-10 000 value, polled and written.
-#[tokio::test(flavor = "multi_thread")]
-async fn bits16_and_m10k_poll_and_write() {
+async fn bits16_and_m10k_poll_and_write<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut t = dev.lock().unwrap();
@@ -897,7 +1262,7 @@ async fn bits16_and_m10k_poll_and_write() {
         ("flags", pt("holding", 40, "bits16", &wr)),
         ("energy", pt("holding", 50, "u32_m10k_wswap", &wr)),
     ]);
-    let h = H::start(tree(addr.port(), &[("ping", "none".into())], points)).await;
+    let h = start::<F>(tree(addr.port(), &[("ping", "none".into())], points)).await;
     let bits =
         |set: &[usize]| Value::Array((0..16).map(|i| Value::Bool(set.contains(&i))).collect());
     wait("polled", || {
@@ -939,8 +1304,7 @@ async fn bits16_and_m10k_poll_and_write() {
 /// Review Focus 1 with ruling 5: the stored writable varchar of 125
 /// registers (fixture entry written by 195b971) loads and polls; its
 /// write is refused with the bound named, and nothing is written.
-#[tokio::test(flavor = "multi_thread")]
-async fn stored_writable_text_beyond_one_write() {
+async fn stored_writable_text_beyond_one_write<F: Form>() {
     let doc: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/config-2026-10-29.json")).unwrap();
     let entry = doc["points"]
@@ -956,7 +1320,7 @@ async fn stored_writable_text_beyond_one_write() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().holding[200..202].copy_from_slice(&[0x4142, 0x4300]);
     let points = map(&[("text", Value::Map(stored))]);
-    let h = H::start(tree(addr.port(), &[("ping", "none".into())], points)).await;
+    let h = start::<F>(tree(addr.port(), &[("ping", "none".into())], points)).await;
     wait("polled", || val(&h, "text") == Some(Value::from("ABC"))).await;
     let att = h
         .set("c1/d1/text", Value::from("XYZ"), Some(h.ptok(Perm::Write)))
@@ -970,7 +1334,10 @@ async fn stored_writable_text_beyond_one_write() {
 }
 
 /// Every `~val` sample published for `path`, in order.
-async fn samples(h: &H, path: &str) -> std::sync::Arc<std::sync::Mutex<Vec<wyrm_core::Sample>>> {
+async fn samples(
+    h: &TestHarness<impl Link>,
+    path: &str,
+) -> std::sync::Arc<std::sync::Mutex<Vec<wyrm_core::Sample>>> {
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let s = seen.clone();
     h.session()
@@ -999,15 +1366,14 @@ fn writes(dev: &sim::Device) -> Vec<(u8, u16)> {
 
 /// Ruling 5: `write_mode = single` writes a multi-register value as a
 /// series of FC6, lowest address first (DSA "Never"); no FC16.
-#[tokio::test(flavor = "multi_thread")]
-async fn single_mode_writes_a_series_of_fc6() {
+async fn single_mode_writes_a_series_of_fc6<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let wr = [("writable", Value::Bool(true))];
     let points = map(&[
         ("temp", pt("holding", 60, "f32", &wr)),
         ("sp", pt("holding", 70, "u16", &wr)),
     ]);
-    let h = H::start(conn_tree(
+    let h = start::<F>(conn_tree(
         addr.port(),
         &[("write_mode", "single".into())],
         &[("ping", "none".into())],
@@ -1040,8 +1406,7 @@ async fn single_mode_writes_a_series_of_fc6() {
 
 /// Ruling 6: with `retries = 1` a request that times out is sent again;
 /// the value comes in good and the quality never changes.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_timeout_is_retried_once() {
+async fn a_timeout_is_retried_once<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut t = dev.lock().unwrap();
@@ -1053,7 +1418,7 @@ async fn a_timeout_is_retried_once() {
         "v",
         pt("holding", 70, "u16", &[("poll_s", Value::Float(60.0))]),
     )]);
-    let h = H::start(conn_tree(
+    let h = start::<F>(conn_tree(
         addr.port(),
         &[("retries", Value::UInt(1))],
         &[("ping", "none".into())],
@@ -1085,8 +1450,7 @@ async fn a_timeout_is_retried_once() {
 
 /// Ruling 6: an exception reply is an answer, not a miss: never retried
 /// (neither a read nor a write).
-#[tokio::test(flavor = "multi_thread")]
-async fn an_exception_is_not_retried() {
+async fn an_exception_is_not_retried<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let points = map(&[(
         "bad",
@@ -1101,7 +1465,7 @@ async fn an_exception_is_not_retried() {
             ],
         ),
     )]);
-    let h = H::start(conn_tree(
+    let h = start::<F>(conn_tree(
         addr.port(),
         &[("retries", Value::UInt(1))],
         &[("ping", "none".into())],
@@ -1138,8 +1502,7 @@ async fn an_exception_is_not_retried() {
 /// same function code and length, so tokio-modbus would take the late
 /// reply) and the read of unit 3 return their own values: the driver
 /// reopens the transport once, and not again without a request.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_late_reply_is_not_taken() {
+async fn a_late_reply_is_not_taken<F: Form>() {
     let (addr, dev, _task) = sim::spawn_rtu_over_tcp("127.0.0.1:0").await.unwrap();
     {
         let mut t = dev.lock().unwrap();
@@ -1158,7 +1521,7 @@ async fn a_late_reply_is_not_taken() {
             ("points", points),
         ])
     };
-    let h = H::start(Tree(map(&[(
+    let h = start::<F>(Tree(map(&[(
         "connections",
         map(&[(
             "c1",
@@ -1251,7 +1614,7 @@ async fn poll_bound_grows_with_spans() {
     drop(t);
     // Through the framework: the poll is not cut.
     let points = Value::Map((0..10u64).map(|i| (format!("p{i}"), point(i))).collect());
-    let h = H::start(conn_tree(addr.port(), &[], &device, points)).await;
+    let h = start::<Native>(conn_tree(addr.port(), &[], &device, points)).await;
     wait("all ten spans", || {
         (0..10).all(|i| val(&h, &format!("p{i}")).is_some())
     })
@@ -1310,7 +1673,10 @@ async fn a_late_reply_does_not_reach_another_unit() {
 }
 
 /// The `status` values (state indexes) published for `base`.
-async fn states(h: &H, base: &str) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
+async fn states(
+    h: &TestHarness<impl Link>,
+    base: &str,
+) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let s = seen.clone();
     h.session()
@@ -1334,8 +1700,7 @@ async fn states(h: &H, base: &str) -> std::sync::Arc<std::sync::Mutex<Vec<String
 /// Ruling P7: after a failed write the framework reads the point back. A
 /// single-mode series that fails on its second word shows the first
 /// word's change at once (the device's real state), not the old value.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_partial_series_shows_the_real_state() {
+async fn a_partial_series_shows_the_real_state<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let f32_words =
         |x: f64| codec::encode(codec::DType::F32, &Value::Float(x), 1, 1.0, 0.0).unwrap();
@@ -1352,7 +1717,7 @@ async fn a_partial_series_shows_the_real_state() {
             ],
         ),
     )]);
-    let h = H::start(conn_tree(
+    let h = start::<F>(conn_tree(
         addr.port(),
         &[("write_mode", "single".into())],
         &[("ping", "none".into())],
@@ -1383,8 +1748,7 @@ async fn a_partial_series_shows_the_real_state() {
 /// `retries = 1` and a reply 300 ms late (timeout 200), the retry goes out
 /// on a fresh connection and gets its own reply: no header mismatch, no
 /// framework reconnect, no backoff.
-#[tokio::test(flavor = "multi_thread")]
-async fn tcp_retry_goes_out_on_a_fresh_connection() {
+async fn tcp_retry_goes_out_on_a_fresh_connection<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut t = dev.lock().unwrap();
@@ -1394,7 +1758,7 @@ async fn tcp_retry_goes_out_on_a_fresh_connection() {
     }
     let once = |a: u64| pt("holding", a, "u16", &[("poll_s", Value::Float(60.0))]);
     let points = map(&[("a", once(70)), ("b", once(80))]);
-    let h = H::start(conn_tree(
+    let h = start::<F>(conn_tree(
         addr.port(),
         &[("retries", Value::UInt(1))],
         &[
@@ -1432,8 +1796,7 @@ async fn tcp_retry_goes_out_on_a_fresh_connection() {
 /// varchar (8 × FC6) written in single mode to a device answering each
 /// request after 150 ms (timeout 200) are not cut. The varchar takes
 /// 1200 ms, more than the old bound of 4 × 200 ms.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_slow_series_write_is_not_cut() {
+async fn a_slow_series_write_is_not_cut<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let wr = |dtype: &str, a: u64, regs: u64| {
         pt(
@@ -1448,7 +1811,7 @@ async fn a_slow_series_write_is_not_cut() {
         )
     };
     let points = map(&[("big", wr("f64", 100, 1)), ("text", wr("varchar", 200, 8))]);
-    let h = H::start(conn_tree(
+    let h = start::<F>(conn_tree(
         addr.port(),
         &[("write_mode", "single".into())],
         &[("ping", "none".into())],
@@ -1476,8 +1839,7 @@ async fn a_slow_series_write_is_not_cut() {
 /// Ruling 12 and P1: every request is counted for its device and
 /// connection (a retry too), by outcome, with its round trip; `reopens`
 /// counts the reopens after a timeout. Values come at once on a read.
-#[tokio::test(flavor = "multi_thread")]
-async fn diagnostics_count_requests_and_reopens() {
+async fn diagnostics_count_requests_and_reopens<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut t = dev.lock().unwrap();
@@ -1491,7 +1853,7 @@ async fn diagnostics_count_requests_and_reopens() {
         ("v", pt("holding", 70, "u16", &once)),
         ("bad", pt("holding", 2000, "u16", &once)),
     ]);
-    let h = H::start(conn_tree(
+    let h = start::<F>(conn_tree(
         addr.port(),
         &[("retries", Value::UInt(1))],
         &[("ping", "none".into())],
@@ -1546,7 +1908,7 @@ async fn diagnostics_count_requests_and_reopens() {
 /// Invoke `action` on `path` with a token of `perm`: the reply's status,
 /// its value and its error message.
 async fn act(
-    h: &H,
+    h: &TestHarness<impl Link>,
     path: &str,
     action: &str,
     args: Value,
@@ -1572,8 +1934,8 @@ fn field<'a>(v: &'a Option<Value>, k: &str) -> &'a Value {
 }
 
 /// A link on the simulator with `c1/d1` (unit 1, no ping) and no points.
-async fn bare(port: u16, conn: &[(&str, Value)]) -> H {
-    let h = H::start(conn_tree(port, conn, &[("ping", "none".into())], map(&[]))).await;
+async fn bare<F: Form>(port: u16, conn: &[(&str, Value)]) -> H<F> {
+    let h = start::<F>(conn_tree(port, conn, &[("ping", "none".into())], map(&[]))).await;
     wait("connected", || {
         state(&h, "c1").as_deref() == Some("connected")
     })
@@ -1583,10 +1945,9 @@ async fn bare(port: u16, conn: &[(&str, Value)]) -> H {
 
 /// Ruling 13: `read_registers` and `read_device_id` on a device at level
 /// read, `scan_units` on a connection at level config.
-#[tokio::test(flavor = "multi_thread")]
-async fn commissioning_action_levels() {
+async fn commissioning_action_levels<F: Form>() {
     let (addr, _dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
-    let h = bare(addr.port(), &[]).await;
+    let h = bare::<F>(addr.port(), &[]).await;
     let (_, dev) = h.meta("c1/d1").await;
     let acts = dev.unwrap().actions.unwrap();
     assert_eq!(acts["read_registers"].level, Some(Perm::Read));
@@ -1605,8 +1966,7 @@ async fn commissioning_action_levels() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn read_registers_returns_words_and_value() {
+async fn read_registers_returns_words_and_value<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     let words = codec::encode(codec::DType::F32, &Value::Float(21.5), 1, 1.0, 0.0).unwrap();
     {
@@ -1616,7 +1976,7 @@ async fn read_registers_returns_words_and_value() {
         t.input[4] = 0x00FA; // not BCD
         t.coils[5] = true;
     }
-    let h = bare(addr.port(), &[]).await;
+    let h = bare::<F>(addr.port(), &[]).await;
     let args = |kv: &[(&str, Value)]| map(kv);
     let (s, v, m) = act(
         &h,
@@ -1700,10 +2060,9 @@ async fn read_registers_returns_words_and_value() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn read_registers_bounds() {
+async fn read_registers_bounds<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
-    let h = bare(addr.port(), &[]).await;
+    let h = bare::<F>(addr.port(), &[]).await;
     let before = dev.lock().unwrap().requests;
     for (kv, why) in [
         (
@@ -1774,12 +2133,11 @@ async fn read_registers_bounds() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn read_device_id_returns_objects() {
+async fn read_device_id_returns_objects<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     // two objects per reply: the driver follows `more follows`
     dev.lock().unwrap().id_per_reply = 2;
-    let h = bare(addr.port(), &[]).await;
+    let h = bare::<F>(addr.port(), &[]).await;
     let (s, v, m) = act(&h, "c1/d1", "read_device_id", map(&[]), Perm::Read).await;
     assert_eq!(s, Some(Status::Ok), "{m}");
     for (k, want) in [
@@ -1806,12 +2164,11 @@ async fn read_device_id_returns_objects() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn scan_units_finds_answering_units() {
+async fn scan_units_finds_answering_units<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().answer_units = Some([1, 7].into());
     // A long connection timeout: six silent units would take 12 s on it.
-    let h = bare(addr.port(), &[("timeout_ms", Value::UInt(2000))]).await;
+    let h = bare::<F>(addr.port(), &[("timeout_ms", Value::UInt(2000))]).await;
     let t0 = std::time::Instant::now();
     let (s, v, m) = act(
         &h,
@@ -1888,12 +2245,11 @@ async fn scan_units_finds_answering_units() {
 /// action of the connection (even of a `read` caller) answers `busy` at
 /// once, the link keeps answering, and the connection takes actions again
 /// once the scan ended.
-#[tokio::test(flavor = "multi_thread")]
-async fn actions_during_a_scan_answer_busy_at_once() {
+async fn actions_during_a_scan_answer_busy_at_once<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     dev.lock().unwrap().answer_units = Some([1].into());
     // Off: the per-caller rate limit would answer first.
-    let h = H::start_with(
+    let h = start_with::<F>(
         conn_tree(addr.port(), &[], &[("ping", "none".into())], map(&[])),
         |c| c.rate_limit = None,
     )
@@ -1951,8 +2307,7 @@ async fn actions_during_a_scan_answer_busy_at_once() {
 /// P13 and final review I2: a set while a long action holds the owner
 /// answers `busy` at once and is never written later: the device never
 /// sees it, the point keeps its value.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_set_during_a_scan_is_never_written() {
+async fn a_set_during_a_scan_is_never_written<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0").await.unwrap();
     {
         let mut t = dev.lock().unwrap();
@@ -1961,7 +2316,7 @@ async fn a_set_during_a_scan_is_never_written() {
     }
     let points = writable_u16(5);
     // A short SDK bound on a set: the caller stops waiting after 1 s.
-    let h = H::start_with(
+    let h = start_with::<F>(
         conn_tree(addr.port(), &[], &[("ping", "none".into())], points),
         |c| c.driver_timeout = Duration::from_secs(1),
     )

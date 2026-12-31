@@ -64,16 +64,22 @@
 
 pub mod codec;
 pub mod dsa;
+#[cfg(any(not(feature = "native"), test))]
+mod mbap;
 #[cfg(feature = "sim")]
 pub mod sim;
+#[cfg(feature = "native")]
+pub mod slave;
+/// The slave kinds are of the native form: here nothing is one.
+#[cfg(not(feature = "native"))]
+#[path = "no_slave.rs"]
 pub mod slave;
 pub mod sunspec;
 
 use codec::{DType, Span};
 use std::collections::{BTreeMap, HashSet};
-use std::net::SocketAddr;
 use std::time::Duration;
-use tokio_modbus::client::{rtu, tcp, Client, Context};
+use tokio_modbus::client::{rtu, Client, Context};
 use tokio_modbus::prelude::ReadCode;
 use tokio_modbus::slave::SlaveContext;
 use tokio_modbus::{ExceptionCode, Request, Response, Slave};
@@ -81,18 +87,24 @@ use tracing::debug;
 use wyrm_core::decode::{by_name, Record};
 use wyrm_core::meta::{ActionResult, Writable};
 use wyrm_core::{ActionMeta, NodeMeta, Perm, Status, TypeCode, Value};
-use wyrm_link_api::serial::serial_path_ok;
-use wyrm_link_sdk::driver::params::{field, normalize, ParamSpec};
+use wyrm_driver_api::params::{field, normalize, ParamSpec};
 // Traits (type namespace) beside the derive macros of the same name.
-use wyrm_link_sdk::driver::{
-    Changed, Converted, Counters, Driver, DriverError, FolderImport, Framework, Level, Outcome,
-    ParamEnum, Params, PointId, Remote, Served, Target,
+use wyrm_driver_api::{
+    Args, Changed, Converted, Counters, Driver, DriverError, FolderImport, Level, LinkError,
+    LinkResult, Outcome, ParamEnum, Params, PointId, Remote, Served, Target,
 };
-use wyrm_link_sdk::LinkError;
-use wyrm_link_sdk::{Args, ParamEnum, Params};
+use wyrm_link_io::Instant;
 
 /// The `modbus` link: the framework running [`ModbusDriver`].
-pub type Modbus = Framework<ModbusDriver>;
+#[cfg(feature = "native")]
+pub type Modbus = wyrm_link_sdk::driver::Framework<ModbusDriver>;
+
+// Only on wasm32: natively the exports would be bare global `open`/`close`… symbols.
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+wyrm_link_guest::export_driver!(ModbusDriver, tcp, serial);
+
+/// The process package of this link: what a kind that a component lacks names.
+pub const PROCESS_PACKAGE: &str = "modbus";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ParamEnum)]
 pub enum WriteMode {
@@ -170,9 +182,43 @@ pub enum Conn {
     #[param(name = "serial_connection", display = "Serial connection")]
     Serial(SerialConn),
     #[param(name = "ip_slave", display = "IP slave")]
-    IpSlave(IpSlaveConn),
+    IpSlave(ProcessOnly<IpSlaveConn>),
     #[param(name = "serial_slave", display = "Serial slave")]
-    SerialSlave(SerialSlaveConn),
+    SerialSlave(ProcessOnly<SerialSlaveConn>),
+}
+
+/// The params of a kind that only the native form runs: a component serves nobody (ADR 0086,
+/// section 6). There the kind is read with its own schema and refuses itself, so a connection of
+/// it stays in the tree with a configuration error that names the process package.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProcessOnly<T>(pub T);
+
+impl<T> std::ops::Deref for ProcessOnly<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: Params> Params for ProcessOnly<T> {
+    fn schema() -> Vec<ParamSpec> {
+        T::schema()
+    }
+
+    fn from_map(m: &BTreeMap<String, Value>) -> LinkResult<Self> {
+        let c = T::from_map(m)?;
+        match cfg!(feature = "native") {
+            true => Ok(Self(c)),
+            false => Err(LinkError::not_supported(format!(
+                "a slave runs in the process package {PROCESS_PACKAGE} of this link only"
+            ))),
+        }
+    }
+
+    fn to_map(&self) -> BTreeMap<String, Value> {
+        self.0.to_map()
+    }
 }
 
 /// Bound on opening a slave's listener or serial port (`timeout_ms` of the
@@ -211,7 +257,13 @@ impl Conn {
 
 #[derive(Debug, Clone, PartialEq, Params)]
 pub struct IpConn {
-    #[param(display = "Host", placeholder = "10.0.1.199", dest)]
+    #[param(
+        display = "Host",
+        placeholder = "10.0.1.199",
+        dest,
+        reach = "tcp",
+        port = "port"
+    )]
     pub host: String,
     #[param(default = 502, display = "Port", dest)]
     pub port: u16,
@@ -229,7 +281,12 @@ pub struct IpConn {
 
 #[derive(Debug, Clone, PartialEq, Params)]
 pub struct SerialConn {
-    #[param(display = "Serial port", placeholder = "/dev/ttyUSB0", dest)]
+    #[param(
+        display = "Serial port",
+        placeholder = "/dev/ttyUSB0",
+        dest,
+        reach = "serial"
+    )]
     pub serial_port: String,
     #[param(default = 9600, min = 300, max = 4000000, display = "Baud rate")]
     pub baud_rate: u32,
@@ -275,7 +332,12 @@ pub struct IpSlaveConn {
 /// A Modbus RTU slave on a serial port.
 #[derive(Debug, Clone, PartialEq, Params)]
 pub struct SerialSlaveConn {
-    #[param(display = "Serial port", placeholder = "/dev/ttyUSB0", dest)]
+    #[param(
+        display = "Serial port",
+        placeholder = "/dev/ttyUSB0",
+        dest,
+        reach = "serial"
+    )]
     pub serial_port: String,
     #[param(default = 9600, min = 300, max = 4000000, display = "Baud rate")]
     pub baud_rate: u32,
@@ -434,18 +496,18 @@ impl Params for Point {
         ]
     }
 
-    fn from_value(v: &Value) -> wyrm_link_sdk::Result<Self> {
+    fn from_value(v: &Value) -> LinkResult<Self> {
         Self::from_map(&normalize(&Self::schema(), &bit_table_default(v))?)
     }
 
-    fn from_kind_value(kind: &str, v: &Value) -> wyrm_link_sdk::Result<Self> {
+    fn from_kind_value(kind: &str, v: &Value) -> LinkResult<Self> {
         Self::from_kind_map(
             kind,
             &normalize(&Self::kind_schema(kind)?, &bit_table_default(v))?,
         )
     }
 
-    fn from_map(m: &BTreeMap<String, Value>) -> wyrm_link_sdk::Result<Self> {
+    fn from_map(m: &BTreeMap<String, Value>) -> LinkResult<Self> {
         let dtype_name = field::string(m, "dtype")?;
         let p = Point {
             table: field::named(m, "table")?,
@@ -525,6 +587,7 @@ impl Params for Point {
 }
 
 /// A serial port's settings (master and slave kinds).
+#[cfg(feature = "native")]
 pub(crate) fn serial_builder(
     path: &str,
     baud_rate: u32,
@@ -576,7 +639,7 @@ pub struct Master {
     unanswered: bool,
     /// When the unanswered request's reply window ends (it went out with
     /// its own timeout; the serial guard waits out the rest of it).
-    window_end: Option<tokio::time::Instant>,
+    window_end: Option<Instant>,
     /// Reopens after an unanswered request (also counted in `outcomes`).
     reopens: u64,
     /// Outcomes of the requests since the framework last took them.
@@ -705,11 +768,41 @@ fn serial_guard(c: &SerialConn, rest: Duration) -> Duration {
     gap.max(Duration::from_millis(50)) + rest
 }
 
+/// Pseudo-terminals in place of serial devices in the native form, for tests and benches: only
+/// dev-dependencies have the feature `stand-in`, and only Rust code fills the table. The path
+/// that was entered passes the rule for a device first. (The host of a component has
+/// `DriverConfig::opener` for the same.)
+#[cfg(feature = "stand-in")]
+pub mod stand_in {
+    use std::collections::BTreeMap;
+    use std::sync::{Mutex, PoisonError};
+
+    static TABLE: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+    /// From now on a serial connection to `device` opens `pty`.
+    pub fn put(device: &str, pty: &str) {
+        let mut t = TABLE.lock().unwrap_or_else(PoisonError::into_inner);
+        t.insert(device.into(), pty.into());
+    }
+
+    /// The path to open for `device`, and its rate: a pseudo-terminal of macOS takes none.
+    pub(super) fn of(device: &str, baud: u32) -> (String, u32) {
+        let t = TABLE.lock().unwrap_or_else(PoisonError::into_inner);
+        match t.get(device) {
+            Some(pty) if cfg!(target_os = "macos") => (pty.clone(), 0),
+            Some(pty) => (pty.clone(), baud),
+            None => (device.to_owned(), baud),
+        }
+    }
+}
+
 /// A port whose received, unread bytes can be thrown away.
+#[cfg(feature = "native")]
 trait ClearInput {
     fn clear_input(&self) -> std::io::Result<()>;
 }
 
+#[cfg(feature = "native")]
 impl ClearInput for tokio_serial::SerialStream {
     fn clear_input(&self) -> std::io::Result<()> {
         use tokio_serial::SerialPort;
@@ -720,8 +813,9 @@ impl ClearInput for tokio_serial::SerialStream {
 
 /// Wait `guard`, then drop whatever arrived meanwhile (the tail of a late
 /// reply), so the next request reads only its own reply.
+#[cfg(feature = "native")]
 async fn settle(port: &impl ClearInput, guard: Duration) -> std::io::Result<()> {
-    tokio::time::sleep(guard).await;
+    wyrm_link_io::sleep(guard).await;
     port.clear_input()
 }
 
@@ -729,6 +823,7 @@ async fn settle(port: &impl ClearInput, guard: Duration) -> std::io::Result<()> 
 /// serial port reopened after an unanswered request first waits `guard`
 /// and clears its input ([`serial_guard`]); a socket needs nothing (bytes
 /// sent to the closed one are gone).
+#[cfg(feature = "native")]
 async fn connect(
     conn: &Conn,
     timeout: Duration,
@@ -737,28 +832,32 @@ async fn connect(
     Ok(match conn {
         Conn::Ip(c) => {
             let target = format!("{}:{}", c.host, c.port);
-            let addr: SocketAddr = tokio::time::timeout(timeout, tokio::net::lookup_host(&target))
-                .await
-                .map_err(|tokio::time::error::Elapsed { .. }| {
-                    DriverError::Transport(format!("resolve {target}: timeout"))
-                })?
-                .map_err(|e| DriverError::Transport(format!("resolve {target}: {e}")))?
-                .next()
-                .ok_or_else(|| DriverError::Transport(format!("resolve {target}: no address")))?;
+            let addr: std::net::SocketAddr =
+                wyrm_link_io::timeout(timeout, tokio::net::lookup_host(&target))
+                    .await
+                    .map_err(|wyrm_link_io::Elapsed { .. }| {
+                        DriverError::Transport(format!("resolve {target}: timeout"))
+                    })?
+                    .map_err(|e| DriverError::Transport(format!("resolve {target}: {e}")))?
+                    .next()
+                    .ok_or_else(|| {
+                        DriverError::Transport(format!("resolve {target}: no address"))
+                    })?;
             match c.transport {
                 IpTransport::Tcp => {
-                    tokio::time::timeout(timeout, tcp::connect_slave(addr, Slave(1)))
+                    let to = tokio_modbus::client::tcp::connect_slave(addr, Slave(1));
+                    wyrm_link_io::timeout(timeout, to)
                         .await
-                        .map_err(|tokio::time::error::Elapsed { .. }| {
+                        .map_err(|wyrm_link_io::Elapsed { .. }| {
                             DriverError::Transport(format!("connect {target}: timeout"))
                         })?
                         .map_err(|e| DriverError::Transport(format!("connect {target}: {e}")))?
                 }
                 IpTransport::RtuOverTcp => {
                     let stream =
-                        tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr))
+                        wyrm_link_io::timeout(timeout, tokio::net::TcpStream::connect(addr))
                             .await
-                            .map_err(|tokio::time::error::Elapsed { .. }| {
+                            .map_err(|wyrm_link_io::Elapsed { .. }| {
                                 DriverError::Transport(format!("connect {target}: timeout"))
                             })?
                             .map_err(|e| {
@@ -769,21 +868,21 @@ async fn connect(
             }
         }
         Conn::Serial(c) => {
-            if !serial_path_ok(&c.serial_port) {
+            if !wyrm_link_api::serial::serial_path_ok(&c.serial_port) {
                 return Err(DriverError::Transport(format!(
                     "serial_port {:?}: not a serial device path (/dev/tty*, /dev/cu.*, \
                      /dev/serial/by-id/*, /dev/serial/by-path/*, /dev/rfcomm*, COMn)",
                     c.serial_port
                 )));
             }
-            let builder = serial_builder(
-                &c.serial_port,
-                c.baud_rate,
-                c.data_bits,
-                c.stop_bits,
-                c.parity,
-            )
-            .timeout(Duration::from_millis(c.timeout_ms.into()));
+            #[cfg(not(feature = "stand-in"))]
+            let (path, baud) = (c.serial_port.as_str(), c.baud_rate);
+            #[cfg(feature = "stand-in")]
+            let (path, baud) = stand_in::of(&c.serial_port, c.baud_rate);
+            #[cfg(feature = "stand-in")]
+            let path = path.as_str();
+            let builder = serial_builder(path, baud, c.data_bits, c.stop_bits, c.parity)
+                .timeout(Duration::from_millis(c.timeout_ms.into()));
             let stream = tokio_serial::SerialStream::open(&builder)
                 .map_err(|e| DriverError::Transport(format!("open {}: {e}", c.serial_port)))?;
             if let Some(guard) = guard {
@@ -792,6 +891,91 @@ async fn connect(
                     .map_err(|e| DriverError::Transport(format!("clear {}: {e}", c.serial_port)))?;
             }
             rtu::attach_slave(stream, Slave(1))
+        }
+        Conn::IpSlave(_) | Conn::SerialSlave(_) => {
+            return Err(DriverError::Transport("not a master connection".into()))
+        }
+    })
+}
+
+/// The settings of the line for the host of a component, which keeps the silence of a frame
+/// before each request: 3.5 characters, and 1.75 ms above 19 200 baud (Modbus over serial line,
+/// 2.5.1.1). Natively nobody keeps it: `tokio-modbus` writes when it is called.
+#[cfg(not(feature = "native"))]
+fn line(c: &SerialConn) -> wyrm_link_io::SerialSettings {
+    let gap = 3.5 * f64::from(char_bits(c)) / f64::from(c.baud_rate.max(1));
+    let quiet = Duration::from_secs_f64(gap).max(Duration::from_micros(1750));
+    wyrm_link_io::SerialSettings {
+        baud: c.baud_rate,
+        data_bits: c.data_bits,
+        parity: match c.parity {
+            Parity::None => wyrm_link_io::Parity::None,
+            Parity::Odd => wyrm_link_io::Parity::Odd,
+            Parity::Even => wyrm_link_io::Parity::Even,
+        },
+        stop_bits: c.stop_bits,
+        flow: wyrm_link_io::Flow::None,
+        quiet_us: match wyrm_link_io::SerialPort::KEEPS_LINE {
+            true => u32::try_from(quiet.as_micros()).unwrap_or(u32::MAX),
+            false => 0,
+        },
+        rs485: None,
+    }
+}
+
+/// Reads of [`settle_port`] at most: 64 KiB, what the host holds of a port.
+#[cfg(not(feature = "native"))]
+const SETTLE_READS: usize = 256;
+
+/// [`settle`] for the port of a component: wait `guard`, then read away what came meanwhile.
+#[cfg(not(feature = "native"))]
+async fn settle_port(port: &mut wyrm_link_io::SerialPort, guard: Duration) -> std::io::Result<()> {
+    use tokio::io::AsyncReadExt as _;
+    wyrm_link_io::sleep(guard).await;
+    let mut tmp = [0u8; 256];
+    for _ in 0..SETTLE_READS {
+        match wyrm_link_io::timeout(Duration::ZERO, port.read(&mut tmp)).await {
+            Ok(Ok(0)) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => return Err(e),
+            Err(wyrm_link_io::Elapsed { .. }) => return Ok(()),
+        }
+    }
+    Ok(())
+}
+
+/// [`connect`] in a component (ADR 0086): the host has the socket and the port, and opens only
+/// what a person entered. It resolves the name itself. Modbus TCP is framed here ([`mbap`]).
+#[cfg(not(feature = "native"))]
+async fn connect(
+    conn: &Conn,
+    timeout: Duration,
+    guard: Option<Duration>,
+) -> Result<Context, DriverError> {
+    Ok(match conn {
+        Conn::Ip(c) => {
+            let target = format!("{}:{}", c.host, c.port);
+            let to = wyrm_link_io::TcpStream::connect(target.clone());
+            let stream = wyrm_link_io::timeout(timeout, to)
+                .await
+                .map_err(|wyrm_link_io::Elapsed { .. }| {
+                    DriverError::Transport(format!("connect {target}: timeout"))
+                })?
+                .map_err(|e| DriverError::Transport(format!("connect {target}: {e}")))?;
+            match c.transport {
+                IpTransport::Tcp => mbap::attach_slave(stream, Slave(1)),
+                IpTransport::RtuOverTcp => rtu::attach_slave(stream, Slave(1)),
+            }
+        }
+        Conn::Serial(c) => {
+            let mut port = wyrm_link_io::SerialPort::open(&c.serial_port, &line(c))
+                .map_err(|e| DriverError::Transport(format!("open {}: {e}", c.serial_port)))?;
+            if let Some(guard) = guard {
+                settle_port(&mut port, guard)
+                    .await
+                    .map_err(|e| DriverError::Transport(format!("clear {}: {e}", c.serial_port)))?;
+            }
+            rtu::attach_slave(port, Slave(1))
         }
         Conn::IpSlave(_) | Conn::SerialSlave(_) => {
             return Err(DriverError::Transport("not a master connection".into()))
@@ -813,17 +997,17 @@ impl Master {
     /// serial port) is waited out and cleared (P10).
     async fn reopen(&mut self) -> Result<(), DriverError> {
         // Close first: a serial port opens exclusively.
-        match tokio::time::timeout(self.timeout, self.ctx.disconnect()).await {
+        match wyrm_link_io::timeout(self.timeout, self.ctx.disconnect()).await {
             Ok(Ok(())) => {}
             // the transport is dropped and opened again either way
             Ok(Err(e)) => debug!("close before reopen: {e}"),
-            Err(tokio::time::error::Elapsed { .. }) => debug!("close before reopen: timeout"),
+            Err(wyrm_link_io::Elapsed { .. }) => debug!("close before reopen: timeout"),
         }
         let guard = match &self.conn {
             Conn::Serial(c) => {
                 let rest = self
                     .window_end
-                    .map(|end| end.saturating_duration_since(tokio::time::Instant::now()))
+                    .map(|end| end.saturating_duration_since(Instant::now()))
                     .unwrap_or_default();
                 Some(serial_guard(c, rest))
             }
@@ -864,9 +1048,9 @@ impl Master {
                 self.reopen().await?;
             }
             self.unanswered = true;
-            let sent = tokio::time::Instant::now();
+            let sent = Instant::now();
             self.window_end = Some(sent + timeout);
-            let r = tokio::time::timeout(timeout, self.ctx.call(req.clone())).await;
+            let r = wyrm_link_io::timeout(timeout, self.ctx.call(req.clone())).await;
             self.outcomes.push(match &r {
                 Err(_) => Outcome::Timeout,
                 Ok(Ok(Ok(_))) => Outcome::Reply(sent.elapsed()),
@@ -1274,7 +1458,7 @@ async fn scan_units(t: &mut Master, conn: &Conn, args: Value) -> Result<Value, L
         )));
     }
     let timeout = Duration::from_millis(per_unit);
-    let started = tokio::time::Instant::now();
+    let started = Instant::now();
     let mut found: Vec<u8> = Vec::new();
     for unit in from..=to {
         if !t.select(unit) {
@@ -1618,9 +1802,14 @@ impl Driver for ModbusDriver {
         if param != "serial_port" {
             return Vec::new();
         }
-        tokio_serial::available_ports()
+        // the host of a component lists its ports itself, for a param with `reach = "serial"`
+        #[cfg(feature = "native")]
+        let found = tokio_serial::available_ports()
             .map(|ports| ports.into_iter().map(|p| p.port_name).collect())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        #[cfg(not(feature = "native"))]
+        let found = Vec::new();
+        found
     }
 
     const RESCAN: Option<&'static str> = Some("Rescan for serial ports");
@@ -1738,7 +1927,7 @@ impl Driver for ModbusDriver {
         }
     }
 
-    fn apply_remote(t: &mut Transport, since: tokio::time::Instant) -> Remote {
+    fn apply_remote(t: &mut Transport, since: Instant) -> Remote {
         match t {
             Transport::Slave(s) => s.apply_remote(since),
             Transport::Master(_) => Remote {
@@ -1766,7 +1955,7 @@ impl Driver for ModbusDriver {
 #[cfg(test)]
 mod null_tests {
     use super::{DType, Point, Value};
-    use wyrm_link_sdk::driver::params::Params;
+    use wyrm_driver_api::Params;
 
     /// Spec 05 0.2.38: a `null` `dtype` is not given, so a coil is `binary` as without one.
     #[test]
@@ -1816,11 +2005,11 @@ mod scan_tests {
 
 #[cfg(test)]
 mod guard_tests {
-    use super::{serial_guard, settle, ClearInput, Conn, SerialConn};
+    use super::{serial_guard, settle, ClearInput, Conn, Instant, SerialConn};
     use std::sync::Mutex;
     use std::time::Duration;
     use wyrm_core::Value;
-    use wyrm_link_sdk::driver::Params;
+    use wyrm_driver_api::Params;
 
     fn serial(kv: &[(&str, Value)]) -> SerialConn {
         let mut m: std::collections::BTreeMap<String, Value> = kv
@@ -1860,15 +2049,12 @@ mod guard_tests {
 
     /// A port that records when its input was cleared.
     struct Fake {
-        cleared: Mutex<Vec<tokio::time::Instant>>,
+        cleared: Mutex<Vec<Instant>>,
     }
 
     impl ClearInput for Fake {
         fn clear_input(&self) -> std::io::Result<()> {
-            self.cleared
-                .lock()
-                .unwrap()
-                .push(tokio::time::Instant::now());
+            self.cleared.lock().unwrap().push(Instant::now());
             Ok(())
         }
     }
@@ -1879,7 +2065,7 @@ mod guard_tests {
         let port = Fake {
             cleared: Mutex::new(Vec::new()),
         };
-        let t0 = tokio::time::Instant::now();
+        let t0 = Instant::now();
         settle(&port, Duration::from_millis(170)).await.unwrap();
         let cleared = port.cleared.lock().unwrap();
         assert_eq!(cleared.len(), 1);
