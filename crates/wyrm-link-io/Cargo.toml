@@ -1,6 +1,6 @@
 [package]
 name = "wyrm-link-io"
-description = "WYRM link I/O: the clock, timers, tasks, datagrams and serial port a driver uses in place of tokio, native (tokio itself) and in a WebAssembly component (ADR 0086)"
+description = "WYRM link I/O: the clock, timers, tasks, datagrams, TCP connection and serial port a driver uses in place of tokio, native (tokio itself) and in a WebAssembly component (ADR 0086)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,8 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
+# `TcpStream`. Its stream traits are tokio's, also in a component.
+net = ["dep:tokio"]
 # `SerialPort`: a driver without one does not build the library of the ports.
 serial = ["dep:tokio-serial", "dep:tokio", "dep:wyrm-link-api"]
 # Pseudo-terminals in place of devices: for the dev-dependencies of a link, never for a product.

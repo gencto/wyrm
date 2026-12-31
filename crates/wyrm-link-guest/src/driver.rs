@@ -9,22 +9,25 @@ pub use crate::bindings::driver as bindings;
 /// Exports `$driver` (a type that implements `wyrm_driver_api::Driver`) as the component's world
 /// `wyrm:driver/framework-driver`.
 ///
-/// `export_driver!($driver, udp)` for a driver that has sockets of `wyrm-link-io`: only then does
-/// the component import `wyrm:io/udp`. `export_driver!($driver, serial)` is the same for one with a
-/// serial port (`wyrm:io/serial`): its package asks for it with `serial = 1`.
+/// After it comes what the driver opens through `wyrm-link-io`, in any order: `tcp`, `udp`, `serial`
+/// (`export_driver!($driver, tcp, serial)`). The component imports the interface of each word and of
+/// no other one. The package of a driver with `serial` asks for it with `serial = 1`.
 ///
 /// Use it once, in the driver crate built as a `cdylib` for `wasm32-unknown-unknown`. The driver's
 /// transport and plans live in a thread-local cell: an instance runs one call at a time.
 #[macro_export]
 macro_rules! export_driver {
-    ($driver:ty) => {
-        $crate::export_driver!(@world $driver, ());
+    ($driver:ty $(, $io:ident)* $(,)?) => {
+        $crate::export_driver!(@world $driver, { $($crate::export_driver!(@install $io);)* });
     };
-    ($driver:ty, udp) => {
-        $crate::export_driver!(@world $driver, $crate::driver::install_udp());
+    (@install tcp) => {
+        $crate::driver::install_tcp()
     };
-    ($driver:ty, serial) => {
-        $crate::export_driver!(@world $driver, $crate::driver::install_serial());
+    (@install udp) => {
+        $crate::driver::install_udp()
+    };
+    (@install serial) => {
+        $crate::driver::install_serial()
     };
     (@world $driver:ty, $io:expr) => {
         const _: () = {
@@ -101,16 +104,16 @@ macro_rules! export_driver {
 #[cfg(target_family = "wasm")]
 pub use guest::*;
 #[cfg(target_family = "wasm")]
-pub use system::{install_serial, install_udp};
+pub use system::{install_serial, install_tcp, install_udp};
 
 #[cfg(target_family = "wasm")]
 mod system {
-    use super::bindings::wyrm::io::{clock, log, poll, random, serial, udp};
+    use super::bindings::wyrm::io::{clock, log, poll, random, serial, tcp, udp};
     use std::io::{Error, ErrorKind, Result};
     use std::net::{IpAddr, SocketAddr};
     use wyrm_core::Status;
     use wyrm_link_api::AppError;
-    use wyrm_link_io::{Datagrams, Flags, Flow, Parity, Ports, SerialSettings, System};
+    use wyrm_link_io::{Datagrams, Flags, Flow, Parity, Ports, SerialSettings, Streams, System};
 
     struct Wit;
 
@@ -196,6 +199,30 @@ mod system {
     /// The sockets of `wyrm-link-io` stand on `wyrm:io/udp` (`export_driver!(…, udp)`).
     pub fn install_udp() {
         wyrm_link_io::install_udp(&Wit);
+    }
+
+    impl Streams for Wit {
+        fn connect(&self, host: &str, port: u16, timeout_ms: u32) -> Result<u32> {
+            tcp::connect(host, port, timeout_ms).map_err(|e| error(&e))
+        }
+        fn send(&self, conn: u32, data: &[u8], timeout_ms: u32) -> Result<()> {
+            tcp::send(conn, data, timeout_ms).map_err(|e| error(&e))
+        }
+        fn recv(&self, conn: u32, max: u32) -> Result<Option<Vec<u8>>> {
+            match tcp::recv(conn, max, 0).map_err(|e| error(&e)) {
+                Ok(b) => Ok(Some(b)),
+                Err(e) if e.kind() == ErrorKind::TimedOut => Ok(None),
+                Err(e) => Err(e),
+            }
+        }
+        fn close(&self, conn: u32) {
+            tcp::close(conn);
+        }
+    }
+
+    /// The connections of `wyrm-link-io` stand on `wyrm:io/tcp` (`export_driver!(…, tcp)`).
+    pub fn install_tcp() {
+        wyrm_link_io::install_tcp(&Wit);
     }
 
     fn settings(s: &SerialSettings) -> serial::Settings {

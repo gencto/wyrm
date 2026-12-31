@@ -555,13 +555,22 @@ fn wasm_world(
 }
 
 /// Said at the install, not refused: a person may add the entry to the link's `net` (ADR 0086).
-fn udp_note(path: &Path, caps: &Capabilities) -> Option<String> {
+fn net_note(path: &Path, caps: &Capabilities) -> Option<String> {
     let imports = std::fs::read(path)
         .ok()
         .and_then(|b| wyrm_wasm_host::component_imports(&b).ok())?;
-    let asked = wyrm_wasm_host::NetPolicy::parse(&caps.net.join(",")).is_ok_and(|p| p.has_udp());
-    (imports.contains(&Import::IoUdp) && !asked)
-        .then(|| "it can use UDP, and its net list has no udp: entry".to_owned())
+    let asked = wyrm_wasm_host::NetPolicy::parse(&caps.net.join(",")).ok();
+    let no = |of: Import, has: fn(&wyrm_wasm_host::NetPolicy) -> bool| {
+        imports.contains(&of) && !asked.as_ref().is_some_and(has)
+    };
+    let notes = [
+        no(Import::IoTcp, wyrm_wasm_host::NetPolicy::has_tcp)
+            .then_some("it can use TCP, and its net list has no TCP entry"),
+        no(Import::IoUdp, wyrm_wasm_host::NetPolicy::has_udp)
+            .then_some("it can use UDP, and its net list has no udp: entry"),
+    ];
+    let notes: Vec<_> = notes.into_iter().flatten().collect();
+    (!notes.is_empty()).then(|| notes.join("; "))
 }
 
 /// The manifest of the installed package in `dir`; `None` when it cannot be read.
@@ -741,7 +750,7 @@ pub fn unpack(zip: &[u8], root: &Path, source: &str, now: u64) -> Result<Unpacke
     }
     if kind == PackageKind::Wasm {
         (out.app, out.framework) = wasm_world(&m, &entry_path, &entry)?;
-        out.note = out.app.as_ref().and_then(|c| udp_note(&entry_path, c));
+        out.note = out.app.as_ref().and_then(|c| net_note(&entry_path, c));
     } else if let Some(caps) = &m.capabilities {
         check_net(caps)?;
         out.app = Some(caps.clone());
@@ -1071,7 +1080,7 @@ mod tests {
         let e = refused(&driver(&[]), r#", "capabilities": { "store_mb": 4 }"#);
         assert!(e.to_string().contains("no store"), "{e}");
         for i in [
-            "wyrm:io/tcp@0.1.0",
+            "wyrm:io/tls@0.1.0",
             "wyrm:io/serial@0.1.0",
             "wasi:cli/run@0.2.0",
         ] {

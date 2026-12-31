@@ -1,15 +1,18 @@
-//! What a driver uses in place of tokio (ADR 0086): the clock, timers, tasks,
-//! datagrams, a serial port (feature `serial`) and random bytes. Natively each name is tokio's own (random bytes: the OS source). In a WebAssembly component they stand on a small executor over the waits
-//! of the host (`wyrm:io/poll`), so one source of a driver builds in both forms.
+//! What a driver uses in place of tokio (ADR 0086): the clock, timers, tasks, datagrams, a TCP
+//! connection (feature `net`), a serial port (feature `serial`) and random bytes. Natively each
+//! name is tokio's own (random bytes: the OS source). In a WebAssembly component they stand on a
+//! small executor over the waits of the host (`wyrm:io/poll`), so one source of a driver builds in both forms.
 //!
 //! `tokio::sync`, `tokio::select!` and `tokio::join!` need no reactor and work in both forms as
-//! they are. There is no TCP here yet: the host gives a driver component none, so a driver that
-//! names a `TcpStream` does not compile for it.
+//! they are. `tokio::io` too (its traits, `split`). There is no TCP listener: a component does not
+//! serve.
 
 #![forbid(unsafe_code)]
 
 #[cfg(not(target_family = "wasm"))]
 mod native {
+    #[cfg(feature = "net")]
+    pub use tokio::net::TcpStream;
     pub use tokio::net::{lookup_host, UdpSocket};
     pub use tokio::task::{JoinError, JoinHandle};
     pub use tokio::time::error::Elapsed;
@@ -48,9 +51,13 @@ pub mod guest;
 pub mod guest_net;
 #[cfg(all(feature = "serial", any(target_family = "wasm", test)))]
 pub mod guest_serial;
+#[cfg(all(feature = "net", any(target_family = "wasm", test)))]
+pub mod guest_tcp;
 #[cfg(target_family = "wasm")]
 pub use guest::*;
 #[cfg(target_family = "wasm")]
 pub use guest_net::*;
 #[cfg(all(feature = "serial", target_family = "wasm"))]
 pub use guest_serial::*;
+#[cfg(all(feature = "net", target_family = "wasm"))]
+pub use guest_tcp::*;

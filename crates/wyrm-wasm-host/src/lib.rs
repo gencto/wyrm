@@ -239,7 +239,7 @@ impl Limits {
 pub enum Error {
     #[error("invalid component: {0}")]
     Invalid(String),
-    #[error("import {0} denied: only wyrm:link/tcp for link drivers, wyrm:app/host and wyrm:io/clock, udp and serial for apps, wyrm:io/clock, random, log and poll for framework drivers")]
+    #[error("import {0} denied: only wyrm:link/tcp for link drivers, wyrm:app/host and wyrm:io/clock, udp and serial for apps, wyrm:io/clock, random, log, poll, tcp, udp and serial for framework drivers")]
     Denied(String),
     #[error("fuel limit of {0} exhausted")]
     Fuel(u64),

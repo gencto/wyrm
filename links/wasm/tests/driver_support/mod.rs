@@ -73,8 +73,8 @@ fn build(features: &str) -> Vec<u8> {
         .expect("componentize")
 }
 
-/// The components `testdev`, `tcp`, `udp`, `wild` and `slow` are in the store of this process. `false` (and a
-/// SKIP line) without the wasm32 target.
+/// The components of the list below are in the store of this process, and `other`, which needs an
+/// interface that the host does not have. `false` (and a SKIP line) without the wasm32 target.
 pub fn built(test: &str) -> bool {
     static BUILT: OnceLock<bool> = OnceLock::new();
     let ok = *BUILT.get_or_init(|| {
@@ -86,6 +86,7 @@ pub fn built(test: &str) -> bool {
         for (name, features) in [
             ("testdev", ""),
             ("tcp", "tcp"),
+            ("both", "both"),
             ("udp", "udp"),
             ("later", "later"),
             ("kind", "kind"),
@@ -97,6 +98,15 @@ pub fn built(test: &str) -> bool {
         ] {
             std::fs::write(root.join(format!("{name}.wasm")), build(features)).unwrap();
         }
+        let mut other = std::fs::read(root.join("tcp.wasm")).unwrap();
+        let (had, now) = (b"wyrm:io/tcp@0.1.0", b"wyrm:io/raw@0.1.0");
+        let at: Vec<usize> = (0..other.len() - had.len())
+            .filter(|i| other[*i..].starts_with(had))
+            .collect();
+        for i in at {
+            other[i..i + had.len()].copy_from_slice(now);
+        }
+        std::fs::write(root.join("other.wasm"), other).unwrap();
         wyrm_link_wasm::set_component_root(root);
         true
     });

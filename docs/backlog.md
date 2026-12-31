@@ -2666,3 +2666,28 @@ The design, in one change:
   no way to send a `null` yet: a "clear" control per optional field of an
   `edit` comes with this change.
 - **Docs:** the rule in `docs/links.md` (every `edit`) and `docs/alarm.md`.
+
+## 17. Receive loops that drop a message and read again (2026-12-31)
+
+Found in `links/enip` while it got its component form (ADR 0086 step 5):
+a loop that drops a reply which is not the awaited one and reads again
+did not end while the peer kept sending. `timeout_at` polls its future
+first, so while reads are ready at once nothing ensures that the timer is
+looked at. In a component it is never looked at; under tokio it is a
+matter of when the runtime yields. In `enip` the process form held the
+request for ever and the component was cut by the host; in `bacnet` the
+component did not end a request under a flood of I-Ams; in `s7` (late
+replies, empty COTP fragments) only the component failed, and the
+process form ended its requests by tokio's timing, not by the driver.
+
+- **Rule:** a driver that loops over reads checks its own deadline on
+  each turn; `timeout_at` around the read is not enough
+  (`crates/wyrm-link-io/CLAUDE.md`).
+- **Done:** `enip`, `bacnet` and `s7` had the shape and are fixed in step
+  5, each with a peer that never stops sending in both forms; `modbus`
+  has no such loop.
+- **Open:** the other protocol links were not read for it: `opcua`,
+  `snmp`, `knx`, `dnp3`, `iec104`, `dlms`, `mbus`, `wmbus`, `can`,
+  `lorawan`, `mqtt`, `mikrotik`. For each: find the loops that drop and
+  read again, add a simulator that never stops sending and a test that the
+  request ends as a timeout.

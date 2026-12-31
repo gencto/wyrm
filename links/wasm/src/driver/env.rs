@@ -267,7 +267,7 @@ fn check_reach(tier: Tier, p: &wire::ParamDef, all: &[wire::ParamDef]) -> Result
     };
     let bad = |why: &str| Err(refuse(format!("param {:?}: reach: {why}", p.name)));
     let Some(over) = Transport::from_name(&r.over) else {
-        return bad("only udp and serial");
+        return bad("only tcp, udp and serial");
     };
     if tier != Tier::Conn {
         return bad("only on a connection");
@@ -296,13 +296,17 @@ fn check_reach(tier: Tier, p: &wire::ParamDef, all: &[wire::ParamDef]) -> Result
 
 /// A mark that [`check_reach`] let pass.
 fn reach(names: &Names, r: wire::ReachDef) -> Result<Reach> {
-    Ok(match Transport::from_name(&r.over) {
-        Some(Transport::Udp) => Reach::Udp(match (r.param, r.default_port) {
+    let port = |r: wire::ReachDef| {
+        Ok::<_, LinkError>(match (r.param, r.default_port) {
             (Some(p), _) => ReachPort::Param(names.text(&p)?),
             (None, p) => ReachPort::Default(p.unwrap_or(0)),
-        }),
+        })
+    };
+    Ok(match Transport::from_name(&r.over) {
+        Some(Transport::Tcp) => Reach::Tcp(port(r)?),
+        Some(Transport::Udp) => Reach::Udp(port(r)?),
         Some(Transport::Serial) => Reach::Serial,
-        None => return Err(refuse("reach: only udp and serial")),
+        None => return Err(refuse("reach: only tcp, udp and serial")),
     })
 }
 
@@ -1212,10 +1216,16 @@ mod tests {
         };
         with(vec![host(mark(Some("port"), None)), port()]).unwrap();
         with(vec![host(mark(None, Some(161)))]).unwrap();
-        let tcp = wire::ReachDef {
-            over: "tcp".into(),
+        let over = |over: &str| wire::ReachDef {
+            over: over.into(),
             ..mark(None, Some(1))
         };
+        with(vec![host(over("tcp"))]).unwrap();
+        with(vec![host(wire::ReachDef {
+            over: "tcp".into(),
+            ..mark(None, None)
+        })])
+        .unwrap_err();
         let secret = wire::ParamDef {
             secret: true,
             ..host(mark(None, Some(1)))
@@ -1225,7 +1235,7 @@ mod tests {
             vec![host(mark(Some("port"), None)), text("port", None)],
             vec![host(mark(Some("port"), Some(1))), port()],
             vec![host(mark(None, None))],
-            vec![host(tcp)],
+            vec![host(over("tls"))],
             vec![secret],
         ] {
             assert!(with(bad.clone()).is_err(), "{bad:?}");
