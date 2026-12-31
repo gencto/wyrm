@@ -312,6 +312,9 @@ mod tests {
         for driver in ["mbus", "pkg:mbus", "pkg:mbus-wasm"] {
             assert_eq!(forms_of(driver), ["mbus", "mbus-wasm"], "{driver}");
         }
+        for driver in ["bacnet", "pkg:bacnet", "pkg:bacnet-wasm"] {
+            assert_eq!(forms_of(driver), ["bacnet", "bacnet-wasm"], "{driver}");
+        }
         // one form, and none
         for driver in ["modbus", "pkg:modbus", "pkg:mine", "mine"] {
             assert!(forms_of(driver).is_empty(), "{driver}");

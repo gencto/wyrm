@@ -1,5 +1,7 @@
 //! The `bacnet` driver against its simulator over real UDP on loopback,
-//! through the wire format (`TestHarness`: in-memory Zenoh session).
+//! through the wire format (`TestHarness`: in-memory Zenoh session). Every test runs with the
+//! driver compiled in and with the driver as a WebAssembly component (ADR 0086), from one body.
+//! The component is built here; its tests skip when the target wasm32-unknown-unknown is missing.
 
 #![allow(
     clippy::unwrap_used,
@@ -18,9 +20,129 @@ use wyrm_link_bacnet::codec::{service, AppValue, NetAddr, ObjectId};
 use wyrm_link_bacnet::sim::{self, objects};
 use wyrm_link_bacnet::Bacnet;
 use wyrm_link_sdk::driver::Tree;
-use wyrm_link_sdk::TestHarness;
+use wyrm_link_sdk::{Link, TestHarness};
+use wyrm_link_wasm::driver::DriverConfig;
+use wyrm_link_wasm::DriverLink;
+use wyrm_wasm_host::NetPolicy;
 
-type H = TestHarness<Bacnet>;
+#[path = "component/mod.rs"]
+mod component;
+
+/// The driver in one of its forms.
+trait Form {
+    type L: Link;
+    /// The params of a link with this tree, whose list `net` is `net` (a component has no other
+    /// way out, the driver compiled in has no such list).
+    fn config(tree: Tree, net: &str) -> <Self::L as Link>::Config;
+}
+
+type H<F> = TestHarness<<F as Form>::L>;
+
+/// The driver compiled in.
+struct Native;
+
+impl Form for Native {
+    type L = Bacnet;
+    fn config(tree: Tree, _net: &str) -> Tree {
+        tree
+    }
+}
+
+/// The driver as a component.
+struct Component;
+
+impl Form for Component {
+    type L = DriverLink;
+    fn config(tree: Tree, net: &str) -> DriverConfig {
+        DriverConfig {
+            component: component::package().expect("the component").into(),
+            memory_mb: 16,
+            call_ms: 2000,
+            net: NetPolicy::parse(net).expect("net"),
+            serial: Default::default(),
+            opener: Default::default(),
+            tree,
+        }
+    }
+}
+
+/// Each test in both forms.
+macro_rules! both_forms {
+    ($($test:ident,)*) => {
+        mod native {
+            $(#[tokio::test(flavor = "multi_thread")]
+            async fn $test() {
+                super::$test::<super::Native>().await;
+            })*
+        }
+        mod wasm {
+            $(#[tokio::test(flavor = "multi_thread")]
+            async fn $test() {
+                if super::component::package().is_none() {
+                    eprintln!(
+                        "SKIP {}: target wasm32-unknown-unknown is not installed \
+                         (rustup target add wasm32-unknown-unknown)",
+                        stringify!($test)
+                    );
+                    return;
+                }
+                super::$test::<super::Component>().await;
+            })*
+        }
+    };
+}
+
+both_forms! {
+    data_types_in_one_rpm_per_cycle,
+    writes_with_priority_read_back_and_relinquish,
+    every_data_type_reads_writes_and_reads_back,
+    point_errors_are_isolated,
+    rpm_not_supported_falls_back_to_read_property,
+    batches_fit_the_max_apdu,
+    a_split_of_one_group_does_not_cap_the_others,
+    silent_device_goes_stale_then_bad,
+    max_apdu_who_is_ends_at_the_answer,
+    a_batch_without_an_answer_goes_stale_alone,
+    port_in_use_fails_the_connection_then_reconnects,
+    late_reply_counted_and_values_kept_apart,
+    who_is_finds_devices_and_resolves_addresses,
+    list_objects_whole_and_index_by_index,
+    read_property_action_and_error_texts,
+    foreign_device_through_a_bbmd,
+    routed_device_behind_a_router,
+    params_bounds_forms_and_no_secrets,
+    a_forged_forwarded_i_am_is_dropped,
+    two_answers_for_one_device_are_refused,
+    a_binding_is_confirmed_before_use,
+    an_unsolicited_i_am_does_not_move_a_binding,
+}
+
+/// The entries of `net` that the link of `tree` needs: every address in it (loopback needs an
+/// entry beside a typed address), and its local port when that is a fixed one.
+fn net(tree: &Tree) -> String {
+    fn walk(v: &Value, net: &mut Vec<String>) {
+        let Value::Map(m) = v else { return };
+        for (k, v) in m {
+            match (k.as_str(), v) {
+                ("address" | "broadcast" | "bbmd", Value::Str(a)) if !a.is_empty() => {
+                    net.push(format!("udp:{a}"));
+                }
+                ("bind_port", Value::UInt(p)) if *p > 0 => net.push(format!("udp:bind:{p}")),
+                _ => walk(v, net),
+            }
+        }
+    }
+    let mut net = Vec::new();
+    walk(&tree.0, &mut net);
+    net.sort();
+    net.dedup();
+    net.join(",")
+}
+
+async fn start<F: Form>(tree: Tree) -> H<F> {
+    let net = net(&tree);
+    H::<F>::start(F::config(tree, &net)).await
+}
 
 const DEV: u32 = 1234;
 
@@ -76,7 +198,7 @@ fn tree(sim: SocketAddr, conn: &[(&str, Value)], dev: &[(&str, Value)], points: 
 }
 
 /// The `status` enum leaf as a state name.
-fn state(h: &H, base: &str) -> Option<String> {
+fn state<L: Link>(h: &TestHarness<L>, base: &str) -> Option<String> {
     match h.ctx().last(&format!("{base}/status"))?.v {
         Value::UInt(i) => wyrm_link_sdk::driver::NodeState::NAMES
             .get(i as usize)
@@ -94,11 +216,11 @@ async fn wait(what: &str, mut f: impl FnMut() -> bool) {
     }
 }
 
-fn val(h: &H, p: &str) -> Option<Value> {
+fn val<L: Link>(h: &TestHarness<L>, p: &str) -> Option<Value> {
     h.ctx().last(&format!("c1/d1/{p}")).map(|s| s.v)
 }
 
-fn qual(h: &H, p: &str) -> Option<Quality> {
+fn qual<L: Link>(h: &TestHarness<L>, p: &str) -> Option<Quality> {
     h.ctx().last(&format!("c1/d1/{p}")).map(|s| s.q)
 }
 
@@ -110,8 +232,8 @@ fn status(a: &wyrm_core::Attachment) -> Option<Status> {
 }
 
 /// Invoke `action` on `path` with a token of `perm`: status, value, error.
-async fn act(
-    h: &H,
+async fn act<L: Link>(
+    h: &TestHarness<L>,
     path: &str,
     action: &str,
     args: Value,
@@ -131,8 +253,7 @@ fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn data_types_in_one_rpm_per_cycle() {
+async fn data_types_in_one_rpm_per_cycle<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     dev.lock()
         .unwrap()
@@ -175,7 +296,7 @@ async fn data_types_in_one_rpm_per_cycle() {
             ),
         ),
     ]);
-    let h = H::start(tree(addr, &[], &[], points)).await;
+    let h = start::<F>(tree(addr, &[], &[], points)).await;
     wait("all values", || {
         [
             "temp", "sp", "fan", "mode", "count", "energy", "flags", "units", "rel", "name",
@@ -232,8 +353,7 @@ async fn data_types_in_one_rpm_per_cycle() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn writes_with_priority_read_back_and_relinquish() {
+async fn writes_with_priority_read_back_and_relinquish<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     let w = |p: u64| {
         vec![
@@ -273,7 +393,7 @@ async fn writes_with_priority_read_back_and_relinquish() {
             ),
         ),
     ]);
-    let h = H::start(tree(addr, &[], &[], points)).await;
+    let h = start::<F>(tree(addr, &[], &[], points)).await;
     wait("polled", || {
         ["sp", "cmd", "mode", "count", "temp", "rel"]
             .iter()
@@ -390,8 +510,7 @@ async fn writes_with_priority_read_back_and_relinquish() {
 /// Every application tag through the simulator: an explicit `dtype` of
 /// each, read, written (where the tag can be) and read back by the
 /// framework.
-#[tokio::test(flavor = "multi_thread")]
-async fn every_data_type_reads_writes_and_reads_back() {
+async fn every_data_type_reads_writes_and_reads_back<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     let w = |dtype: &str| {
         vec![
@@ -427,7 +546,7 @@ async fn every_data_type_reads_writes_and_reads_back() {
             ),
         ),
     ]);
-    let h = H::start(tree(addr, &[], &[], points)).await;
+    let h = start::<F>(tree(addr, &[], &[], points)).await;
     let all = [
         "real", "double", "unsigned", "signed", "enum", "bool", "text", "cal", "bits",
     ];
@@ -483,8 +602,7 @@ async fn every_data_type_reads_writes_and_reads_back() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn point_errors_are_isolated() {
+async fn point_errors_are_isolated<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     let points = map(&[
         ("ok", pt("analog_input", 1, &[])),
@@ -494,7 +612,7 @@ async fn point_errors_are_isolated() {
             pt("binary_input", 1, &[("property", "cov_increment".into())]),
         ),
     ]);
-    let h = H::start(tree(addr, &[], &[], points)).await;
+    let h = start::<F>(tree(addr, &[], &[], points)).await;
     wait("ok good, others bad", || {
         qual(&h, "ok") == Some(Quality::Good)
             && qual(&h, "ghost") == Some(Quality::Bad)
@@ -527,15 +645,14 @@ async fn point_errors_are_isolated() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn rpm_not_supported_falls_back_to_read_property() {
+async fn rpm_not_supported_falls_back_to_read_property<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     dev.lock().unwrap().rpm_unsupported = true;
     let points = map(&[
         ("temp", pt("analog_input", 1, &[])),
         ("fan", pt("binary_input", 1, &[])),
     ]);
-    let h = H::start(tree(addr, &[], &[("ping_s", Value::Float(0.0))], points)).await;
+    let h = start::<F>(tree(addr, &[], &[("ping_s", Value::Float(0.0))], points)).await;
     wait("values", || {
         val(&h, "temp") == Some(Value::Float(21.5)) && val(&h, "fan") == Some(Value::Bool(true))
     })
@@ -556,7 +673,7 @@ async fn rpm_not_supported_falls_back_to_read_property() {
     }
     // a device with use_rpm off never gets an RPM
     let (addr2, dev2, _t2) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
-    let h2 = H::start(tree(
+    let h2 = start::<F>(tree(
         addr2,
         &[],
         &[("use_rpm", Value::Bool(false))],
@@ -577,8 +694,7 @@ async fn rpm_not_supported_falls_back_to_read_property() {
 
 /// The device's max APDU from I-Am (128) sizes the batches; a device that
 /// claims more than it takes is split on its aborts and remembered.
-#[tokio::test(flavor = "multi_thread")]
-async fn batches_fit_the_max_apdu() {
+async fn batches_fit_the_max_apdu<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     {
         let mut s = dev.lock().unwrap();
@@ -590,7 +706,7 @@ async fn batches_fit_the_max_apdu() {
         .map(|i| (format!("ai{i}"), pt("analog_input", i, &no_flags)))
         .collect();
     let points = Value::Map(pts.into_iter().collect());
-    let h = H::start(tree(addr, &[], &[], points.clone())).await;
+    let h = start::<F>(tree(addr, &[], &[], points.clone())).await;
     wait("all 40", || {
         (100..140).all(|i| val(&h, &format!("ai{i}")) == Some(Value::Float(i as f64)))
     })
@@ -610,7 +726,7 @@ async fn batches_fit_the_max_apdu() {
         s.max_apdu = 206;
         s.add_analog_inputs(40);
     }
-    let h = H::start(tree(addr, &[], &[("max_apdu", Value::UInt(1476))], points)).await;
+    let h = start::<F>(tree(addr, &[], &[("max_apdu", Value::UInt(1476))], points)).await;
     wait("all 40 again", || {
         (100..140).all(|i| val(&h, &format!("ai{i}")) == Some(Value::Float(i as f64)))
     })
@@ -635,8 +751,7 @@ async fn batches_fit_the_max_apdu() {
 /// A poll group of long strings that aborts and splits does not lower the
 /// properties per request of the device's other groups (the learned cap
 /// is per plan).
-#[tokio::test(flavor = "multi_thread")]
-async fn a_split_of_one_group_does_not_cap_the_others() {
+async fn a_split_of_one_group_does_not_cap_the_others<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     {
         let mut s = dev.lock().unwrap();
@@ -673,7 +788,7 @@ async fn a_split_of_one_group_does_not_cap_the_others() {
         );
         (format!("name{i}"), p)
     }));
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[],
         &[("ping_s", Value::Float(0.0))],
@@ -701,10 +816,9 @@ async fn a_split_of_one_group_does_not_cap_the_others() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn silent_device_goes_stale_then_bad() {
+async fn silent_device_goes_stale_then_bad<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[],
         &[],
@@ -748,12 +862,11 @@ async fn silent_device_goes_stale_then_bad() {
 /// A device with an address and `max_apdu = 0` learns its max APDU from a
 /// unicast Who-Is: its I-Am ends the wait, not the whole APDU timeout (a
 /// port with many devices would wait one timeout per device per open).
-#[tokio::test(flavor = "multi_thread")]
-async fn max_apdu_who_is_ends_at_the_answer() {
+async fn max_apdu_who_is_ends_at_the_answer<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     dev.lock().unwrap().max_apdu = 206;
     let started = tokio::time::Instant::now();
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[("apdu_timeout_ms", Value::UInt(6000))],
         &[],
@@ -771,8 +884,7 @@ async fn max_apdu_who_is_ends_at_the_answer() {
 /// of the request without an answer take the ladder alone (framework,
 /// `DriverError::Device` per point), the others stay good and the device
 /// connected.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_batch_without_an_answer_goes_stale_alone() {
+async fn a_batch_without_an_answer_goes_stale_alone<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     {
         let mut s = dev.lock().unwrap();
@@ -783,7 +895,7 @@ async fn a_batch_without_an_answer_goes_stale_alone() {
     let pts: Vec<(String, Value)> = (100..116)
         .map(|i| (format!("ai{i}"), pt("analog_input", i, &no_flags)))
         .collect();
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[],
         &[("ping_s", Value::Float(0.0))],
@@ -812,12 +924,11 @@ async fn a_batch_without_an_answer_goes_stale_alone() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn port_in_use_fails_the_connection_then_reconnects() {
+async fn port_in_use_fails_the_connection_then_reconnects<F: Form>() {
     let (addr, _dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     let taken = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let port = taken.local_addr().unwrap().port();
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[("bind_port", Value::UInt(port.into()))],
         &[],
@@ -846,8 +957,7 @@ async fn port_in_use_fails_the_connection_then_reconnects() {
 
 /// A reply that comes after its timeout carries an older invoke id: it is
 /// dropped (and counted), never taken for the next request.
-#[tokio::test(flavor = "multi_thread")]
-async fn late_reply_counted_and_values_kept_apart() {
+async fn late_reply_counted_and_values_kept_apart<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     dev.lock()
         .unwrap()
@@ -857,7 +967,7 @@ async fn late_reply_counted_and_values_kept_apart() {
         ("a", pt("analog_input", 1, &once)),
         ("b", pt("analog_value", 1, &once)),
     ]);
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[],
         &[
@@ -895,11 +1005,10 @@ async fn late_reply_counted_and_values_kept_apart() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn who_is_finds_devices_and_resolves_addresses() {
+async fn who_is_finds_devices_and_resolves_addresses<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     // no address: found by Who-Is (the "broadcast" goes to the simulator)
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[],
         &[("address", "".into())],
@@ -958,7 +1067,7 @@ async fn who_is_finds_devices_and_resolves_addresses() {
     let (st, _, _) = act(&h, "c1", "who_is", map(&[]), Perm::Read).await;
     assert_ne!(st, Some(Status::Ok));
     // a device that does not exist is not found: device failed, not the port
-    let h2 = H::start(tree(
+    let h2 = start::<F>(tree(
         addr,
         &[],
         &[("address", "".into()), ("instance", Value::UInt(77))],
@@ -974,10 +1083,9 @@ async fn who_is_finds_devices_and_resolves_addresses() {
     h2.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn list_objects_whole_and_index_by_index() {
+async fn list_objects_whole_and_index_by_index<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
-    let h = H::start(tree(addr, &[], &[], map(&[]))).await;
+    let h = start::<F>(tree(addr, &[], &[], map(&[]))).await;
     wait("connected", || {
         state(&h, "c1/d1").as_deref() == Some("connected")
     })
@@ -1008,7 +1116,7 @@ async fn list_objects_whole_and_index_by_index() {
         s.max_apdu = 480;
         s.add_analog_inputs(150);
     }
-    let h = H::start(tree(addr, &[], &[], map(&[]))).await;
+    let h = start::<F>(tree(addr, &[], &[], map(&[]))).await;
     wait("connected", || {
         state(&h, "c1/d1").as_deref() == Some("connected")
     })
@@ -1035,10 +1143,9 @@ async fn list_objects_whole_and_index_by_index() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn read_property_action_and_error_texts() {
+async fn read_property_action_and_error_texts<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
-    let h = H::start(tree(addr, &[], &[], map(&[]))).await;
+    let h = start::<F>(tree(addr, &[], &[], map(&[]))).await;
     wait("connected", || {
         state(&h, "c1/d1").as_deref() == Some("connected")
     })
@@ -1125,12 +1232,11 @@ async fn read_property_action_and_error_texts() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn foreign_device_through_a_bbmd() {
+async fn foreign_device_through_a_bbmd<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     // the simulator is the BBMD too; Who-Is goes there as
     // Distribute-Broadcast-To-Network, the I-Am comes back forwarded
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[
             ("bbmd", Value::Str(addr.to_string())),
@@ -1154,7 +1260,7 @@ async fn foreign_device_through_a_bbmd() {
     // a BBMD that refuses: the connection fails with the reason
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     dev.lock().unwrap().fd_nak = true;
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[("bbmd", Value::Str(addr.to_string()))],
         &[],
@@ -1171,14 +1277,13 @@ async fn foreign_device_through_a_bbmd() {
     h.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn routed_device_behind_a_router() {
+async fn routed_device_behind_a_router<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     dev.lock().unwrap().routed = Some(NetAddr {
         net: 5,
         mac: vec![0x07],
     });
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[],
         &[("network", Value::UInt(5)), ("mac", "07".into())],
@@ -1190,7 +1295,7 @@ async fn routed_device_behind_a_router() {
     })
     .await;
     // the same device without its network is not reached
-    let h2 = H::start(tree(
+    let h2 = start::<F>(tree(
         addr,
         &[],
         &[],
@@ -1220,10 +1325,9 @@ async fn routed_device_behind_a_router() {
     let _ = ObjectId::new(0, 0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn params_bounds_forms_and_no_secrets() {
+async fn params_bounds_forms_and_no_secrets<F: Form>() {
     let (addr, _dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
-    let h = H::start(tree(addr, &[], &[], map(&[]))).await;
+    let h = start::<F>(tree(addr, &[], &[], map(&[]))).await;
     wait("connected", || {
         state(&h, "c1/d1").as_deref() == Some("connected")
     })
@@ -1309,11 +1413,10 @@ async fn params_bounds_forms_and_no_secrets() {
 /// BBMD is believed. Without a BBMD the forged I-Am (claiming another
 /// address for the device) is dropped, and the device binds to the
 /// address that answered.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_forged_forwarded_i_am_is_dropped() {
+async fn a_forged_forwarded_i_am_is_dropped<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     dev.lock().unwrap().spoof_i_am = Some("127.0.0.1:9".parse().unwrap());
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[],
         &[("address", "".into())],
@@ -1344,11 +1447,10 @@ async fn a_forged_forwarded_i_am_is_dropped() {
 /// Security: two addresses answering Who-Is for one device (here the
 /// BBMD forwards a second answer) is not a binding: the device fails and
 /// asks for its address.
-#[tokio::test(flavor = "multi_thread")]
-async fn two_answers_for_one_device_are_refused() {
+async fn two_answers_for_one_device_are_refused<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     dev.lock().unwrap().spoof_i_am = Some("127.0.0.1:9".parse().unwrap());
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[("bbmd", Value::Str(addr.to_string()))],
         &[("address", "".into())],
@@ -1368,11 +1470,10 @@ async fn two_answers_for_one_device_are_refused() {
 
 /// Security: a new binding must answer a read of its own device
 /// identifier; one that does not is not used.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_binding_is_confirmed_before_use() {
+async fn a_binding_is_confirmed_before_use<F: Form>() {
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     dev.lock().unwrap().bad_identity = true;
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[],
         &[("address", "".into())],
@@ -1396,15 +1497,14 @@ async fn a_binding_is_confirmed_before_use() {
 
 /// Security: an unsolicited I-Am (no Who-Is pending) does not move a
 /// device's binding: writes keep going to the device.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_unsolicited_i_am_does_not_move_a_binding() {
+async fn an_unsolicited_i_am_does_not_move_a_binding<F: Form>() {
     use wyrm_link_bacnet::codec::{self, IAm};
     let (addr, dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
     let port = {
         let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         s.local_addr().unwrap().port()
     };
-    let h = H::start(tree(
+    let h = start::<F>(tree(
         addr,
         &[("bind_port", Value::UInt(port.into()))],
         &[("address", "".into())],
@@ -1442,5 +1542,104 @@ async fn an_unsolicited_i_am_does_not_move_a_binding() {
     let mut buf = [0u8; 1500];
     let got = tokio::time::timeout(Duration::from_millis(300), evil.recv_from(&mut buf)).await;
     assert!(got.is_err(), "the impersonator got a request");
+    h.stop().await;
+}
+
+fn error<L: Link>(h: &TestHarness<L>, base: &str) -> Option<String> {
+    match h.ctx().last(&format!("{base}/error"))?.v {
+        Value::Str(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// Who-Is to a broadcast address, as on a real subnet. Only the loopback of Linux has one.
+#[cfg(target_os = "linux")]
+async fn who_is_to_a_broadcast_address<F: Form>() {
+    let (at, dev, _task) = sim::spawn("0.0.0.0:0", DEV).await.unwrap();
+    let port = at.port();
+    let cast = format!("127.255.255.255:{port}");
+    let t = tree(
+        at,
+        &[("broadcast", cast.as_str().into())],
+        &[("address", "".into())],
+        map(&[("temp", pt("analog_input", 1, &[]))]),
+    );
+    let net = format!("udp:{cast},udp:127.0.0.1:{port},udp:broadcast:{port}");
+    let h = H::<F>::start(F::config(t, &net)).await;
+    wait("value", || val(&h, "temp") == Some(Value::Float(21.5))).await;
+    assert!(dev.lock().unwrap().who_is >= 1);
+    h.stop().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn who_is_to_a_broadcast_address_native() {
+    who_is_to_a_broadcast_address::<Native>().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn who_is_to_a_broadcast_address_wasm() {
+    if component::package().is_some() {
+        who_is_to_a_broadcast_address::<Component>().await;
+    }
+}
+
+/// The component sends to the addresses of its `net` list only: a device elsewhere fails alone
+/// and says which entry lacks; without an entry for broadcasts the port opens and serves its
+/// devices, and Who-Is to everybody is refused by the host.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_component_keeps_to_its_net_list() {
+    if component::package().is_none() {
+        return;
+    }
+    let (addr, _dev, _task) = sim::spawn("127.0.0.1:0", DEV).await.unwrap();
+    let (other, closed, _task) = sim::spawn("127.0.0.1:0", DEV + 1).await.unwrap();
+    let point = || map(&[("temp", pt("analog_input", 1, &[]))]);
+    let mut t = tree(
+        addr,
+        &[("broadcast", "255.255.255.255:47808".into())],
+        &[],
+        point(),
+    );
+    let Value::Map(top) = &mut t.0 else { panic!() };
+    let Some(Value::Map(conns)) = top.get_mut("connections") else {
+        panic!()
+    };
+    let Some(Value::Map(c1)) = conns.get_mut("c1") else {
+        panic!()
+    };
+    let Some(Value::Map(devices)) = c1.get_mut("devices") else {
+        panic!()
+    };
+    devices.insert(
+        "d2".into(),
+        map(&[
+            ("instance", Value::UInt((DEV + 1).into())),
+            ("address", Value::Str(other.to_string())),
+            ("points", point()),
+        ]),
+    );
+    let config = Component::config(t, &format!("udp:{addr}"));
+    let h = H::<Component>::start(config).await;
+    wait("the device of the list", || {
+        qual(&h, "temp") == Some(Quality::Good)
+    })
+    .await;
+    let lacks = format!("udp:{other} is not in the link's net list");
+    wait("the other device", || {
+        error(&h, "c1/d2").is_some_and(|e| e.contains(&lacks))
+    })
+    .await;
+    assert_eq!(state(&h, "c1").as_deref(), Some("connected"));
+    let args = map(&[("wait_ms", Value::UInt(200))]);
+    let (st, _, msg) = act(&h, "c1", "who_is", args, Perm::Config).await;
+    assert_ne!(st, Some(Status::Ok));
+    assert!(msg.contains("udp:255.255.255.255:47808 is not in"), "{msg}");
+    let seen = {
+        let s = closed.lock().unwrap();
+        (s.who_is, s.count(service::READ_PROPERTY))
+    };
+    assert_eq!(seen, (0, 0));
     h.stop().await;
 }

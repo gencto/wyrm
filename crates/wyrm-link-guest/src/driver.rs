@@ -161,12 +161,12 @@ mod system {
     }
 
     impl Datagrams for Wit {
-        fn bind(&self, at: SocketAddr) -> Result<u32> {
+        fn bind(&self, at: SocketAddr, broadcast: bool) -> Result<u32> {
             udp::bind(&udp::Options {
                 port: at.port(),
                 addr: (!at.ip().is_unspecified()).then(|| at.ip().to_string()),
                 ipv6: at.is_ipv6(),
-                broadcast: false,
+                broadcast,
                 reuse: false,
             })
             .map_err(|e| error(&e))
