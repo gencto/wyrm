@@ -1114,6 +1114,60 @@ async fn portable_app_installs_as_wasm() {
     env.stop().await;
 }
 
+/// A link of `wyrmd.json5` whose connection names a component that its driver does not run: the
+/// broker starts, the other links run, and `wyrmd check` says it. An edit or an install of such a
+/// link is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_component_on_another_driver_does_not_stop_the_broker() {
+    let Some(component) = echo_app_component() else {
+        eprintln!("SKIP a_component_on_another_driver_does_not_stop_the_broker: no wasm target");
+        return;
+    };
+    let dir = temp_dir("misfit");
+    let store = wyrm_admin::control::component_store(&dir);
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("echoapp.wasm"), component).unwrap();
+    let links = r#"links: {
+        w: { driver: "wasm", params: { connections: { a: { component: "echoapp" } } } },
+        m: { driver: "mock", params: {} },
+    },"#;
+    let env = Env::start_in(&dir, links).await;
+    link_runs(&env, "m").await;
+    link_runs(&env, "w").await;
+    let c = env.client().await.with_timeout(Duration::from_secs(60));
+    let sys = format!("wy/{SITE}/sys/links");
+    let runs = args_map(&[("component", "echoapp".into())]);
+    let params = args_map(&[("connections", args_map(&[("a", runs)]))]);
+    let new = args_map(&[
+        ("id", "v".into()),
+        ("driver", "wasm".into()),
+        ("params", params),
+    ]);
+    let e = c.invoke_one(&sys, "install", new).await.unwrap_err();
+    let why = "echoapp does not run on driver wasm; make a link on pkg:echoapp";
+    assert!(e.to_string().contains(why), "{e}");
+    env.stop().await;
+
+    let file = dir.join("check.json5");
+    let text = format!(
+        r#"{{ site: "{SITE}", data_dir: "{}", listen: ["tcp/127.0.0.1:0"], {links} }}"#,
+        dir.display()
+    );
+    std::fs::write(&file, text).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_wyrmd"))
+        .arg("--config")
+        .arg(&file)
+        .arg("check")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        said.contains("warning: links.w: ") && said.contains(why),
+        "{said}"
+    );
+}
+
 /// A `wasm` package `name` of the app fixture, world `app`, with `capabilities`.
 fn echo_app_zip(
     name: &str,

@@ -76,16 +76,10 @@ impl Held {
         let router = ctl.busy()?;
         let link = ctl.claim_link(id)?;
         // read after the claim: from here on nothing else changes it
-        let driver = ctl.registry().links.get(id).map(|d| d.driver.clone());
-        let on = driver
-            .as_deref()
-            .and_then(|d| d.strip_prefix(packages::DRIVER_PREFIX));
-        let packages = on
-            .filter(|p| *p != package)
-            .into_iter()
-            .chain([package])
-            .map(|p| ctl.claim_package(p))
-            .collect::<Result<_, _>>()?;
+        let def = ctl.registry().links.get(id).cloned();
+        let mut packages = def.map_or_else(BTreeSet::new, |d| params_reach::packages_of(&d));
+        packages.insert(package.to_owned());
+        let packages = ctl.claim_packages(&packages)?;
         Ok(Self {
             _router: router,
             _link: link,

@@ -30,7 +30,7 @@
 use super::backups::{BackupError, FileError};
 use super::claims::PackageClaim;
 use super::consent::{Accepted, Ask, Asks, Owner, RollbackBy};
-use super::params_reach::Marks;
+use super::params_reach::{net_in_connections, packages_of, Marks};
 use super::restore::RestoreError;
 use super::ComponentError;
 use super::{
@@ -465,10 +465,6 @@ fn update_of(ctl: &Control, p: &PackageDef) -> (String, bool, bool) {
     }
 }
 
-fn package_driver(name: &str) -> String {
-    format!("{}{name}", packages::DRIVER_PREFIX)
-}
-
 /// The restore points an update took: as its result shows them, and by
 /// link (`PreviousDef::points`).
 #[derive(Default)]
@@ -650,12 +646,12 @@ fn register_version(ctl: &Control, def: &PackageDef, new: &PackageDef) -> Result
         .map_err(UpdateError::Registry)
 }
 
+/// The links that run code of the package `name` ([`packages_of`]).
 pub(super) fn links_of(ctl: &Control, name: &str) -> Vec<LinkDef> {
-    let driver = package_driver(name);
     ctl.registry()
         .links
         .values()
-        .filter(|l| l.driver == driver)
+        .filter(|l| packages_of(l).contains(name))
         .cloned()
         .collect()
 }
@@ -739,10 +735,9 @@ pub(super) fn updates_available(ctl: &Control) -> u64 {
     reg.links
         .values()
         .filter(|l| {
-            l.driver
-                .strip_prefix(packages::DRIVER_PREFIX)
-                .and_then(|name| reg.packages.get(name))
-                .is_some_and(|p| update_of(ctl, p).1)
+            let names = packages_of(l);
+            let mut packages = names.iter().filter_map(|name| reg.packages.get(name));
+            packages.any(|p| update_of(ctl, p).1)
         })
         .count() as u64
 }
@@ -1393,6 +1388,7 @@ pub(super) fn missing_rights(
         }
     };
     let net = app
+        .filter(|_| !net_in_connections(&link.driver))
         .map(|c| {
             c.net
                 .iter()
