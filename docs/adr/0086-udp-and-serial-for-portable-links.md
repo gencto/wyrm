@@ -2,7 +2,7 @@
 
 - Status: accepted 2026-12-28; steps 1 to 4 are built ("Step 1 as built", "Step 2 as built",
   "Step 3 as built", "Step 4 as built") and the cache of compiled code ("Compiled-code cache as built"),
-  steps 5 to 8 are not
+  of step 5 what "Step 5 as built" says; steps 6 to 8 are not
 - Asked by: the owner, after ADR 0083 made every link a package
 - Touches: ADR 0004 (driver framework), 0010 and 0012 (WASM host, `net`; 0012 and 0023 left UDP and
   serial out as "another explicit import"), 0023 and 0030 (portable
@@ -1458,6 +1458,47 @@ as decided before; the figures above agree with that.
 wasm32-unknown-unknown`. Stop the broker and run `./mbus_forms --component wyrm_link_mbus.wasm`. It needs no
 adapter. The whole run takes about an hour and a half; `--runs 1` takes a third of it, and `--only <word>` a part of the
 cases (`cpu/`, `cpu-watched/`, `action/`, `start/`, `memory/`).
+
+## Step 5 as built
+
+### TCP for driver components
+
+`wyrm:driver@0.1.0` had `wyrm:io/tcp` from the start, and until now the host refused it. The world, its
+interfaces and the trait `Driver` did not change. No link has the new form by this part alone.
+
+- `crates/wyrm-link-portable/src/io/stream.rs`: which addresses may be dialled (`IoTable::tcp_addresses`), and
+  `DirectStream`, a socket that never blocks, on the thread of the connection.
+- `links/wasm/src/driver/net.rs`: the grants. `#[param(reach = "tcp", port = "port")]` marks an address, or
+  `default_port = 502` for `host[:port]`, as for `udp`.
+- `crates/wyrm-link-io`: `TcpStream` in both forms (feature `net`): tokio's own natively, the same `AsyncRead` and
+  `AsyncWrite` in a component.
+- `export_driver!(MyDriver, tcp)`. The macro takes a list now (`tcp, serial`), and the component imports what it names.
+
+**What a component may dial.** The rules of section 5, as step 3 built them for datagrams:
+
+| Case | Rule |
+|---|---|
+| An address | It stands in a TCP entry of `net`, or a person typed it for this port and it is of no special class. A default and an address of an import are no grant |
+| A name | It is looked up only when a `net` entry or a typed address names it with this port. The host resolves it once, checks each answer, and dials the checked addresses and no other. An answer for a `net` entry must be public, one for a typed name of no special class, or an address entry covers it |
+| The transport | An address opens the one that its param says. `reach = "tcp"` lets no datagram out or in, and the other way round |
+| An action | Its arguments grant nothing |
+
+**Bounds.** Connections count with the sockets and the serial port: four handles for a connection of the link. One
+send or receive has at most 64 KiB, and the host keeps none of it: what nobody reads yet waits in the kernel. The lookup,
+the connect and the send end at the time that the guest gave, at the end of the call, or at most 50 ms after a cut; a
+receive waits with the cut itself. The host closes a connection when the guest does, when the connection of the link
+closes or is opened again, when `open` failed, and after a trap.
+
+**Where it differs from tokio natively, and why:**
+
+| In a component | Why |
+|---|---|
+| A connect, and a write that the peer does not take, hold the instance. A `timeout` around a connect holds; a write ends after 5 s at most | The interface answers when the work is done. A connection has one instance, so nobody else waits. A request of a field protocol fits the buffer of the socket |
+| After a failed write the connection sends no more | The interface does not say how much went out |
+| `shutdown` closes both ways | There is no half-close in the interface. The links of this step close after it |
+| `TCP_NODELAY` is always on | The host sets it: requests are short, and each waits for its answer |
+
+**What breaks.** Nothing that is installed. A component that imports `wyrm:io/tcp` needs a broker of this version.
 
 ## Compiled-code cache as built
 

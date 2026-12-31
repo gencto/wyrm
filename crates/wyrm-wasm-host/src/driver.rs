@@ -22,7 +22,7 @@ use wyrm_core::Status;
 use wyrm_link_api::io::{
     Datagram, Flow, ModemLines, Parity, PortId, Rs485, SerialSettings, SockId, UdpOptions,
 };
-use wyrm_link_api::{AppError, Level};
+use wyrm_link_api::{AppError, ConnId, Level};
 
 mod wake;
 use wake::Wake;
@@ -77,8 +77,27 @@ pub enum SerialGot {
 
 /// The sockets and the serial port of one open connection, with the grants they have. Each function
 /// checks its grant. None waits by itself but `udp_send` and `udp_resolve`, at most the time they
-/// are given; those that take a [`Pause`] wait through it.
+/// are given; those that take a [`Pause`] wait through it, or ask it often while they wait.
 pub trait DriverIo: Send {
+    /// Connect before `end`, the lookup of a name included.
+    fn tcp_connect(
+        &mut self,
+        host: &str,
+        port: u16,
+        end: Instant,
+        pause: Pause<'_>,
+    ) -> Result<ConnId, AppError>;
+    /// Returns when the system has taken all of `data`, before `end`.
+    fn tcp_send(
+        &mut self,
+        c: ConnId,
+        data: &[u8],
+        end: Instant,
+        pause: Pause<'_>,
+    ) -> Result<(), AppError>;
+    /// What is there; empty: the peer closed; `None`: nothing yet.
+    fn tcp_recv(&mut self, c: ConnId, max: u32) -> Result<Option<Vec<u8>>, AppError>;
+    fn tcp_close(&mut self, c: ConnId);
     fn udp_bind(&mut self, o: &UdpOptions) -> Result<SockId, AppError>;
     fn udp_local_addr(&mut self, s: SockId) -> Result<(IpAddr, u16), AppError>;
     fn udp_route(&mut self, addr: IpAddr) -> Result<IpAddr, AppError>;
@@ -230,6 +249,11 @@ impl Op {
             end: Instant::now(),
             idle: false,
         }
+    }
+
+    /// `ms` from now, and never after the call.
+    fn within(&self, ms: u32) -> Instant {
+        (Instant::now() + Duration::from_millis(ms.into())).min(self.end)
     }
 
     fn is_cut(&self, r: &Raised, now: Instant) -> bool {
@@ -387,11 +411,44 @@ impl DriverCtx {
         Ok((io, move |d| signal.pause(&op, d), op))
     }
 
+    /// `tcp.connect`. Its time is never longer than the call's.
+    fn tcp_connect(&mut self, host: &str, port: u16, ms: u32) -> Result<ConnId, AppError> {
+        if host.len() > MAX_HOST {
+            return Err(AppError::new(Status::InvalidParameter, "a host name"));
+        }
+        let (io, mut pause, op) = self.io_and_pause()?;
+        io.tcp_connect(host, port, op.within(ms), &mut pause)
+    }
+
+    /// `tcp.send`. Its time is never longer than the call's.
+    fn tcp_send(&mut self, c: ConnId, data: &[u8], ms: u32) -> Result<(), AppError> {
+        let (io, mut pause, op) = self.io_and_pause()?;
+        io.tcp_send(c, data, op.within(ms), &mut pause)
+    }
+
+    /// `tcp.recv`. It waits as `poll.wait` does, so a cut ends it.
+    fn tcp_recv(&mut self, c: ConnId, max: u32, ms: u32) -> Result<Vec<u8>, AppError> {
+        let end = Instant::now() + Duration::from_millis(ms.into());
+        loop {
+            if let Some(b) = self.io()?.0.tcp_recv(c, max)? {
+                return Ok(b);
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            let over = left.is_zero() || {
+                let r = self.wait_for(&[c.0], left);
+                r.asked || r.cut
+            };
+            if over {
+                // no bytes would say that the peer closed
+                return Err(AppError::new(Status::Timeout, "receive: nothing came"));
+            }
+        }
+    }
+
     /// `serial.write`. Its time is never longer than the call's.
     fn serial_write(&mut self, p: PortId, data: &[u8], ms: u32) -> Result<(), AppError> {
         let (io, mut pause, op) = self.io_and_pause()?;
-        let end = (Instant::now() + Duration::from_millis(ms.into())).min(op.end);
-        io.serial_write(p, data, end, &mut pause)
+        io.serial_write(p, data, op.within(ms), &mut pause)
     }
 
     /// `serial.recv`. A cut ends it; what came of a frame that has not ended stays.
@@ -483,6 +540,29 @@ fn io<R>(
     f: impl FnOnce(&mut DriverCtx) -> Result<R, AppError>,
 ) -> wasmtime::Result<(Io<R>,)> {
     import(cx, |d| Ok(f(d).map_err(|e| e.to_cbor())))
+}
+
+fn link_tcp(l: &mut Linker<Ctx>) -> wasmtime::Result<()> {
+    let mut i = l.instance(Import::IoTcp.name())?;
+    i.func_wrap("connect", |cx, (host, port, ms): (String, u16, u32)| {
+        io(cx, |d| d.tcp_connect(&host, port, ms).map(|c| c.0))
+    })?;
+    i.func_wrap("send", |cx, (c, data, ms): (u32, Vec<u8>, u32)| {
+        io(cx, |d| d.tcp_send(ConnId(c), &data, ms))
+    })?;
+    i.func_wrap("recv", |cx, (c, max, ms): (u32, u32, u32)| {
+        io(cx, |d| d.tcp_recv(ConnId(c), max, ms))
+    })?;
+    // also after a cut: a connection that is dropped then is closed
+    i.func_wrap("close", |cx, (c,): (u32,)| {
+        import(cx, |d| {
+            if let Some(io) = d.io.as_deref_mut() {
+                io.tcp_close(ConnId(c));
+            }
+            Ok(())
+        })
+        .map(|_| ())
+    })
 }
 
 fn link_udp(l: &mut Linker<Ctx>) -> wasmtime::Result<()> {
@@ -672,14 +752,13 @@ impl sealed::Sealed for FrameworkWorld {}
 
 impl World for FrameworkWorld {
     type Pre = framework_world::FrameworkDriverPre<Ctx>;
-    /// Not `tcp`, which the world has too: it comes with the grants of a driver (ADR 0086), and
-    /// until then a component that needs it does not load. `udp` and `serial` reach what their
-    /// [`DriverIo`] grants.
+    /// All of the world. `tcp`, `udp` and `serial` reach what their [`DriverIo`] grants.
     const IMPORTS: &'static [Import] = &[
         Import::IoClock,
         Import::IoRandom,
         Import::IoLog,
         Import::IoPoll,
+        Import::IoTcp,
         Import::IoUdp,
         Import::IoSerial,
     ];
@@ -747,6 +826,7 @@ impl World for FrameworkWorld {
                 })
             },
         )?;
+        link_tcp(&mut l)?;
         link_udp(&mut l)?;
         link_serial(&mut l)?;
         Ok(l)
@@ -1044,6 +1124,19 @@ mod tests {
     }
 
     impl DriverIo for Silent {
+        fn tcp_connect(&mut self, _: &str, _: u16, _: Instant, _: Pause<'_>) -> Answer<ConnId> {
+            Err(none())
+        }
+        fn tcp_send(&mut self, _: ConnId, _: &[u8], end: Instant, _: Pause<'_>) -> Answer<()> {
+            match end <= self.latest {
+                true => Ok(()),
+                false => Err(none()),
+            }
+        }
+        fn tcp_recv(&mut self, _: ConnId, _: u32) -> Answer<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn tcp_close(&mut self, _: ConnId) {}
         fn udp_bind(&mut self, _: &UdpOptions) -> Answer<SockId> {
             Err(none())
         }
@@ -1154,6 +1247,40 @@ mod tests {
         }
     }
 
+    /// The same for a TCP connection. Its silence is an error: no bytes would say that it ended.
+    #[test]
+    fn a_tcp_read_ends_with_its_call() {
+        let (far, _near) = std::os::unix::net::UnixStream::pair().unwrap();
+        let s = Signal::default();
+        let read = |op: Op, ms: u32| {
+            let mut c = ctx(op, &s);
+            let far = far.try_clone().unwrap();
+            c.io = Some(Box::new(Silent {
+                far,
+                begun: false,
+                latest: op.end,
+            }));
+            let from = Instant::now();
+            let got = c.tcp_recv(ConnId(1), 10, ms);
+            assert_eq!(got.map_err(|e| e.status), Err(Status::Timeout));
+            assert!(from.elapsed() < Duration::from_secs(10));
+            from.elapsed()
+        };
+        assert!(read(op(5, false), 30) >= Duration::from_millis(30));
+        s.ask(7);
+        read(op(7, true), 30_000);
+        let end = Instant::now() + Duration::from_millis(30);
+        read(
+            Op {
+                end,
+                ..op(8, false)
+            },
+            30_000,
+        );
+        s.cut(9);
+        read(op(9, false), 30_000);
+    }
+
     /// A write has the time that the guest gave, and never more than its call has.
     #[test]
     fn a_serial_write_has_the_time_of_its_call_at_most() {
@@ -1174,7 +1301,9 @@ mod tests {
                 begun: false,
                 latest,
             }));
-            c.serial_write(PortId(1), b"x", ms)
+            let sent = c.tcp_send(ConnId(1), b"x", ms);
+            assert_eq!(c.serial_write(PortId(1), b"x", ms), sent);
+            sent
         };
         assert_eq!(write(60, 600_000, 60), Ok(()));
         assert_eq!(write(600, 1_000, 60), Ok(()));

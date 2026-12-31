@@ -3,19 +3,28 @@
 
 mod testdev;
 
-#[cfg(not(any(feature = "tcp", feature = "wild", feature = "slow", feature = "fickle")))]
-#[cfg(not(any(feature = "udp", feature = "serial")))]
+#[cfg(not(any(feature = "wild", feature = "slow", feature = "fickle")))]
+#[cfg(not(any(feature = "tcp", feature = "udp", feature = "serial")))]
 wyrm_link_guest::export_driver!(testdev::TestDev);
 #[cfg(feature = "serial")]
 wyrm_link_guest::export_driver!(testdev::TestDev, serial);
+#[cfg(all(feature = "tcp", not(feature = "udp")))]
+wyrm_link_guest::export_driver!(testdev::TestDev, tcp);
+#[cfg(feature = "both")]
+wyrm_link_guest::export_driver!(testdev::TestDev, tcp, udp);
 #[cfg(all(
     feature = "udp",
-    not(any(feature = "tcp", feature = "wild", feature = "slow", feature = "fickle"))
+    not(any(
+        feature = "tcp",
+        feature = "wild",
+        feature = "slow",
+        feature = "fickle"
+    ))
 ))]
 wyrm_link_guest::export_driver!(testdev::TestDev, udp);
 
 /// Each call of the world, `testdev`'s own but where `$name` says otherwise.
-#[cfg(any(feature = "tcp", feature = "wild", feature = "slow", feature = "fickle"))]
+#[cfg(any(feature = "wild", feature = "slow", feature = "fickle"))]
 mod raw {
     use crate::testdev::TestDev;
     use wyrm_link_guest::bindings::driver as world;
@@ -41,8 +50,7 @@ mod raw {
         fn describe() -> Vec<u8> {
             use world::wyrm::io::{clock, random};
             use wyrm_driver_api::wire::{decode_own, encode, Describe};
-            let mut d: Describe =
-                decode_own("describe", &real::describe::<TestDev>()).unwrap();
+            let mut d: Describe = decode_own("describe", &real::describe::<TestDev>()).unwrap();
             let bytes = random::bytes(8).unwrap();
             let seen = [clock::now_us(), clock::monotonic_us()];
             let host = d.conn[0].params.iter_mut().find(|p| p.name == "spare");
@@ -124,8 +132,6 @@ mod raw {
             real::convert::<TestDev>(&action, &args, folder)
         }
         fn open(conn: Vec<u8>) -> Answer {
-            #[cfg(feature = "tcp")]
-            world::wyrm::io::tcp::close(1);
             #[cfg(feature = "wild")]
             for _ in 0..1000 {
                 world::wyrm::io::log::write(2, &"noise\n".repeat(1000));

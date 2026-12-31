@@ -1,7 +1,8 @@
 use std::io::Read;
 
+use super::stream::DirectStream;
 use super::*;
-use crate::services::{CallState, RuntimeServices, SharedCall};
+use crate::services::{CallState, RuntimeServices, SharedCall, MAX_RECV, MAX_SEND};
 use crate::store::Store;
 use wyrm_link_api::buffer::Services;
 
@@ -997,4 +998,278 @@ fn a_direct_port_drops_the_echo_of_a_long_write() {
     .unwrap();
     assert_eq!(taken(&mut p, 100, 50_000), b"answer");
     drop(far.join().unwrap());
+}
+
+// ---------- the TCP connections of a driver ----------
+
+fn table(net: &str, peers: Vec<Peer>) -> IoTable {
+    IoTable::new(IoSetup {
+        peers,
+        ..IoSetup::of(NetPolicy::parse(net).unwrap())
+    })
+}
+
+fn soon(ms: u64) -> Instant {
+    Instant::now() + Duration::from_millis(ms)
+}
+
+/// Security: what may be dialled. A name that nobody granted for this port is refused before
+/// anybody asks DNS.
+#[test]
+fn a_connection_goes_to_granted_addresses_only() {
+    let t = table(
+        "10.0.5.0/24:502 db.example.com:5432 udp:10.0.6.1:502 udp:agent.example.com:502",
+        vec![
+            Peer::new(Over::Tcp, "192.168.1.9", 102),
+            Peer::new(Over::Udp, "192.168.1.8", 102),
+            Peer::new(Over::Tcp, "127.0.0.1", 102),
+            Peer::new(Over::Tcp, "169.254.169.254", 80),
+            Peer::new(Over::Tcp, "PLC.example.com.", 102),
+        ],
+    );
+    let ask = |host: &str, port: u16| {
+        let mut asked = 0;
+        let r = t.tcp_addresses(host, port, soon(0), &mut |_| {
+            asked += 1;
+            true
+        });
+        (r.map_err(|e| e.status), asked)
+    };
+    for (host, port) in [
+        ("10.0.5.7", 502),
+        ("::ffff:10.0.5.7", 502),
+        ("192.168.1.9", 102),
+    ] {
+        let ip: IpAddr = host.parse().unwrap();
+        let to = SocketAddr::new(ip.to_canonical(), port);
+        assert_eq!(ask(host, port).0, Ok(vec![to]), "{host}");
+    }
+    for (host, port) in [
+        ("10.0.5.7", 503),
+        ("10.0.6.1", 502),
+        ("192.168.1.9", 502),
+        ("192.168.1.8", 102),
+        ("127.0.0.1", 102),
+        ("169.254.169.254", 80),
+        ("localhost", 102),
+        ("plc.example.com", 502),
+        ("db.example.com", 102),
+        ("agent.example.com", 502),
+        ("", 102),
+    ] {
+        assert_eq!(
+            ask(host, port),
+            (Err(Status::PermissionDenied), 0),
+            "{host}"
+        );
+    }
+    // a granted name is looked up: there is no time for it here
+    for (host, port) in [("plc.example.com", 102), ("DB.example.com", 5432)] {
+        assert_eq!(ask(host, port).0, Err(Status::Timeout), "{host}");
+    }
+}
+
+/// Security: whoever answers for a name in DNS opens neither this host nor, for a name of the
+/// `net` list, its LAN.
+#[test]
+fn the_addresses_of_a_name_are_checked() {
+    let t = table("10.0.5.0/24:102 127.0.0.2:102", Vec::new());
+    let found = [
+        "203.0.113.7",
+        "10.0.0.7",
+        "10.0.5.7",
+        "127.0.0.1",
+        "127.0.0.2",
+        "169.254.169.254",
+        "::1",
+        "::ffff:127.0.0.1",
+        "203.0.113.7",
+    ];
+    let of = |listed, typed, found: &[&str]| {
+        let found: Vec<IpAddr> = found.iter().map(|s| s.parse().unwrap()).collect();
+        let r = t.admit_tcp("plc", 102, listed, typed, found.into_iter());
+        r.map(|a| a.iter().map(ToString::to_string).collect::<Vec<_>>())
+            .map_err(|e| e.status)
+    };
+    let all = |a: &[&str]| Ok(a.iter().map(|s| format!("{s}:102")).collect::<Vec<_>>());
+    assert_eq!(
+        of(true, false, &found),
+        all(&["203.0.113.7", "10.0.5.7", "127.0.0.2"])
+    );
+    assert_eq!(
+        of(false, true, &found),
+        all(&["203.0.113.7", "10.0.0.7", "10.0.5.7", "127.0.0.2"])
+    );
+    assert_eq!(
+        of(true, false, &["10.0.0.7"]),
+        Err(Status::PermissionDenied)
+    );
+    assert_eq!(
+        of(true, true, &["127.0.0.1"]),
+        Err(Status::PermissionDenied)
+    );
+}
+
+/// Security: the address of a TCP connection lets no datagram out or in.
+#[test]
+fn a_tcp_peer_is_no_udp_peer() {
+    let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+    let mut t = table(
+        "",
+        vec![
+            Peer::new(Over::Tcp, "192.168.1.9", 102),
+            Peer::new(Over::Tcp, "plc.example.com", 102),
+        ],
+    );
+    assert!(!t.may_send(ip("192.168.1.9"), 102) && !t.known(ip("192.168.1.9")));
+    let r = t.udp_resolve("plc.example.com", 100, Duration::from_secs(1));
+    assert_eq!(status(r), Status::PermissionDenied);
+    let net = NetPolicy::parse("10.0.0.1:102 a.example.com:102").unwrap();
+    for (host, tcp, udp) in [
+        ("10.0.0.1", "10.0.0.1:102", "udp:10.0.0.1:102"),
+        (
+            "a.example.com",
+            "a.example.com:102",
+            "udp:a.example.com:102",
+        ),
+        ("[fd00::1]", "[fd00::1]:102", "udp:[fd00::1]:102"),
+    ] {
+        let [t, u] = [Over::Tcp, Over::Udp].map(|o| Peer::new(o, host, 102));
+        assert_eq!((t.to_string(), u.to_string()), (tcp.into(), udp.into()));
+        assert_eq!(t.within(&net), !host.starts_with('['), "{host}");
+        assert!(!u.within(&net), "{host}");
+        // what is shown is an entry that opens it
+        assert!(t.within(&NetPolicy::parse(tcp).unwrap()));
+    }
+}
+
+fn dialled() -> (DirectStream, TcpStream) {
+    let l = std::net::TcpListener::bind((LO, 0)).unwrap();
+    let to = l.local_addr().unwrap();
+    let s = DirectStream::connect(&[to], soon(5_000), &mut |_| true).unwrap();
+    (s, l.accept().unwrap().0)
+}
+
+#[test]
+fn a_stream_tells_silence_from_the_end() {
+    let (mut s, mut far) = dialled();
+    assert!(s.s.nodelay().unwrap());
+    let next = |s: &mut DirectStream, max: u32| {
+        let end = soon(5_000);
+        loop {
+            match s.recv(max).unwrap() {
+                Some(b) => return b,
+                None => assert!(Instant::now() < end),
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    assert_eq!(s.recv(10).unwrap(), None);
+    far.write_all(b"hello").unwrap();
+    assert_eq!(next(&mut s, 0), b"h", "none would say that it ended");
+    assert_eq!(next(&mut s, 100), b"ello");
+    s.send(b"abc", soon(1_000), &mut |_| true).unwrap();
+    let mut got = [0; 3];
+    far.read_exact(&mut got).unwrap();
+    assert_eq!(&got, b"abc");
+    let long = vec![0; MAX_SEND + 1];
+    let r = s.send(&long, soon(1_000), &mut |_| true);
+    assert_eq!(status(r), Status::InvalidParameter);
+    far.write_all(&vec![5; 200_000]).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(next(&mut s, u32::MAX).len() <= MAX_RECV as usize);
+    drop(far);
+    while !next(&mut s, u32::MAX).is_empty() {}
+}
+
+/// A peer that takes nothing holds a send until its time is over, or until the call is; then the
+/// stream sends no more, because a part of it went out.
+#[test]
+fn a_blocked_send_ends() {
+    for cut in [false, true] {
+        let (mut s, _far) = dialled();
+        let data = vec![1; MAX_SEND];
+        let begun = Instant::now();
+        let mut end = soon(300);
+        if cut {
+            end = soon(60_000);
+        }
+        let mut asked = 0;
+        let mut go = |d: Duration| {
+            assert!(d.is_zero());
+            asked += 1;
+            !cut || begun.elapsed() < Duration::from_millis(200)
+        };
+        let e = loop {
+            if let Err(e) = s.send(&data, end, &mut go) {
+                break e;
+            }
+        };
+        assert_eq!(e.status, Status::Timeout, "{e:?}");
+        assert!(begun.elapsed() < Duration::from_secs(20) && asked > 0);
+        let again = s.send(b"x", soon(1_000), &mut |_| true);
+        assert_eq!(status(again), Status::Disconnected);
+    }
+}
+
+/// A listener whose queue is full: the next one to connect waits.
+fn deaf() -> (socket2::Socket, SocketAddr, Vec<TcpStream>) {
+    let l = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+    l.bind(&SocketAddr::new(LO, 0).into()).unwrap();
+    l.listen(1).unwrap();
+    let to = l.local_addr().unwrap().as_socket().unwrap();
+    let mut held = Vec::new();
+    while let Ok(s) = TcpStream::connect_timeout(&to, Duration::from_millis(300)) {
+        held.push(s);
+        assert!(held.len() < 2_000, "the queue has no end");
+    }
+    (l, to, held)
+}
+
+#[test]
+fn a_connect_ends_with_its_time_and_with_its_call() {
+    let (_l, to, _held) = deaf();
+    let begun = Instant::now();
+    let r = DirectStream::connect(&[to], soon(300), &mut |_| true);
+    assert_eq!(status(r), Status::Timeout);
+    assert!(begun.elapsed() >= Duration::from_millis(290));
+    let begun = Instant::now();
+    let mut asked = 0;
+    let r = DirectStream::connect(&[to, to], soon(60_000), &mut |_| {
+        asked += 1;
+        asked < 3
+    });
+    assert_eq!(status(r), Status::Timeout);
+    assert!(begun.elapsed() < Duration::from_secs(20), "{asked}");
+}
+
+/// The next address is tried after one that refuses, and nothing but the addresses given.
+#[test]
+fn a_refused_address_is_passed_over() {
+    let l = std::net::TcpListener::bind((LO, 0)).unwrap();
+    let gone = std::net::TcpListener::bind((LO, 0)).unwrap();
+    let (to, no) = (l.local_addr().unwrap(), gone.local_addr().unwrap());
+    drop(gone);
+    let r = DirectStream::connect(&[no], soon(5_000), &mut |_| true);
+    assert_eq!(status(r), Status::Disconnected);
+    let s = DirectStream::connect(&[no, to], soon(5_000), &mut |_| true).unwrap();
+    assert_eq!(s.s.peer_addr().unwrap(), to);
+}
+
+/// A resolver that does not answer is not waited for after the call.
+#[test]
+fn a_cut_ends_a_lookup() {
+    let ask = |ms: u64, pause: direct::Pause<'_>| {
+        crate::services::resolve_until("x", 1, soon(ms), (), |_, left| {
+            // nobody will send, and the sender lives
+            let (_tx, rx) = mpsc::channel();
+            stream::answer(&rx, left, pause)
+        })
+    };
+    let begun = Instant::now();
+    assert_eq!(status(ask(60_000, &mut |_| false)), Status::Timeout);
+    assert!(begun.elapsed() < Duration::from_secs(20));
+    let begun = Instant::now();
+    assert_eq!(status(ask(200, &mut |_| true)), Status::Timeout);
+    assert!(begun.elapsed() >= Duration::from_millis(190));
 }

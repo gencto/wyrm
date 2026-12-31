@@ -504,6 +504,297 @@ async fn a_default_is_no_grant_after_an_update() {
     );
 }
 
+/// A device that answers `yes` to what comes, or nothing at all.
+struct Plc {
+    addr: std::net::SocketAddr,
+    /// Connections that came, and those of them that ended.
+    came: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    ended: std::sync::Arc<std::sync::atomic::AtomicU32>,
+}
+
+fn plc(ip: std::net::IpAddr, answers: bool) -> Plc {
+    use std::io::{Read, Write};
+    use std::sync::atomic::Ordering::SeqCst;
+    let l = std::net::TcpListener::bind((ip, 0)).unwrap();
+    let p = Plc {
+        addr: l.local_addr().unwrap(),
+        came: Default::default(),
+        ended: Default::default(),
+    };
+    let (came, ended) = (p.came.clone(), p.ended.clone());
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            came.fetch_add(1, SeqCst);
+            let ended = ended.clone();
+            std::thread::spawn(move || {
+                let mut buf = [0; 64];
+                // a silent one takes nothing after its first read either
+                while answers && s.read(&mut buf).is_ok_and(|n| n > 0) {
+                    s.write_all(b"yes").unwrap();
+                }
+                if !answers {
+                    std::thread::sleep(Duration::from_secs(60));
+                }
+                ended.fetch_add(1, SeqCst);
+            });
+        }
+    });
+    p
+}
+
+impl Plc {
+    fn came(&self) -> u32 {
+        self.came.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn ended(&self) -> u32 {
+        self.ended.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    /// It, as the address of a connection.
+    fn typed(&self) -> [(&'static str, Value); 2] {
+        [
+            ("plc", self.addr.ip().to_string().into()),
+            ("plc_port", Value::UInt(self.addr.port().into())),
+        ]
+    }
+}
+
+async fn dial(h: &TestHarness<DriverLink>, c: &str, to: impl ToString) -> Attachment {
+    act(h, c, "dial", map(&[("to", to.to_string().into())])).await
+}
+
+async fn up(h: &TestHarness<DriverLink>, c: &str) {
+    wait("connected", 10, || {
+        state(h, c).as_deref() == Some("connected")
+    })
+    .await;
+}
+
+/// Security: a component connects to the address and the port that a person typed and nowhere
+/// else, whatever it or the caller of an action names, and to none that the connection had
+/// before an edit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_component_connects_only_where_a_person_said() {
+    if !built("a_component_connects_only_where_a_person_said") {
+        return;
+    }
+    let Some(ip) = own_address() else {
+        eprintln!("SKIP: this machine has no address but loopback");
+        return;
+    };
+    let (a, b) = (plc(ip, true), plc(ip, true));
+    let c = conn(&a.typed(), &[("n", point("count", 0.05))]);
+    let h = TestHarness::<DriverLink>::start(config("tcp", tree(&[("c", c)]))).await;
+    up(&h, "c").await;
+    let to = map(&[("to", a.addr.to_string().into())]);
+    let r = h.invoke("c", "dial", to, Some(h.ptok(Perm::Config))).await;
+    assert_eq!(status(&r[0].att), Some(Status::Ok), "{:?}", r[0].att);
+    assert_eq!(r[0].value(), Some(Value::Bytes(b"yes".to_vec())));
+    // another port of the same host, and a name that nobody typed
+    for other in [b.addr.to_string(), format!("localhost:{}", a.addr.port())] {
+        let r = dial(&h, "c", &other).await;
+        let why = r.err.clone().unwrap_or_default();
+        assert!(why.contains("net list"), "{other}: {r:?}");
+    }
+    assert_eq!((a.came(), b.came()), (1, 0));
+    // the instance of the connection stays for a while and serves the next open
+    let r = act(&h, "c", "edit", map(&b.typed())).await;
+    assert_eq!(status(&r), Some(Status::Ok));
+    let end = Instant::now() + Duration::from_secs(10);
+    while status(&dial(&h, "c", b.addr).await) != Some(Status::Ok) {
+        assert!(Instant::now() < end, "the new address is no grant");
+    }
+    let r = dial(&h, "c", a.addr).await;
+    assert_ne!(status(&r), Some(Status::Ok), "{r:?}");
+    assert_eq!((a.came(), b.came()), (1, 1));
+    h.stop().await;
+}
+
+/// Security: an address opens the transport it was typed for, and no other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_address_opens_its_own_transport() {
+    if !built("an_address_opens_its_own_transport") {
+        return;
+    }
+    let Some(ip) = own_address() else {
+        eprintln!("SKIP: this machine has no address but loopback");
+        return;
+    };
+    let (tcp, udp) = (plc(ip, true), peer(ip));
+    let mut params = tcp.typed().to_vec();
+    params.push(("host", udp.addr.as_str().into()));
+    let c = conn(&params, &[]);
+    let h = TestHarness::<DriverLink>::start(config("both", tree(&[("c", c)]))).await;
+    up(&h, "c").await;
+    let say = async |to: &str| act(&h, "c", "say", map(&[("to", to.into())])).await;
+    for (a, ok) in [
+        (dial(&h, "c", tcp.addr).await, true),
+        (say(&udp.addr).await, true),
+        (dial(&h, "c", &udp.addr).await, false),
+        (say(&tcp.addr.to_string()).await, false),
+    ] {
+        assert_eq!(status(&a) == Some(Status::Ok), ok, "{a:?}");
+        let why = a.err.unwrap_or_default();
+        assert!(ok || why.contains("net list"), "{why}");
+    }
+    h.stop().await;
+}
+
+/// Security: a typed address of loopback opens nothing by itself, a TCP entry of `net` opens what
+/// it says, and one for datagrams opens nothing here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connection_to_loopback_needs_an_entry() {
+    if !built("a_connection_to_loopback_needs_an_entry") {
+        return;
+    }
+    let p = plc([127, 0, 0, 1].into(), true);
+    for (net, ok) in [
+        (String::new(), false),
+        (p.addr.to_string(), true),
+        (format!("udp:{}", p.addr), false),
+        (format!("127.0.0.1:{}", p.addr.port() ^ 1), false),
+        (format!("0.0.0.0/0:{}", p.addr.port()), false),
+    ] {
+        let mut cfg = config("tcp", tree(&[("c", conn(&p.typed(), &[]))]));
+        cfg.net = wyrm_wasm_host::NetPolicy::parse(&net).unwrap();
+        let h = TestHarness::<DriverLink>::start(cfg).await;
+        up(&h, "c").await;
+        let had = p.came();
+        let r = dial(&h, "c", p.addr).await;
+        assert_eq!(status(&r) == Some(Status::Ok), ok, "{net} {r:?}");
+        assert_eq!(p.came() - had, u32::from(ok), "{net}");
+        h.stop().await;
+    }
+}
+
+/// Security: neither the default of an address nor one that came with an import is a grant, until
+/// a person enters it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_default_or_imported_address_opens_no_connection() {
+    if !built("a_default_or_imported_address_opens_no_connection") {
+        return;
+    }
+    let hosts = marks("tcp").unwrap().hosts;
+    assert!(
+        hosts.contains(
+            &"plc (tcp to the port in plc_port, default 102; plc is 192.0.2.37 at first)".into()
+        ),
+        "{hosts:?}"
+    );
+    let h = TestHarness::<DriverLink>::start(config("tcp", tree(&[]))).await;
+    let new = [("name", "c".into()), ("plc", "192.0.2.37".into())];
+    let a = act(&h, "", "add_connection", map(&new)).await;
+    assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+    up(&h, "c").await;
+    let a = dial(&h, "c", "192.0.2.37:102").await;
+    let why = a.err.clone().unwrap_or_default();
+    assert!(why.contains("net list"), "{a:?}");
+
+    let brought = map(&[("plc", "10.1.2.3".into())]);
+    let a = act(&h, "", "bring", brought.clone()).await;
+    assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+    act(&h, "brought", "start", map(&[])).await;
+    wait("refused", 10, || {
+        state(&h, "brought").as_deref() == Some("failed")
+            && said(&h, "brought").contains("10.1.2.3:102 came with an import")
+    })
+    .await;
+    let a = act(&h, "brought", "edit", brought).await;
+    assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+    up(&h, "brought").await;
+    h.stop().await;
+}
+
+/// The host closes a connection that the component does not: when its link stops, after an edit,
+/// when `open` failed, and after a trap.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_host_closes_what_a_component_leaves_open() {
+    if !built("the_host_closes_what_a_component_leaves_open") {
+        return;
+    }
+    let p = plc([127, 0, 0, 1].into(), true);
+    let start = async |leak: &str| {
+        let mut params = p.typed().to_vec();
+        params.push(("leak", leak.into()));
+        let mut cfg = config("tcp", tree(&[("c", conn(&params, &[]))]));
+        cfg.net = wyrm_wasm_host::NetPolicy::parse(&p.addr.to_string()).unwrap();
+        TestHarness::<DriverLink>::start(cfg).await
+    };
+    let h = start("keep").await;
+    up(&h, "c").await;
+    wait("a connection", 10, || p.came() == 1).await;
+    assert_eq!(p.ended(), 0);
+    // an edit gives all params: what it leaves out is a default
+    let mut other = p.typed().to_vec();
+    other.extend([("leak", "keep".into()), ("slow_ms", Value::UInt(1))]);
+    let a = act(&h, "c", "edit", map(&other)).await;
+    assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+    wait("closed by the edit", 10, || (p.came(), p.ended()) == (2, 1)).await;
+    let a = act(&h, "c", "stop", map(&[])).await;
+    assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+    wait("closed by the stop", 10, || p.ended() == 2).await;
+    h.stop().await;
+    for leak in ["fail", "panic"] {
+        let had = p.came();
+        let h = start(leak).await;
+        // the first one is closed while the connection waits for its next try, or by that one
+        wait(leak, 10, || p.came() > had && p.ended() > had).await;
+        h.stop().await;
+        wait("all closed", 10, || p.ended() == p.came()).await;
+    }
+}
+
+/// A stop ends the read of a silent device, and the write to one that takes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_ends_a_call_to_a_silent_device() {
+    if !built("a_stop_ends_a_call_to_a_silent_device") {
+        return;
+    }
+    let p = plc([127, 0, 0, 1].into(), false);
+    for (n, send) in [(1, 5.0), (2, 32e6)] {
+        let mut cfg = config("tcp", tree(&[("c", conn(&p.typed(), &[]))]));
+        cfg.net = wyrm_wasm_host::NetPolicy::parse(&p.addr.to_string()).unwrap();
+        cfg.memory_mb = 64;
+        let h = TestHarness::<DriverLink>::start(cfg).await;
+        up(&h, "c").await;
+        let args = map(&[("to", p.addr.to_string().into()), ("send", send.into())]);
+        let (_, took) = tokio::join!(act(&h, "c", "dial", args), async {
+            wait("dialled", 10, || p.came() == n).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let begun = Instant::now();
+            let a = act(&h, "c", "stop", map(&[])).await;
+            assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+            begun.elapsed()
+        });
+        // the framework gives the action a moment first; it could last a minute
+        assert!(took < Duration::from_secs(8), "{send}: {took:?}");
+        h.stop().await;
+    }
+}
+
+/// A component imports what its `export_driver!` names, and nothing beside it.
+#[test]
+fn a_driver_imports_what_it_names() {
+    if !built("a_driver_imports_what_it_names") {
+        return;
+    }
+    let store = std::env::temp_dir().join(format!("wyrm-testdev-{}", std::process::id()));
+    for (name, tcp, udp) in [
+        ("testdev", false, false),
+        ("tcp", true, false),
+        ("udp", false, true),
+        ("both", true, true),
+    ] {
+        let b = std::fs::read(store.join(format!("{name}.wasm"))).unwrap();
+        let has = |i: &str| b.windows(i.len()).any(|w| w == i.as_bytes());
+        assert_eq!(
+            (has("wyrm:io/tcp@"), has("wyrm:io/udp@")),
+            (tcp, udp),
+            "{name}"
+        );
+    }
+}
+
 /// What a person who installs the component `name` of this store reads.
 fn marks(name: &str) -> wyrm_link_sdk::Result<Marked> {
     let store = std::env::temp_dir().join(format!("wyrm-testdev-{}", std::process::id()));
@@ -827,9 +1118,9 @@ async fn a_component_that_needs_a_socket_is_refused() {
     if !built("a_component_that_needs_a_socket_is_refused") {
         return;
     }
-    let params = map(&[("component", "tcp".into())]);
+    let params = map(&[("component", "other".into())]);
     let e = DriverLink::check_tree(&params).expect_err("refused");
-    assert!(e.message.contains("wyrm:io/tcp"), "{e:?}");
+    assert!(e.message.contains("wyrm:io/raw"), "{e:?}");
     // the honest one loads
     let params = map(&[("component", "testdev".into())]);
     assert_eq!(

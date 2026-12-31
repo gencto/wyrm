@@ -3,7 +3,7 @@
 //! The host checks every address against the grants of the link. It does not look at the port that
 //! a datagram came from, so a connected socket does that here.
 
-use crate::guest::{until_next, unwatch, watch};
+use crate::guest::{timers_are_set, until_next, unwatch, watch};
 use std::cell::Cell;
 use std::future::poll_fn;
 use std::io::{Error, ErrorKind, Result};
@@ -54,17 +54,7 @@ pub async fn lookup_host(target: &str) -> Result<std::vec::IntoIter<SocketAddr>>
     if let Ok(ip) = name.parse::<IpAddr>() {
         return Ok(vec![SocketAddr::new(ip, port)].into_iter());
     }
-    // twice around: the timer of a `timeout` around this call is set after its second poll
-    let mut left = 2;
-    poll_fn(|cx| {
-        if left == 0 {
-            return Poll::Ready(());
-        }
-        left -= 1;
-        cx.waker().wake_by_ref();
-        Poll::Pending
-    })
-    .await;
+    timers_are_set().await;
     let found = host()?.resolve(name, until_next(RESOLVE_MS))?;
     let all: Vec<SocketAddr> = found
         .into_iter()

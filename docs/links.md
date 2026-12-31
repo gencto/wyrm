@@ -985,15 +985,16 @@ framework `wasm` driver (section 8). A component of world `wyrm:driver@0.1.0`
 is a driver of the framework itself (ADR 0086, `wyrm_link_guest::export_driver!`):
 it runs on the driver `driver`, its connections, devices and points come from its
 own Add actions, and it takes `net`, `serial`, `memory_mb` and `call_ms` but no
-`store_mb`. It may use UDP (`export_driver!(MyDriver, udp)`) and serial ports
-(`export_driver!(MyDriver, serial)`, with `serial` in its capabilities); one that imports TCP
-is refused.
+`store_mb`. What it opens stands behind it: TCP connections, UDP and serial ports
+(`export_driver!(MyDriver, tcp, serial)`; one with `serial` has it in its capabilities too). It does not listen
+for TCP.
 
-**Where a driver component may send.** Two things open an address to it:
+**Where a driver component may connect and send.** Two things open an address to it, each for one transport:
 
-- an entry of the link's param `net` (`udp:…`, section 8);
+- an entry of the link's param `net` (`<address>:<port>` for TCP, `udp:…` for datagrams, section 8);
 - an address that a person enters in a connection, in a param that the driver marks
-  (`#[param(reach = "udp", port = "port")]`, or `default_port = 161` for `host[:port]`). The install
+  (`#[param(reach = "tcp", port = "port")]`, or `default_port = 502` for `host[:port]`; `"udp"` for
+  datagrams). The install
   says which params these are, and a new link needs **Accept Requested Rights** for them. The default of the param opens nothing, also after
   an update with another default: the link keeps no text that is a default, and gets that of the new version.
   Loopback,

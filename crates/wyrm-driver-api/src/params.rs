@@ -12,6 +12,7 @@ use wyrm_core::{TypeCode, Value};
 wyrm_core::name_enum! {
     /// What the address in a param is reached over ([`Reach`]).
     pub enum Transport as "transport" {
+        Tcp => "tcp",
         Udp => "udp",
         Serial => "serial",
     }
@@ -30,6 +31,8 @@ pub enum ReachPort {
 /// it (ADR 0086). A native driver needs no grant, and the mark changes nothing for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
+    /// A host that the driver connects to, on this port.
+    Tcp(ReachPort),
     /// A host that datagrams go to, on this port.
     Udp(ReachPort),
     /// The path of a serial device (`/dev/ttyUSB0`).
@@ -39,8 +42,17 @@ pub enum Reach {
 impl Reach {
     pub fn over(self) -> Transport {
         match self {
+            Self::Tcp(_) => Transport::Tcp,
             Self::Udp(_) => Transport::Udp,
             Self::Serial => Transport::Serial,
+        }
+    }
+
+    /// Where the port of a host is. A serial device has none.
+    pub fn port(self) -> Option<ReachPort> {
+        match self {
+            Self::Tcp(p) | Self::Udp(p) => Some(p),
+            Self::Serial => None,
         }
     }
 }

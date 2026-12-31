@@ -113,6 +113,21 @@ pub(crate) fn until_next(most: u32) -> u32 {
     })
 }
 
+/// Twice around: the timer of a `timeout` around the caller is set after its second poll. Before a
+/// call that holds the instance until [`until_next`].
+pub(crate) async fn timers_are_set() {
+    let mut left = 2;
+    std::future::poll_fn(|cx| {
+        if left == 0 {
+            return Poll::Ready(());
+        }
+        left -= 1;
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await;
+}
+
 /// Tasks that have not ended.
 pub fn tasks() -> usize {
     RT.with_borrow(|rt| rt.tasks.len())

@@ -27,6 +27,7 @@ use wyrm_link_api::serial::{device_of, serial_path_ok, SerialPorts, MAX_SERIAL};
 use wyrm_link_api::{no_serial, no_udp, AppError};
 
 pub mod direct;
+pub mod stream;
 
 use crate::services::{lock, resolve_with, timed_out, MAX_CONNS};
 
@@ -108,11 +109,20 @@ impl PartialEq for SerialOpener {
 }
 
 /// The address of a device as a person typed it for a connection of a driver (ADR 0086): a grant
-/// for it on this port, beside the `net` list.
+/// for it on this port, beside the `net` list. It opens one transport: what is typed as the address
+/// of a TCP connection lets no datagram out, and the other way round.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Peer {
+    over: Over,
     host: PeerHost,
     port: u16,
+}
+
+/// The transport of a [`Peer`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    Tcp,
+    Udp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,20 +138,22 @@ fn name_of(host: &str) -> String {
 
 impl Peer {
     /// `host`: an IP literal, in brackets or not, or a DNS name.
-    pub fn new(host: &str, port: u16) -> Self {
+    pub fn new(over: Over, host: &str, port: u16) -> Self {
         let bare = host.trim_start_matches('[').trim_end_matches(']');
         let host = match bare.parse::<IpAddr>() {
             Ok(ip) => PeerHost::Ip(ip.to_canonical()),
             Err(_) => PeerHost::Name(name_of(host)),
         };
-        Self { host, port }
+        Self { over, host, port }
     }
 
-    /// The entries of `policy` let datagrams go to it.
+    /// The entries of `policy` for its transport open it.
     pub fn within(&self, policy: &NetPolicy) -> bool {
-        match &self.host {
-            PeerHost::Ip(ip) => policy.udp_send(*ip, self.port),
-            PeerHost::Name(n) => policy.udp_name_ports(n).contains(&self.port),
+        match (&self.host, self.over) {
+            (PeerHost::Ip(ip), Over::Tcp) => policy.allows(*ip, self.port),
+            (PeerHost::Ip(ip), Over::Udp) => policy.udp_send(*ip, self.port),
+            (PeerHost::Name(n), Over::Tcp) => policy.tcp_name(n, self.port),
+            (PeerHost::Name(n), Over::Udp) => policy.udp_name_ports(n).contains(&self.port),
         }
     }
 
@@ -163,9 +175,12 @@ impl Peer {
 /// As an entry of a `net` list.
 impl std::fmt::Display for Peer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.over == Over::Udp {
+            f.write_str("udp:")?;
+        }
         match &self.host {
-            PeerHost::Ip(ip) => write!(f, "udp:{}", SocketAddr::new(*ip, self.port)),
-            PeerHost::Name(n) => write!(f, "udp:{n}:{}", self.port),
+            PeerHost::Ip(ip) => write!(f, "{}", SocketAddr::new(*ip, self.port)),
+            PeerHost::Name(n) => write!(f, "{n}:{}", self.port),
         }
     }
 }
@@ -904,12 +919,28 @@ impl IoTable {
             .ok_or_else(|| err(Status::NotFound, format!("no socket {}", s.0)))
     }
 
+    /// The peers that a person typed for datagrams.
+    fn udp_peers(&self) -> impl Iterator<Item = &Peer> {
+        self.setup.peers.iter().filter(|p| p.over == Over::Udp)
+    }
+
+    /// A turn for one more lookup of a name; the resolver holds it until it ends.
+    fn lookup(&self) -> Result<Arc<()>, AppError> {
+        if Arc::strong_count(&self.lookups) > MAX_LOOKUPS {
+            return Err(err(
+                Status::ResourceExhausted,
+                format!("at most {MAX_LOOKUPS} names at once"),
+            ));
+        }
+        Ok(self.lookups.clone())
+    }
+
     /// Datagrams may go to `ip:port`: a `udp:` entry, or the answer for a granted name.
     fn may_send(&self, ip: IpAddr, port: u16) -> bool {
         let plain = ip.to_canonical();
         let typed = |p: &Peer| p.port == port && p.ip() == Some(plain);
         self.setup.policy.udp_send(ip, port)
-            || self.setup.peers.iter().any(typed)
+            || self.udp_peers().any(typed)
             || self.answers.contains(&(plain, port))
     }
 
@@ -917,7 +948,7 @@ impl IoTable {
     fn known(&self, ip: IpAddr) -> bool {
         let plain = ip.to_canonical();
         self.setup.policy.udp_from(ip)
-            || self.setup.peers.iter().any(|p| p.ip() == Some(plain))
+            || self.udp_peers().any(|p| p.ip() == Some(plain))
             || self.answers.iter().any(|(a, _)| *a == plain)
     }
 
@@ -1003,9 +1034,7 @@ impl IoTable {
         let ports = self.setup.policy.udp_name_ports(host);
         let name = name_of(host);
         let typed: Vec<u16> = self
-            .setup
-            .peers
-            .iter()
+            .udp_peers()
             .filter(|p| matches!(&p.host, PeerHost::Name(n) if *n == name))
             .map(|p| p.port)
             .collect();
@@ -1016,13 +1045,8 @@ impl IoTable {
             ));
         }
         let wait = Duration::from_millis(ms.max(1).into()).min(left);
-        if Arc::strong_count(&self.lookups) > MAX_LOOKUPS {
-            return Err(err(
-                Status::ResourceExhausted,
-                format!("at most {MAX_LOOKUPS} names at once"),
-            ));
-        }
-        let found = resolve_with(host, 0, wait, self.lookups.clone())?;
+        let held = self.lookup()?;
+        let found = resolve_with(host, 0, wait, held)?;
         self.admit(host, &ports, &typed, found.into_iter().map(|a| a.ip()))
     }
 
