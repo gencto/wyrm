@@ -510,6 +510,8 @@ struct Plc {
     /// Connections that came, and those of them that ended.
     came: std::sync::Arc<std::sync::atomic::AtomicU32>,
     ended: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    /// All that an answering one read.
+    heard: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
 }
 
 fn plc(ip: std::net::IpAddr, answers: bool) -> Plc {
@@ -520,18 +522,23 @@ fn plc(ip: std::net::IpAddr, answers: bool) -> Plc {
         addr: l.local_addr().unwrap(),
         came: Default::default(),
         ended: Default::default(),
+        heard: Default::default(),
     };
-    let (came, ended) = (p.came.clone(), p.ended.clone());
+    let (came, ended, heard) = (p.came.clone(), p.ended.clone(), p.heard.clone());
     std::thread::spawn(move || {
         for s in l.incoming() {
             let mut s = s.unwrap();
             came.fetch_add(1, SeqCst);
-            let ended = ended.clone();
+            let (ended, heard) = (ended.clone(), heard.clone());
             std::thread::spawn(move || {
                 let mut buf = [0; 64];
                 // a silent one takes nothing after its first read either
-                while answers && s.read(&mut buf).is_ok_and(|n| n > 0) {
-                    s.write_all(b"yes").unwrap();
+                let mut talks = answers;
+                while talks {
+                    let n = s.read(&mut buf).unwrap_or(0);
+                    heard.lock().unwrap().extend(&buf[..n]);
+                    // the other end may have closed with its last word
+                    talks = n > 0 && s.write_all(b"yes").is_ok();
                 }
                 if !answers {
                     std::thread::sleep(Duration::from_secs(60));
@@ -742,6 +749,85 @@ async fn the_host_closes_what_a_component_leaves_open() {
         h.stop().await;
         wait("all closed", 10, || p.ended() == p.came()).await;
     }
+}
+
+/// The last word of a driver arrives: what it sends when its connection is closed. One that does not
+/// return from its close is ended soon, whether it calls the host or not, and the link that is
+/// stopped does not wait for it. The connection opens again after that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_component_has_a_short_time_to_close() {
+    if !built("a_component_has_a_short_time_to_close") {
+        return;
+    }
+    for does in ["bye", "again", "spin", "calls"] {
+        let p = plc([127, 0, 0, 1].into(), true);
+        let mut params = p.typed().to_vec();
+        params.push(("leak", does.into()));
+        let mut cfg = config("tcp", tree(&[("c", conn(&params, &[]))]));
+        cfg.net = wyrm_wasm_host::NetPolicy::parse(&p.addr.to_string()).unwrap();
+        // the time of its other calls is no measure for this one
+        cfg.call_ms = 20_000;
+        let h = TestHarness::<DriverLink>::start(cfg).await;
+        up(&h, "c").await;
+        assert_eq!((p.came(), p.ended()), (1, 0));
+        assert!(p.heard.lock().unwrap().is_empty());
+        let begun = Instant::now();
+        let a = act(&h, "c", "stop", map(&[])).await;
+        assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+        wait("closed", 10, || p.ended() == 1).await;
+        let took = begun.elapsed();
+        assert!(took < Duration::from_secs(5), "{does}: {took:?}");
+        assert_eq!(p.heard.lock().unwrap().as_slice(), b"bye", "{does}");
+        // nothing is opened in a close
+        assert_eq!(p.came(), 1, "{does}");
+        let a = act(&h, "c", "start", map(&[])).await;
+        assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+        wait("a new connection", 10, || p.came() == 2).await;
+        up(&h, "c").await;
+        h.stop().await;
+        wait("closed with the link", 10, || p.ended() == 2).await;
+        assert_eq!(p.heard.lock().unwrap().as_slice(), b"byebye", "{does}");
+    }
+}
+
+/// A device that takes nothing does not hold the close.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deaf_device_does_not_hold_the_close() {
+    use std::io::Read;
+    if !built("a_deaf_device_does_not_hold_the_close") {
+        return;
+    }
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = l.local_addr().unwrap();
+    let port = Value::UInt(at.port().into());
+    let to = ("plc", at.ip().to_string().into());
+    let c = conn(&[to, ("plc_port", port), ("leak", "flood".into())], &[]);
+    let mut cfg = config("tcp", tree(&[("c", c)]));
+    cfg.net = wyrm_wasm_host::NetPolicy::parse(&at.to_string()).unwrap();
+    cfg.call_ms = 20_000;
+    let h = TestHarness::<DriverLink>::start(cfg).await;
+    up(&h, "c").await;
+    let (mut s, _) = l.accept().unwrap();
+    s.set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    let a = act(&h, "c", "stop", map(&[])).await;
+    assert_eq!(status(&a), Some(Status::Ok), "{a:?}");
+    // it reads nothing until the close is over; then it finds what was sent before, and the end
+    tokio::time::sleep(wyrm_wasm_host::CLOSE * 6).await;
+    let (mut buf, mut got) = (vec![0; 1 << 16], 0);
+    let end = loop {
+        match s.read(&mut buf) {
+            Ok(0) => break Ok(()),
+            Ok(n) => got += n,
+            Err(e) => break Err(e.kind()),
+        }
+    };
+    assert!(got > 0);
+    assert!(
+        matches!(end, Ok(()) | Err(std::io::ErrorKind::ConnectionReset)),
+        "still open after {got} bytes: {end:?}"
+    );
+    h.stop().await;
 }
 
 /// A stop ends the read of a silent device, and the write to one that takes nothing.

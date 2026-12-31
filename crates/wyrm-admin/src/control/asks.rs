@@ -12,7 +12,8 @@ use wyrm_link_sdk::TestHarness;
 
 /// It runs every component. `host` of a connection is an address and `port` a serial port, but for
 /// the packages `cold` and `cold-ports`, whose component is not loaded. The marks of a component are
-/// at its end, after `marks:`; those of a serial port begin with `/`.
+/// at its end, after `marks:`; those of a serial port begin with `/`. A space is between two, or a
+/// `;` when a mark has spaces of its own.
 struct Components;
 
 struct Runs;
@@ -75,7 +76,9 @@ impl EmbeddedHost for Components {
         match text.rsplit_once("marks:").map(|(_, m)| m) {
             Some("unread") => Err(LinkError::internal("it does not describe itself")),
             Some(m) => {
-                let (ports, hosts): (Vec<_>, _) = m.split(' ').partition(|n| n.starts_with('/'));
+                let by = if m.contains(';') { ';' } else { ' ' };
+                let all = m.split(by).filter(|n| !n.is_empty());
+                let (ports, hosts): (Vec<_>, _) = all.partition(|n| n.starts_with('/'));
                 Ok(Reach {
                     net: hosts.into_iter().map(str::to_owned).collect(),
                     serial: ports.iter().map(|p| p[1..].to_owned()).collect(),
@@ -1352,6 +1355,32 @@ async fn the_other_form_of_a_driver_with_serial_ports() {
     );
 }
 
+/// The mark of an address for TCP, as a component gives it.
+const TCP_HOST: &str = "it may send to the address that a person enters in host (tcp to the port \
+                        in port, default 102)";
+
+/// A driver component that opens TCP connections names the param of the address and the port. An
+/// update that makes a TCP address of one for datagrams asks again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_tcp_address_of_a_component_installed_and_updated() {
+    let tcp = "host (tcp to the port in port, default 102);";
+    let b = Here::new("asks-tcp").start().await;
+    assert_eq!(
+        b.asks("links", "install_zip", as_link("p", probe("1.0.0", tcp)))
+            .await,
+        installs("probe 1.0.0", &[TCP_HOST])
+    );
+    let here = Here::new("asks-tcp-update");
+    let udp = "host (udp to the port in port, default 102);";
+    let p = here.package(&probe("1.0.0", udp));
+    here.link("p", &p, &map(&[]), Vec::new());
+    let b = here.start().await;
+    let said = b
+        .asks("links", "install_zip", as_link("p", probe("2.0.0", tcp)))
+        .await;
+    assert!(said.contains(TCP_HOST), "{said}");
+}
+
 /// Who accepts what a move names gets the link on the other form; marks that nobody can read are
 /// named too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1361,6 +1390,10 @@ async fn a_move_goes_on_when_it_is_accepted() {
     let host = "it may send to the address that a person enters in host";
     for (n, (marks, asks)) in [
         ("marks:host", &["1 serial port", host][..]),
+        (
+            "marks:host (tcp to the port in port, default 102);",
+            &["1 serial port", TCP_HOST],
+        ),
         ("marks:unread", &["1 serial port", UNREAD, PORT_UNREAD]),
     ]
     .into_iter()

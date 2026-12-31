@@ -232,6 +232,20 @@ impl Signal {
     }
 }
 
+/// All the time that a component has to close its connection: a message or two to a device that
+/// keeps a place for it. It may send in this time, and what still runs after it is ended.
+pub const CLOSE: Duration = Duration::from_millis(250);
+
+/// What a call is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// `describe`: the clocks stand and random bytes are 0.
+    Describe,
+    Usual,
+    /// `close`: the time of the guest itself ends with the call.
+    Close,
+}
+
 /// One call: its number, which grows from call to call, and when it ends.
 #[derive(Debug, Clone, Copy)]
 pub struct Op {
@@ -276,13 +290,16 @@ pub(crate) struct DriverCtx {
     /// What the component says of itself is then the same in each instance: the params that a
     /// person was told of at the install are those of the link that runs.
     fixed: bool,
+    /// The call is a `close`: nothing of it goes on after its end.
+    closing: bool,
     /// The sockets of the open connection.
     io: Option<Box<dyn DriverIo>>,
 }
 
 impl DriverCtx {
-    fn begin(&mut self, op: Op, fixed: bool) {
-        self.fixed &= fixed;
+    fn begin(&mut self, op: Op, kind: Kind) {
+        self.fixed &= kind == Kind::Describe;
+        self.closing = kind == Kind::Close;
         self.op = op;
         self.cut_at = (op.seq == 0).then(Instant::now);
         self.logs = 0;
@@ -411,11 +428,23 @@ impl DriverCtx {
         Ok((io, move |d| signal.pause(&op, d), op))
     }
 
+    /// A connection that is closed opens nothing more: it may send, and wait for the answer.
+    fn may_open(&self) -> Result<(), AppError> {
+        match self.closing {
+            false => Ok(()),
+            true => Err(AppError::new(
+                Status::PermissionDenied,
+                "close: nothing is opened any more",
+            )),
+        }
+    }
+
     /// `tcp.connect`. Its time is never longer than the call's.
     fn tcp_connect(&mut self, host: &str, port: u16, ms: u32) -> Result<ConnId, AppError> {
         if host.len() > MAX_HOST {
             return Err(AppError::new(Status::InvalidParameter, "a host name"));
         }
+        self.may_open()?;
         let (io, mut pause, op) = self.io_and_pause()?;
         io.tcp_connect(host, port, op.within(ms), &mut pause)
     }
@@ -491,6 +520,13 @@ impl DriverCtx {
     /// call is over.
     fn go_on(&mut self) -> wasmtime::Result<Duration> {
         let now = Instant::now();
+        if self.closing {
+            let left = self.op.end.saturating_duration_since(now);
+            return match left.is_zero() {
+                false => Ok(left.min(self.limits.time)),
+                true => Err(Trap::Interrupt.into()),
+            };
+        }
         if !self.is_cut(&self.signal.lock(), now) {
             return Ok(self.limits.time);
         }
@@ -570,6 +606,7 @@ fn link_udp(l: &mut Linker<Ctx>) -> wasmtime::Result<()> {
     let mut i = l.instance(Import::IoUdp.name())?;
     i.func_wrap("bind", |cx, (o,): (udp::Options,)| {
         io(cx, |d| {
+            d.may_open()?;
             let o = UdpOptions {
                 port: o.port,
                 addr: opt_ip(o.addr.as_deref())?,
@@ -597,6 +634,7 @@ fn link_udp(l: &mut Linker<Ctx>) -> wasmtime::Result<()> {
             if host.len() > MAX_HOST {
                 return Err(AppError::new(Status::InvalidParameter, "a host name"));
             }
+            d.may_open()?;
             let (io, left) = d.io()?;
             let wait = Duration::from_millis(ms.into()).min(left).min(RESOLVE_WAIT);
             let all = io.udp_resolve(&host, wait)?;
@@ -692,6 +730,7 @@ fn link_serial(l: &mut Linker<Ctx>) -> wasmtime::Result<()> {
     })?;
     i.func_wrap("open", |cx, (name, s): (String, serial::Settings)| {
         io(cx, |d| {
+            d.may_open()?;
             let (io, mut pause, _) = d.io_and_pause()?;
             io.serial_open(&name, &settings(&s), &mut pause)
                 .map(|p| p.0)
@@ -887,6 +926,7 @@ impl DriverRunner {
                 logs: 0,
                 start: Instant::now(),
                 fixed: true,
+                closing: false,
                 io: None,
             }),
             ..Ctx::new(limits.memory_bytes)
@@ -925,12 +965,12 @@ impl DriverRunner {
         op: Op,
         f: impl FnOnce(&framework_world::FrameworkDriver, &mut Store<Ctx>) -> wasmtime::Result<R>,
     ) -> Result<R, Error> {
-        self.call_as(false, op, f)
+        self.call_as(Kind::Usual, op, f)
     }
 
     fn call_as<R>(
         &mut self,
-        fixed: bool,
+        kind: Kind,
         op: Op,
         f: impl FnOnce(&framework_world::FrameworkDriver, &mut Store<Ctx>) -> wasmtime::Result<R>,
     ) -> Result<R, Error> {
@@ -938,9 +978,13 @@ impl DriverRunner {
             return Err(Error::Trap("no instance".into()));
         };
         if let Some(d) = store.data_mut().driver.as_mut() {
-            d.begin(op, fixed);
+            d.begin(op, kind);
         }
         arm(store, &self.limits)?;
+        if kind == Kind::Close {
+            let left = op.end.saturating_duration_since(Instant::now());
+            store.data_mut().deadline.set(left.min(self.limits.time));
+        }
         let r = f(&world.0, store);
         store.data_mut().deadline.rest();
         if let Some(d) = store.data().driver.as_ref() {
@@ -963,7 +1007,7 @@ impl DriverRunner {
     /// The same answer in each instance: see `DriverCtx::fixed`. The limits do not change it either,
     /// since a component that goes past one is ended and has no answer.
     pub fn describe(&mut self) -> Result<Vec<u8>, Error> {
-        self.call_as(true, Op::pure(), |w, s| w.call_describe(s))
+        self.call_as(Kind::Describe, Op::pure(), |w, s| w.call_describe(s))
     }
 
     pub fn check(&mut self, level: u8, configs: &[u8]) -> Result<Answer, Error> {
@@ -1025,8 +1069,14 @@ impl DriverRunner {
         self.call(Op { idle: true, ..op }, |w, s| w.call_idle(s, timeout_ms))
     }
 
-    pub fn close(&mut self, op: Op) -> Result<(), Error> {
-        self.call(op, |w, s| w.call_close(s))
+    /// Call number `seq`. It lasts [`CLOSE`] at most, whatever the component does.
+    pub fn close(&mut self, seq: u64) -> Result<(), Error> {
+        let op = Op {
+            seq,
+            end: Instant::now() + CLOSE,
+            idle: false,
+        };
+        self.call_as(Kind::Close, op, |w, s| w.call_close(s))
     }
 }
 
@@ -1053,8 +1103,29 @@ mod tests {
             logs: 0,
             start: Instant::now(),
             fixed: false,
+            closing: false,
             io: None,
         }
+    }
+
+    /// The time of the guest itself ends with a `close`, however often it calls the host.
+    #[test]
+    fn a_close_has_no_time_after_its_end() {
+        let s = Signal::default();
+        let end = Duration::from_millis(40);
+        let mut c = ctx(op(1, false), &s);
+        let closing = Op {
+            end: Instant::now() + end,
+            ..op(2, false)
+        };
+        c.begin(closing, Kind::Close);
+        assert!(c.go_on().unwrap() <= end);
+        assert!(c.may_open().is_err());
+        std::thread::sleep(end);
+        assert!(c.go_on().is_err());
+        // another call that is over has its time to return
+        c.begin(closing, Kind::Usual);
+        assert!(c.go_on().is_ok() && c.may_open().is_ok());
     }
 
     fn op(seq: u64, idle: bool) -> Op {
@@ -1344,7 +1415,7 @@ mod tests {
         let mut c = ctx(op(1, false), &s);
         c.limits = limits;
         assert_eq!(c.go_on().unwrap(), full);
-        c.begin(Op::pure(), false);
+        c.begin(Op::pure(), Kind::Usual);
         std::thread::sleep(Duration::from_millis(8));
         let left = c.go_on().unwrap();
         assert!(left <= full - Duration::from_millis(8), "{left:?}");

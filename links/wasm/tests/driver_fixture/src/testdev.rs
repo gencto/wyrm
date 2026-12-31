@@ -81,7 +81,8 @@ pub struct Conn {
     #[cfg(feature = "tcp")]
     #[param(default = 102, min = 1, max = 65535)]
     pub plc_port: u16,
-    /// What `open` does with a connection to `plc` that it never closes.
+    /// What `open` does with a connection to `plc` that it never closes, or what the end of the
+    /// transport does with one.
     #[cfg(feature = "tcp")]
     #[param(default = "")]
     pub leak: String,
@@ -89,18 +90,64 @@ pub struct Conn {
 
 /// Never closed by the driver: the host has to.
 #[cfg(feature = "tcp")]
-async fn leak(conn: &Conn) -> Result<(), DriverError> {
+async fn leak(conn: &Conn) -> Result<Option<Bye>, DriverError> {
     if conn.leak.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let told = |e: std::io::Error| DriverError::Transport(e.to_string());
     let at = format!("{}:{}", conn.plc, conn.plc_port);
     let s = wyrm_link_io::TcpStream::connect(&at).await.map_err(told)?;
+    let does = conn.leak.as_str();
+    if matches!(does, "bye" | "spin" | "calls" | "again" | "flood") {
+        return Ok(Some(Bye(s, does.to_owned(), at)));
+    }
     std::mem::forget(s);
-    match conn.leak.as_str() {
+    match does {
         "fail" => Err(DriverError::Transport("as it was told".into())),
         "panic" => panic!("as it was told"),
-        _ => Ok(()),
+        _ => Ok(None),
+    }
+}
+
+/// A connection, and what is done when the transport ends.
+#[cfg(feature = "tcp")]
+pub struct Bye(wyrm_link_io::TcpStream, String, String);
+
+#[cfg(feature = "tcp")]
+impl Drop for Bye {
+    fn drop(&mut self) {
+        use std::task::{Context, Waker};
+        use tokio::io::AsyncWrite;
+        let mut cx = Context::from_waker(Waker::noop());
+        // one poll: nothing runs a future any more
+        let mut send = |b: &[u8]| {
+            let sent = std::pin::Pin::new(&mut self.0).poll_write(&mut cx, b);
+            matches!(sent, std::task::Poll::Ready(Ok(_)))
+        };
+        if self.1 == "flood" {
+            let much = vec![0; 1 << 16];
+            while send(&much) {}
+            return;
+        }
+        std::hint::black_box(send(b"bye"));
+        match self.1.as_str() {
+            "again" => {
+                let mut more = std::pin::pin!(wyrm_link_io::TcpStream::connect(&self.2));
+                for _ in 0..8 {
+                    let r = std::future::Future::poll(more.as_mut(), &mut cx);
+                    if r.is_ready() {
+                        break;
+                    }
+                }
+            }
+            "spin" => loop {
+                std::hint::black_box(&self.1);
+            },
+            "calls" => loop {
+                std::hint::black_box(wyrm_link_io::Instant::now());
+            },
+            _ => {}
+        }
     }
 }
 
@@ -145,6 +192,8 @@ pub struct Point {
 }
 
 pub struct Transport {
+    #[cfg(feature = "tcp")]
+    _bye: Option<Bye>,
     polls: u64,
     slow: Duration,
     ticks: Arc<AtomicU64>,
@@ -176,7 +225,7 @@ impl Driver for TestDev {
 
     async fn open(conn: &Conn) -> Result<Transport, DriverError> {
         #[cfg(feature = "tcp")]
-        leak(conn).await?;
+        let bye = leak(conn).await?;
         let ticks = Arc::new(AtomicU64::new(0));
         let task = conn.task.then(|| {
             let ticks = ticks.clone();
@@ -188,6 +237,8 @@ impl Driver for TestDev {
             })
         });
         Ok(Transport {
+            #[cfg(feature = "tcp")]
+            _bye: bye,
             polls: 0,
             slow: Duration::from_millis(conn.slow_ms.into()),
             ticks,

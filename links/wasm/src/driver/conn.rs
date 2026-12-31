@@ -331,16 +331,11 @@ fn work(inst: &mut Inst, rx: &Receiver<Msg>) {
             }
             Msg::Close(seq) => {
                 linger = Some(Instant::now() + LINGER);
-                let op = Op {
-                    seq,
-                    end: Instant::now(),
-                    idle: false,
-                };
                 if let Some(r) = inst.runner.as_mut().filter(|r| r.is_live()) {
-                    if let Err(e) = r.close(op) {
+                    if let Err(e) = r.close(seq) {
                         tracing::debug!("close: {}", trap(&e));
                     }
-                    // what the driver left open is closed too
+                    // what the driver left open is closed too; a trap closed it with the instance
                     r.set_io(None);
                 }
             }
@@ -425,7 +420,8 @@ pub struct HostPort {
 }
 
 impl Drop for HostPort {
-    /// Closed without waiting: what runs is cut, then the instance closes its transport.
+    /// Closed without waiting: what runs is cut, then the instance closes its transport, in
+    /// [`wyrm_wasm_host::CLOSE`] at most. Who stops the link does not wait for it.
     fn drop(&mut self) {
         self.worker
             .signal
