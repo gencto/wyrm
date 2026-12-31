@@ -31,6 +31,8 @@ use super::backups::{BackupError, FileError};
 use super::claims::PackageClaim;
 use super::consent::{Accepted, Ask, Asks, Owner, RollbackBy};
 use super::params_reach::{net_in_connections, packages_of, Marks};
+pub(super) use super::replace::drop_older_version;
+use super::replace::{clear_or_reuse_version_dir, register_version, updated_def, TakenPoints};
 use super::restore::RestoreError;
 use super::ComponentError;
 use super::{
@@ -465,14 +467,6 @@ fn update_of(ctl: &Control, p: &PackageDef) -> (String, bool, bool) {
     }
 }
 
-/// The restore points an update took: as its result shows them, and by
-/// link (`PreviousDef::points`).
-#[derive(Default)]
-struct TakenPoints {
-    shown: Vec<String>,
-    ids: Vec<(String, String)>,
-}
-
 /// The links that an update puts on the new version, with what they are asked for
 /// ([`Admin::change_to`]).
 pub(super) struct Change {
@@ -506,42 +500,6 @@ fn rights_asked(
 /// accepted with (ADR 0086). Nothing is given by it: a path is a person's to give.
 fn more_ports(new: &Capabilities, had: u32) -> Option<String> {
     (new.serial() > had).then(|| new.serial_ask()).flatten()
-}
-
-/// Whether the directory of the new version `def` under `root` is there
-/// already, as the kept version of `old` (the same bytes: reused). One that
-/// is the kept version with other bytes refuses the update; one that is
-/// neither is what an install that ended before its registry record left
-/// behind, and is removed here.
-fn clear_or_reuse_version_dir(
-    old: &PackageDef,
-    def: &PackageDef,
-    root: &std::path::Path,
-) -> Result<bool, UpdateError> {
-    // the kept version again (same bytes): its directory is there already
-    let reuse = old
-        .previous
-        .as_deref()
-        .is_some_and(|p| p.def.version == def.version && p.def.sha256 == def.sha256);
-    if !reuse && packages::dir(root, def).exists() {
-        if old
-            .previous
-            .as_deref()
-            .is_some_and(|p| p.def.version == def.version)
-        {
-            return Err(UpdateError::OnDisk {
-                name: def.name.clone(),
-                version: def.version.clone(),
-            });
-        }
-        // neither the installed version nor the kept one: what an
-        // install that ended before its registry record left behind; the new
-        // files go in its place, never beside what it holds
-        let left = packages::dir(root, def);
-        crate::nofollow::remove_any(&left)
-            .map_err(|e| UpdateError::Left(FileError::new(&left, e)))?;
-    }
-    Ok(reuse)
 }
 
 /// The report of an update from `old` to `def` that started at `now`:
@@ -592,38 +550,6 @@ fn update_detail(
     )
 }
 
-/// The registry's record of the new version `def` of `old` once the
-/// update of `report` started: `old` is kept until `keep_until`, with the
-/// restore points of its links (`points`).
-fn updated_def(
-    def: &PackageDef,
-    old: &PackageDef,
-    report: &UpdateReport,
-    points: Vec<(String, String)>,
-    keep_until: u64,
-) -> PackageDef {
-    let mut new = def.clone();
-    new.previous = Some(Box::new(PreviousDef {
-        def: old.bare(),
-        keep_until,
-        replaced: report.at,
-        changes_state: report.changes_state,
-        points,
-    }));
-    new.last_update = Some(report.clone());
-    new
-}
-
-/// One version is kept: the one before `old` goes (unless it is `def`
-/// again).
-pub(super) fn drop_older_version(old: &PackageDef, def: &PackageDef, root: &std::path::Path) {
-    if let Some(pp) = old.previous.as_deref() {
-        if pp.def.version != def.version {
-            wyrm_core::files::discard_dir(&packages::dir(root, &pp.def));
-        }
-    }
-}
-
 /// What the result of an update of package `name` says of its check, which
 /// goes on by itself.
 fn checking_message(name: &str, auto_rollback_s: u32) -> String {
@@ -634,16 +560,6 @@ fn checking_message(name: &str, auto_rollback_s: u32) -> String {
              back with every node in {s} s): sys/packages/{name}/last_update"
         ),
     }
-}
-
-/// The new version `def` is the installed one: its component published (a
-/// WASM package), then its record `new` in the registry.
-fn register_version(ctl: &Control, def: &PackageDef, new: &PackageDef) -> Result<(), UpdateError> {
-    if def.kind == PackageKind::Wasm {
-        ctl.publish_component(def)?;
-    }
-    ctl.apply(Op::PutPackage(new.clone()))
-        .map_err(UpdateError::Registry)
 }
 
 /// The links that run code of the package `name` ([`packages_of`]).
@@ -1234,11 +1150,11 @@ fn restores_data(
 
 /// One link of a package before its update.
 #[derive(Debug, Clone)]
-struct LinkBefore {
-    id: String,
+pub(super) struct LinkBefore {
+    pub(super) id: String,
     /// Its keys; `None`: it did not answer (stopped, or more keys than one
     /// read returns), so the check only waits for it to answer.
-    keys: Option<BTreeSet<String>>,
+    pub(super) keys: Option<BTreeSet<String>>,
 }
 
 /// What the health check of one update needs.
@@ -1617,35 +1533,6 @@ impl Admin {
             });
         }
         before
-    }
-
-    /// The restore point of each of `links` (with the keys it had,
-    /// `before`) for the update of package `name` from version `old`, taken
-    /// one by one until one fails: the points taken, and that failure.
-    async fn take_points(
-        &self,
-        links: &[LinkDef],
-        before: &[LinkBefore],
-        name: &str,
-        old: &str,
-        sub: &str,
-    ) -> (TakenPoints, Result<(), UpdateError>) {
-        let mut points = TakenPoints::default();
-        let mut taken = Ok(());
-        for (l, b) in links.iter().zip(before) {
-            let listed = b.keys.as_ref().map(|k| k.iter().cloned().collect());
-            match self.take_restore_point(&l.id, name, old, listed, sub).await {
-                Ok(p) => {
-                    points.shown.push(format!("{} ({} B)", l.id, p.size));
-                    points.ids.push((l.id.clone(), p.id));
-                }
-                Err(e) => {
-                    taken = Err(UpdateError::Point(e));
-                    break;
-                }
-            }
-        }
-        (points, taken)
     }
 
     /// `links`, stopped for their restore points, started again on the old

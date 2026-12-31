@@ -888,17 +888,40 @@ mod tests {
         b.session.close().await.unwrap();
     }
 
-    /// `action` goes on until it waits for the first time.
-    async fn waits<T>(action: &mut std::pin::Pin<Box<impl std::future::Future<Output = T>>>) {
+    /// `test` on a runtime with one blocking thread, so that [`waits`] can hold it.
+    fn on_one_blocking_thread(test: impl std::future::Future<Output = ()>) {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(test);
+    }
+
+    /// `action` goes on until it waits for its look on a blocking thread ([`Control::looks`]).
+    /// The look does not begin before the result is dropped: a look that is over when it is
+    /// first waited for lets the same poll go on to the write.
+    #[must_use]
+    async fn waits<T>(
+        action: &mut std::pin::Pin<Box<impl std::future::Future<Output = T>>>,
+    ) -> std::sync::mpsc::Sender<()> {
+        let (go, held) = std::sync::mpsc::channel();
+        drop(tokio::task::spawn_blocking(move || held.recv()));
         let first = std::future::poll_fn(|cx| {
             std::task::Poll::Ready(action.as_mut().poll(cx).is_pending())
         });
         assert!(first.await, "it is under way");
+        go
     }
 
     /// An edit writes over the params that it read, with nothing of others in between.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn an_edit_is_of_what_it_read() {
+    #[test]
+    fn an_edit_is_of_what_it_read() {
+        on_one_blocking_thread(edit_of_what_it_read());
+    }
+
+    async fn edit_of_what_it_read() {
         let b = attached("edit-of", vec![def("z", "slow", 1)]).await;
         b.gate.go.add_permits(5);
         b.until("it runs", |b| b.up() == 1).await;
@@ -908,16 +931,18 @@ mod tests {
         let has = || decode_params(&b.ctl.registry().links["z"].params);
 
         let mut meanwhile = edit();
-        waits(&mut meanwhile).await;
+        let look = waits(&mut meanwhile).await;
         let (id, mode) = ("z".to_owned(), Mode::Embedded);
         let params = params("theirs");
         b.ctl.apply(Op::Update { id, mode, params }).unwrap();
+        drop(look);
         assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
         assert_eq!(has(), to("theirs"));
 
         let mut meanwhile = edit();
-        waits(&mut meanwhile).await;
+        let look = waits(&mut meanwhile).await;
         let held = b.ctl.claim_link("z").unwrap();
+        drop(look);
         assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
         assert_eq!(has(), to("theirs"));
         drop(held);
@@ -1039,8 +1064,12 @@ mod tests {
     }
 
     /// What a link gets is what it waited for when it was asked for, on the link as it is.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn the_grants_that_a_link_waits_for_are_of_the_link_as_it_is() {
+    #[test]
+    fn the_grants_that_a_link_waits_for_are_of_the_link_as_it_is() {
+        on_one_blocking_thread(grants_of_the_link_as_it_is());
+    }
+
+    async fn grants_of_the_link_as_it_is() {
         let gate = gate();
         let (ctl, _asks) = control_asking("accept-of", Arc::new(Slow(gate.clone())));
         let b = attached_to(ctl, gate, Vec::new()).await;
@@ -1063,13 +1092,14 @@ mod tests {
 
         // the link is another one
         let mut meanwhile = accept();
-        waits(&mut meanwhile).await;
+        let look = waits(&mut meanwhile).await;
         let path = "wy/{site}/downstream/x";
         admin.set_grant("a", path, Perm::Read, "t").unwrap();
+        drop(look);
         assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
         // its package asks for something else
         let mut meanwhile = accept();
-        waits(&mut meanwhile).await;
+        let look = waits(&mut meanwhile).await;
         let asked = b.ctl.registry().packages["acme"].clone();
         let mut more = asked.clone();
         more.host = Some(HostGrants {
@@ -1077,12 +1107,14 @@ mod tests {
             ..more.host.unwrap()
         });
         b.ctl.apply(Op::PutPackage(more)).unwrap();
+        drop(look);
         assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
         b.ctl.apply(Op::PutPackage(asked)).unwrap();
         // an operation has it
         let mut meanwhile = accept();
-        waits(&mut meanwhile).await;
+        let look = waits(&mut meanwhile).await;
         let held = b.ctl.claim_package("acme").unwrap();
+        drop(look);
         assert_eq!(meanwhile.await.unwrap_err().status, Status::Busy);
         drop(held);
         assert!(has().is_empty());
