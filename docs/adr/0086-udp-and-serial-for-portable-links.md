@@ -1529,6 +1529,87 @@ gets a new instance with the next open. Then the host closes what is left open, 
 
 **What breaks.** Nothing that is installed. A component that imports `wyrm:io/tcp` needs a broker of this version.
 
+### bacnet
+
+A new link still gets the process form (`prefer: process`).
+
+`links/bacnet` in both forms from one source: the process package `bacnet` and the component package
+`bacnet-wasm`. No interface, world or trait changed, and no function of the link lacks in the component:
+`wasm_lacks` is empty. The link never had BACnet MS/TP on a serial port, in any form.
+
+- `crates/wyrm-link-io`: `bind_broadcast(at)` for wasm32, a UDP socket that may send broadcasts. `wyrm:io/udp` had the
+  option from step 1; the drivers had no way to ask for it.
+- `links/bacnet/src/lib.rs`: time and sockets of `wyrm-link-io`, marks on `broadcast` and `bbmd` of a connection,
+  `export_driver!(BacnetDriver, udp)`.
+- The package asks for `udp:bind:47808` and `udp:broadcast:47808`. An install and `use_package` name both. When they
+  are done, their answer says that devices stay unreachable until the network is added: for each component that asks for a
+  local port or broadcasts while the list names no address (`packages::peers_note`).
+- `links/official.json`: `bacnet` has the form `wasm` (`bacnet-wasm`) and `prefer: process`.
+
+**Decided while building:**
+
+| Question | Decision | Why |
+|---|---|---|
+| The address of a device. Section 5 says that one typed into a device is a grant too | It is none. The person adds `udp:<network>:47808` to the link's `net`, and a device with an address says in `error` which entry lacks. One without an address says that it did not answer Who-Is, because the host drops the answer: `udp_dropped` of the link shows it | Marks are for params of a connection only, since step 3. Devices found by Who-Is need the entry of the network in any case (rule 6), so a link has one rule and not two |
+| A link without a `udp:broadcast` entry | In the component the port opens and sends to single addresses. In the process form a refusal stays the error `enable broadcast` | A BBMD and devices with an address need no broadcast. Who-Is to `255.255.255.255` then fails with the text of the host |
+| The first invoke id to a device | A random one, in both forms | The table of ids is empty in each new instance, so after an edit or a trap. A process has the same gap when it restarts |
+| The end of a wait on a busy segment | The driver reads the clock before each receive, in both forms | `timeout_at` takes a datagram that is there also after its deadline. The driver drops what it does not wait for (an I-Am during a request, a late reply, another sender) and receives again. With broadcasts that never stop, a request of the component never ended |
+
+**What breaks:** nothing that is installed. `bacnet-wasm` needs a broker of this version (`wasm_min_broker`).
+
+**Tests.** `links/bacnet/tests/sim.rs` runs its 23 scenarios in both forms. New are: a flood of broadcasts does not hold a request; a component keeps to its
+`net` list, and Who-Is to a broadcast address in both forms (Linux only: the loopback of macOS has none). A test of `wyr` pins what the shipped package asks for. The e2e
+`a_bacnet_link_goes_from_process_to_component_and_back` moves a link with `use_package` and back. **Not
+tested:** a real device, and a real subnet with broadcast I-Ams.
+
+**What was measured.** `links/bacnet/examples/bacnet_forms.rs`, as `snmp_forms` for SNMP: links × connections ×
+devices × points, polled each second. A poll reads the value and the status flags of each point. The simulator is a
+process of its own that is not counted. Mac (M4 Max), medians of three runs, binaries of commit 9cc85a8b. Other builds
+ran on the machine at the same time (load 7 to 24), so small differences say nothing.
+
+| CPU, ms per second | Embedded | Process | Component | Component / process |
+|---|---|---|---|---|
+| 1×1×5×100, 500 values/s | 1.9 | 3.4 | 3.1 | 0.91 |
+| 1×1×10×100, 1 000 values/s | 3.2 | 5.2 | 4.4 | 0.84 |
+| 1×1×20×100, 2 000 values/s | 6.0 | 10.2 | 8.4 | 0.82 |
+| 1×20×1×100, 20 connections | 14.5 | 19.2 | 24.5 | 1.28 |
+| 1×1×100×1, 100 polls/s of one value | 4.1 | 11.3 | 7.4 | 0.66 |
+| 1×1×5×100, a subscriber on all values | 4.4 | 4.3 | 5.2 | 1.21 |
+| 1×1×20×100, the same | 7.7 | 11.4 | 11.1 | 0.97 |
+| 1×1×100×1, the same | 3.5 | 11.2 | 7.5 | 0.67 |
+
+| Figure | Embedded | Process | Component |
+|---|---|---|---|
+| `~set` with its read-back beside 1 000 values/s, p50, ms | 0.43 | 0.59 | 0.74 |
+| The same, p99, range of eight runs, ms | 0.5 to 35 | 0.9 to 41 | 0.8 to 33 |
+| First value after the start, 50 points, ms | 13 | 17 | 427, code kept 13 |
+| First value of every device, 10 000 points, ms | 504 | 454 | 963, code kept 570 |
+| CPU of the start with 50 points, ms | 8 | 16 | 416, code kept 11 |
+| Peak resident memory of that start, MiB | 15 | 29 | 52, code kept 21 |
+| Memory at rest, no link, MiB | 3.5 | 3.5 | 3.5 |
+| 1 × 1 link × connection, 50 points each | 5.8 | 11.1 | 15.9 |
+| 1 × 4 | 9.6 | 15.1 | 38.5 |
+| 1 × 10 | 17.0 | 23.1 | 46.5 |
+| 2 × 1, two components | 7.0 | 17.8 | 45.2 |
+| 4 × 1, four components | 9.4 | 31.0 | 51.6 |
+
+The p99 of `~set` is the load of the machine: each form had runs under 1 ms and over 30 ms.
+Memory is the "physical footprint" of macOS, which jumps for the component (15.9 to 45.2 MiB for a second link, then 3.2
+for each further one). Only the board says what a further link costs.
+
+| Gate, decided on 2026-12-29 | Reading on the Mac |
+|---|---|
+| CPU at most 1.5 times the process form | Holds: 0.66 to 1.28 |
+| First value at most 5 s later than the process form | Holds: 0.4 s, 0.5 s with 10 000 points |
+| No poll missed | Holds: `missed_s` is 0.0 in all 72 CPU runs. It leaves out one poll of each device, for the edges of the window. The simulator counted at least 99.1 % of the properties due in each median (3 965 of 4 000 a second, the process form with 20 connections); of the component 99.4 % |
+
+**Raspberry Pi 4B, 64-bit:** not measured yet. The gates are for the board, so they are open until its figures stand here.
+
+**The same on a board.** Build as in step 2, with `-p wyrm-link-bacnet --example bacnet_forms`, and the component with
+`cargo build --release -p wyrm-link-bacnet --lib --no-default-features --features wasm --target
+wasm32-unknown-unknown`. Stop the broker and run `./bacnet_forms --component wyrm_link_bacnet.wasm`. It takes about
+half an hour. `--only <word>` takes a part of the cases (`cpu/`, `cpu-watched/`, `set/`, `memory/`, `start/`).
+
 ### EtherNet/IP
 
 `enip` is the first link over TCP with both forms: the process package `enip` and the component package `enip-wasm`,

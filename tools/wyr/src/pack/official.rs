@@ -323,6 +323,24 @@ mod tests {
         assert_eq!(asked, 8);
     }
 
+    /// What each component of a hardware protocol asks the person for beside the addresses that
+    /// stand in its connections (ADR 0086). A new line here is a new question at an install.
+    #[test]
+    fn the_components_of_drivers_ask_for_no_more_than_this() {
+        let crates = cargo_metadata(&root().join("Cargo.toml")).unwrap().packages;
+        let asks = |krate: &str| {
+            let p = crates.iter().find(|p| p.name == krate).unwrap();
+            let m = plan(p, Some(PackageForm::Wasm)).unwrap().manifest;
+            let c = m.capabilities.unwrap_or_default();
+            (c.net.join(" "), c.serial())
+        };
+        assert_eq!(asks("wyrm-link-snmp"), (String::new(), 0));
+        assert_eq!(asks("wyrm-link-mbus"), (String::new(), 1));
+        let bacnet = "udp:bind:47808 udp:broadcast:47808";
+        assert_eq!(asks("wyrm-link-bacnet"), (bacnet.into(), 0));
+        assert_eq!(asks("wyrm-link-enip"), (String::new(), 0));
+    }
+
     fn krate(name: &str, version: &str, meta: serde_json::Value, cdylib: bool) -> CargoPackage {
         let mut targets = vec![CargoTarget {
             name: name.into(),

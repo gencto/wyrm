@@ -506,6 +506,10 @@ pub fn component_with(package: &str, args: &[&str]) -> Option<Vec<u8>> {
         // the workspace's lock file and release profile
         _ => ("Cargo.toml", "wasm"),
     };
+    // Tests build one package with other features into one directory: nobody else builds before
+    // the file is read.
+    static BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = BUILD.lock().unwrap_or_else(|p| p.into_inner());
     let out = Command::new(env!("CARGO"))
         .args(["build", "--release", "--lib", "-p", package])
         .args(["--target", "wasm32-unknown-unknown", "--features", features])

@@ -71,6 +71,7 @@ mod busy;
 mod claims;
 mod consent;
 mod declare;
+mod definition;
 mod enrollment;
 mod errors;
 mod host_grants;
@@ -82,6 +83,7 @@ mod params_reach;
 mod peers;
 mod profiles;
 mod quarantine;
+mod replace;
 mod running;
 mod runtime;
 mod sys_values;
@@ -804,6 +806,9 @@ pub struct Admin {
 
 #[cfg(test)]
 mod asks;
+
+#[cfg(test)]
+mod refusals;
 
 #[cfg(test)]
 mod schema_snapshot;

@@ -8,12 +8,22 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[lib]
+# cdylib: the driver as a WebAssembly component (`--no-default-features --features wasm`,
+# wasm32-unknown-unknown, ADR 0086); rlib: everything else
+crate-type = ["cdylib", "rlib"]
+
 [features]
+default = ["native"]
+# What runs the driver natively. Without it the crate has what a component has.
+native = ["dep:wyrm-link-sdk"]
+# The component: `wyrm_link_guest::export_driver!(BacnetDriver, udp)`.
+wasm = ["dep:wyrm-link-guest"]
 # In-process BACnet/IP device simulator for tests and demos.
-sim = []
-bin = ["sim", "dep:clap", "tokio/rt-multi-thread", "tokio/signal"]
+sim = ["native", "dep:tokio"]
+bin = ["sim", "dep:clap", "tokio/macros", "tokio/rt-multi-thread", "tokio/signal"]
 # The link as a package binary (ADR 0021).
-process = ["wyrm-link-sdk/process"]
+process = ["native", "wyrm-link-sdk/process"]
 
 [[bin]]
 name = "wyrm-bacnet-sim"
@@ -24,16 +34,33 @@ name = "wyrm-link-bacnet"
 required-features = ["process"]
 
 [dependencies]
+# These build for wasm32: keep the others optional.
 wyrm-core.workspace = true
-wyrm-link-sdk.workspace = true
-tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net"] }
+wyrm-driver-api.workspace = true
+wyrm-link-io.workspace = true
 tracing.workspace = true
+wyrm-link-sdk = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt", "time", "net"], optional = true }
 clap = { workspace = true, optional = true }
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+wyrm-link-guest = { workspace = true, optional = true }
+
 [dev-dependencies]
-wyrm-link-bacnet = { path = ".", features = ["sim"] }
+wyrm-link-bacnet = { path = ".", features = ["sim", "process"] }
 wyrm-link-sdk = { workspace = true, features = ["harness"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "test-util"] }
+# the driver as a component (ADR 0086)
+wyrm-link-wasm.workspace = true
+wyrm-wasm-host.workspace = true
+wit-component.workspace = true
+# `examples/bacnet_forms.rs`, the bench of ADR 0086
+wyrm-bench.workspace = true
+wyrm-malloc.workspace = true
+wyrm-wasm-cache.workspace = true
+ed25519-dalek.workspace = true
+rcgen.workspace = true
+zenoh = { workspace = true, features = ["transport_tls"] }
 
 # The package (ADR 0021): `wyr link pack`.
 [package.metadata.wyrm-link]
@@ -41,6 +68,14 @@ name = "bacnet"
 description = "BACnet/IP devices: Who-Is discovery, ReadPropertyMultiple batched reads, WriteProperty with priorities"
 bin = "wyrm-link-bacnet"
 features = ["process"]
+
+# its component (ADR 0086): the port of BACnet and broadcasts to it are asked for here, the
+# networks of the devices nobody knows but the person who installs it
+[package.metadata.wyrm-link.wasm]
+name = "bacnet-wasm"
+description = "BACnet/IP devices: Who-Is discovery, ReadPropertyMultiple batched reads, WriteProperty with priorities. Its param net needs the network of the devices, as udp:10.0.5.0/24:47808"
+default-features = false
+capabilities = { net = ["udp:bind:47808", "udp:broadcast:47808"] }
 
 [lints]
 workspace = true
