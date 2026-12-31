@@ -135,7 +135,16 @@ pub fn check_config_links(
                 format!("{}: agent links cannot be external", l.id).into()
             }
             DefinitionError::Secret(e) => Error::from(e),
-            e => format!("links.{}: {e}", l.id).into(),
+            DefinitionError::Params(e) => format!("links.{}: {e}", l.id).into(),
+            // no rule of the file
+            e @ (DefinitionError::PackageMode { .. }
+            | DefinitionError::Id(_)
+            | DefinitionError::Site(_)
+            | DefinitionError::Link(_)
+            | DefinitionError::Operator
+            | DefinitionError::BuiltIn(_)
+            | DefinitionError::AgentRefs(_)
+            | DefinitionError::Grant(_)) => format!("links.{}: {e}", l.id).into(),
         })?;
     }
     Ok(())
