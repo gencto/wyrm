@@ -114,6 +114,14 @@ jobs:
       - run: cargo build --locked --release -p wyr
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: wyrmd-aarch64, path: bin }
+      # The ImageBuilder archives (300 to 600 MB each) and the part of one that a run did
+      # not finish: OpenWrt's server is slow for the runners, so a second run goes on
+      # from what the first one got. build.sh checks each archive's pinned SHA-256.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cache
+          key: imagebuilder-${{ hashFiles('packaging/images/boards.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: imagebuilder-${{ hashFiles('packaging/images/boards.json') }}-
       - name: Base images
         env:
           VERSION: ${{ needs.wyrmd.outputs.version }}
@@ -130,6 +138,11 @@ jobs:
               ${SEED_DIR:+--seed-dir "$SEED_DIR"}
             echo "::endgroup::"
           done
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always()
+        with:
+          path: ${{ runner.temp }}/cache
+          key: imagebuilder-${{ hashFiles('packaging/images/boards.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Partition tables
         # by sfdisk and sgdisk, not by our code; OpenWrt's hybrid MBR on mediatek/filogic
         run: |

@@ -56,15 +56,38 @@ if [ -f "$archive" ] && [ "$(sum_of "$archive")" != "$sha" ]; then
 fi
 if [ ! -f "$archive" ]; then
     say "downloading $url"
-    part=$archive.part.$$
-    rm -f "$part"
+    # One name for the part, and it stays after a failed run: the next run goes on from
+    # its bytes. The SHA-256 below judges the whole file, so a wrong join cannot pass.
+    part=$archive.part
     if command -v curl > /dev/null 2>&1; then
-        # The server sometimes closes a transfer of these 300 to 600 MB half-way: each
-        # try goes on from the bytes that are there (`-C -`). The SHA-256 below judges
-        # the whole file, so a wrong join cannot pass.
-        curl -fL --retry 8 --retry-all-errors --retry-delay 5 -C - -o "$part" "$url" \
-            || die "cannot download $url"
+        # The server sometimes closes a transfer of these 300 to 600 MB half-way, or
+        # slows it to a crawl. Each try goes on from the bytes that are there (`-C -`);
+        # curl's own `--retry` would start the file again. A try below 100 kB/s for a
+        # minute ends, and every second try asks a mirror for the same file.
+        mirror=
+        case $url in
+        https://downloads.openwrt.org/*)
+            mirror=https://ftp.halifax.rwth-aachen.de/openwrt/${url#https://downloads.openwrt.org/} ;;
+        esac
+        try=1 got=
+        while [ "$try" -le 12 ]; do
+            from=$url
+            [ -n "$mirror" ] && [ $((try % 2)) -eq 0 ] && from=$mirror
+            if curl -fL -C - --speed-limit 100000 --speed-time 60 -o "$part" "$from"; then
+                got=1
+                break
+            elif [ $? -eq 22 ]; then
+                # an HTTP error: also the answer to a part that is already whole or too long
+                [ -f "$part" ] && [ "$(sum_of "$part")" = "$sha" ] && { got=1; break; }
+                rm -f "$part"
+            fi
+            say "try $try of $from ended early"
+            try=$((try + 1))
+            sleep 5
+        done
+        [ -n "$got" ] || die "cannot download $url"
     else
+        rm -f "$part"
         wget -q -O "$part" "$url" || die "cannot download $url"
     fi
     if [ "$(sum_of "$part")" != "$sha" ]; then
