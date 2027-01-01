@@ -11,7 +11,6 @@ authors.workspace = true
 [dependencies]
 wasmtime.workspace = true
 wyrm-link-api.workspace = true
-rustix = { workspace = true, features = ["event"] }
 wyrm-core.workspace = true
 wyrm-malloc.workspace = true
 wyrm-wasm-cache.workspace = true
@@ -19,6 +18,11 @@ minicbor.workspace = true
 wasmparser = { workspace = true, features = ["component-model"] }
 thiserror.workspace = true
 tracing.workspace = true
+
+# `poll` for the waits of a framework driver (`src/driver/wake.rs`). The `driver` module is
+# `cfg(unix)`: the broker is not built for Windows, `wyrm-mcp` is, and it runs no driver.
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["event"] }
 
 [dev-dependencies]
 wat.workspace = true

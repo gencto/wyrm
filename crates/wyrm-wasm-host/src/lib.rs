@@ -268,6 +268,7 @@ pub struct Ctx {
     /// `app` world: the caller's buffer during a call, a placeholder between calls.
     app: Option<BufferHost>,
     /// `framework-driver` world: its host and the call that runs.
+    #[cfg(unix)]
     driver: Option<driver::DriverCtx>,
     /// The end of the time of the guest that runs. [`new_store`] gives it.
     deadline: Deadline,
@@ -282,6 +283,7 @@ impl Ctx {
             net: Net::default(),
             budget: DecodeBudget::answer(),
             app: None,
+            #[cfg(unix)]
             driver: None,
             deadline: Deadline::none(),
         }
@@ -1372,8 +1374,15 @@ app_host_tls_impl!(app4_world::wyrm::app::host::Host, {
     }
 });
 
+// The world of framework drivers (ADR 0086) waits for its sockets with `poll` over descriptors and
+// a pair of local sockets (`driver/wake.rs`), so it is there on unix only. The broker and its links
+// are not built for Windows: only `wyrm-mcp` is (the Claude Desktop package), which gets this crate
+// through `wyrm-flow` and runs no driver. On Windows the module, its types and
+// `check_framework_imports` do not exist; nothing stands in for them.
+#[cfg(unix)]
 mod driver;
 mod io;
+#[cfg(unix)]
 pub use driver::*;
 
 /// What a placeholder buffer serves: nothing. It only holds the place of the caller's buffer
@@ -1849,7 +1858,8 @@ pub fn component_imports(bytes: &[u8]) -> Result<Vec<Import>, Error> {
 }
 
 /// What a load of a framework driver refuses by its imports ([`Error::Denied`]), without
-/// compiling it: an install says it, not the first start.
+/// compiling it: an install says it, not the first start. On unix only, as the world itself.
+#[cfg(unix)]
 pub fn check_framework_imports(bytes: &[u8]) -> Result<(), Error> {
     let (_, imports) = top_level(bytes)?;
     match imports.iter().find(|i| {
