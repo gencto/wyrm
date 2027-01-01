@@ -1,6 +1,8 @@
 // Opens a web build of Studio in a headless Chrome and waits for its log-in
 // page: a build that compiles can still stop at its first `dart:io` call and
-// show nothing.
+// show nothing. The page must also say nothing in its console: a release
+// build writes there only what it did not catch (a view model or a widget
+// that threw is drawn as a fault card, and the page still reaches `#/login`).
 //
 //   node smoke_web.mjs <directory of the build> [<chrome>]
 //
@@ -55,6 +57,7 @@ let spawnError;
 browser.on('error', (e) => { spawnError = e; });
 
 const faults = [];
+const said = [];
 let url = '';
 try {
   const end = Date.now() + LIMIT_MS;
@@ -82,7 +85,8 @@ try {
       const d = m.params.exceptionDetails;
       faults.push(d.exception?.description ?? d.text);
     } else if (m.method === 'Runtime.consoleAPICalled') {
-      console.log('page:', m.params.args.map((a) => a.value ?? a.description).join(' '));
+      said.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+      console.log('page:', said.at(-1));
     }
   };
   await ask('Runtime.enable');
@@ -105,6 +109,10 @@ try {
 if (faults.length || !url.endsWith('#/login') || !probed) {
   console.error(`no log-in page: at ${url || 'nothing'}, gateway asked: ${probed}`);
   for (const f of faults) console.error(f);
+  process.exit(1);
+}
+if (said.length) {
+  console.error(`the log-in page wrote ${said.length} line(s) to its console: a fault it did not catch`);
   process.exit(1);
 }
 console.log('the log-in page is there and asked the gateway');
