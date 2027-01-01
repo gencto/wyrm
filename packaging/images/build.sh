@@ -59,7 +59,11 @@ if [ ! -f "$archive" ]; then
     part=$archive.part.$$
     rm -f "$part"
     if command -v curl > /dev/null 2>&1; then
-        curl -fL --retry 3 -o "$part" "$url" || die "cannot download $url"
+        # The server sometimes closes a transfer of these 300 to 600 MB half-way: each
+        # try goes on from the bytes that are there (`-C -`). The SHA-256 below judges
+        # the whole file, so a wrong join cannot pass.
+        curl -fL --retry 8 --retry-all-errors --retry-delay 5 -C - -o "$part" "$url" \
+            || die "cannot download $url"
     else
         wget -q -O "$part" "$url" || die "cannot download $url"
     fi
