@@ -1,10 +1,9 @@
-import 'dart:io' show InternetAddress;
-
 import 'package:models/answer_fault.dart';
 import 'package:models/found_gateway.dart';
 
 import '../../../wyrm/broker_addresses.dart';
 import '../../../wyrm/discovery.dart';
+import '../../../wyrm/ip_literal.dart';
 import '../../app_state.dart';
 import '../../common/action.dart';
 import 'choose_found_gateway_action.dart';
@@ -34,7 +33,7 @@ class CheckTypedGatewayAction extends Action {
       if (uri.scheme != 'https' || discovery.pins.containsKey(g.origin)) {
         continue;
       }
-      final address = InternetAddress.tryParse(uri.host) != null;
+      final address = IpLiteral.tryParse(uri.host) != null;
       final row = await checkFound(
         Announcement(
           name: uri.host,

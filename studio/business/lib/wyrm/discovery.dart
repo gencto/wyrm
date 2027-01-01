@@ -14,6 +14,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 
 import 'access_token.dart';
 import 'decode/decoded.dart';
+import 'ip_literal.dart';
 
 // Finding a gateway on the local network and trusting its CA (ADR 0050 §2,
 // decisions 10–12; docs/design/specs/unlock-discover.md §4). The rules a
@@ -442,10 +443,10 @@ String? pickAddress(List<String> addresses) {
 
 bool _isLoopback(String host) {
   final h = host.startsWith('[') ? host.substring(1, host.length - 1) : host;
-  return h == 'localhost' || (InternetAddress.tryParse(h)?.isLoopback ?? false);
+  return h == 'localhost' || (IpLiteral.tryParse(h)?.isLoopback ?? false);
 }
 
-bool _isAddress(String name) => InternetAddress.tryParse(name) != null;
+bool _isAddress(String name) => IpLiteral.tryParse(name) != null;
 
 /// [have] is [need] or newer (numeric `a.b.c`; a missing part is 0).
 bool atLeast(String have, String need) {

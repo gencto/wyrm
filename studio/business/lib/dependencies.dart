@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:async_redux/async_redux.dart';
 import 'package:device_key/device_key.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:models/error_hint.dart';
 import 'package:models/error_kind.dart';
 import 'package:models/step_up_deed.dart';
@@ -77,6 +78,17 @@ import 'wyrm/views/view_projects.dart';
 /// The time now, as [AppDependencies.clock] gives it.
 typedef Clock = DateTime Function();
 
+/// The folder of the file Studio keeps its settings in: its keys are files
+/// beside the settings and never in them. Null: there is no such folder.
+/// Settings in memory have no file, and in a browser ([web]) their `path`
+/// names a database of the browser, where `dart:io` has no file system
+/// (`File.parent` already throws there).
+String? settingsFolder(BaseKeyValueStorage settings, {bool web = kIsWeb}) =>
+    switch (settings) {
+      KeyValueStorage(:final path?) when !web => File(path).parent.path,
+      _ => null,
+    };
+
 /// Container for the app's injected services, one instance per [Store].
 ///
 /// Wired via the store's `dependencies` factory, which receives the store — so
@@ -109,11 +121,9 @@ class AppDependencies {
   }) : accessTokens =
            accessTokens ??
            // beside Studio's settings and never in them
-           switch (settings) {
-             KeyValueStorage(:final path?) => FileAccessTokens(
-               File(path).parent.path,
-             ),
-             _ => MemoryAccessTokens(),
+           switch (settingsFolder(settings)) {
+             final folder? => FileAccessTokens(folder),
+             null => MemoryAccessTokens(),
            },
        studioCalls = studioCalls ?? StudioCalls(),
        gatewayInfo = gatewayInfo ?? const HttpInfoReader();
@@ -551,12 +561,7 @@ class AppDependencies {
     },
     // beside Studio's settings; a store in memory keeps none, and so does
     // a Studio with no viewer to share (a browser has no files at all)
-    tlsDirectory: switch (settings) {
-      KeyValueStorage(:final path?) when viewerRoot != null => File(
-        path,
-      ).parent.path,
-      _ => null,
-    },
+    tlsDirectory: viewerRoot == null ? null : settingsFolder(settings),
     records: viewerRoot == null ? null : ViewerServers(settings),
     clock: clock,
   );
@@ -567,9 +572,9 @@ class AppDependencies {
     listener: StudioMcpDispatcher(store: _store),
     kept: McpClients(settings),
     // beside Studio's settings and never in them
-    keys: switch (settings) {
-      KeyValueStorage(:final path?) => FileMcpKeys(File(path).parent.path),
-      _ => MemoryMcpKeys(),
+    keys: switch (settingsFolder(settings)) {
+      final folder? => FileMcpKeys(folder),
+      null => MemoryMcpKeys(),
     },
     tools: studioTools(),
     clock: clock,

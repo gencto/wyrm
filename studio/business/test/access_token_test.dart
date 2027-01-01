@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:business/dependencies.dart';
 import 'package:business/redux/login/actions/forget_access_token_action.dart';
 import 'package:business/redux/login/actions/keep_access_token_action.dart';
 import 'package:business/redux/login/actions/log_in_action.dart';
@@ -12,6 +13,7 @@ import 'package:business/redux/login/actions/set_gateway_action.dart';
 import 'package:business/redux/login/actions/set_password_action.dart';
 import 'package:business/redux/login/actions/set_user_action.dart';
 import 'package:business/redux/selectors.dart';
+import 'package:business/redux/store.dart';
 import 'package:business/wyrm/access_token.dart';
 import 'package:business/wyrm/discovery.dart';
 import 'package:business/wyrm/log_in_page.dart';
@@ -23,6 +25,7 @@ import 'package:models/answer_fault.dart';
 import 'package:models/ca_pin.dart';
 import 'package:models/log_in_step.dart';
 import 'package:models/login_failure.dart';
+import 'package:storage/storage.dart';
 
 import 'support/fake_wyrm.dart';
 import 'support/test_tls.dart';
@@ -103,6 +106,28 @@ void main() {
       Process.runSync('chmod', ['644', only().path]);
       expect(FileAccessTokens(dir.path).read('https://a'), isNull);
     }, skip: Platform.isWindows ? 'no file modes' : false);
+  });
+
+  group('the folder beside the settings', () {
+    late Directory dir;
+    setUp(() => dir = Directory.systemTemp.createTempSync('settings-folder'));
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    test('is the one of the settings file', () async {
+      final settings = await openSettings(directory: dir.path);
+      expect(settingsFolder(settings), dir.path);
+    });
+
+    test('is none in a browser, where the path names no file', () async {
+      // Studio as a page stopped at its start on `File.parent` (`dart:io`
+      // has no file system there): the keys are kept in memory instead.
+      final settings = await openSettings(directory: dir.path);
+      expect(settingsFolder(settings, web: true), isNull);
+    });
+
+    test('is none for settings in memory', () {
+      expect(settingsFolder(InMemoryKeyValueStorage()), isNull);
+    });
   });
 
   group('over TLS', () {
