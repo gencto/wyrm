@@ -1780,6 +1780,13 @@ A link that is stopped needs its package for the update, too: it is moved like
 the others, so that it can be started later. Only a stopped link whose driver
 is in nothing does not hold up the update.
 
+CAUTION: a broker of version 0.4.3 or older does not keep the `stop` of a link
+that `wyrmd.json5` defines, so its update is refused as before
+(`this version has no driver for these links`), and `remove` is refused for such
+a link. Take the link's section out of `wyrmd.json5` and restart the broker,
+then run the update. The demo link `mock` is the one official driver without a
+package (seen on a Raspberry Pi 4, 0.4.3 to 0.5.0, 2027-01-02).
+
 A file that a person put there is not taken for the project's by its name. A
 link that needs serial ports, a TCP listener or directories starts without
 them (`grants_waiting` of `sys/links/<id>/isolation` names them). Give them
