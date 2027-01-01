@@ -25,7 +25,7 @@ import 'ip_literal.dart';
 
 /// This Studio's version, against `/api/info` `min_studio`. It moves with
 /// `version:` in `app/pubspec.yaml` (a test in `app` checks that).
-const studioRelease = '1.0.0';
+const studioRelease = '1.1.0';
 
 /// How long *Find on this network* browses (ADR 0050 §2.3).
 const browseFor = Duration(seconds: 8);
