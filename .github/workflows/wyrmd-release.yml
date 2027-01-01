@@ -38,7 +38,25 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
 jobs:
+  apps:
+    # The broker's own apps (scheduler, dql, alarm) as components, the same files for every
+    # target: they travel in each archive beside the binary (ADR 0083).
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with: { targets: wasm32-unknown-unknown }
+      - run: >-
+          cargo run --locked --release -p wyr -- repo build --form wasm --out apps
+          --only scheduler --only dql --only alarm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: apps, path: apps/*.zip, if-no-files-found: error }
+
   build:
+    needs: apps
     # One binary per target, built from scratch: a release build takes nothing from a cache that
     # another run could have written. Linux builds are static, so they run on any board of their
     # architecture: glibc is linked in (`+crt-static`, ADR 0055), ARMv7 with Ubuntu's armhf cross
@@ -96,9 +114,9 @@ jobs:
       - if: matrix.target == 'x86_64-apple-darwin'
         run: sudo /usr/sbin/softwareupdate --install-rosetta --agree-to-license
       - if: matrix.build == 'zig'
-        run: cargo zigbuild --locked --release -p wyrmd --target "$TARGET"
+        run: cargo zigbuild --locked --release -p wyrmd --no-default-features --features release --target "$TARGET"
       - if: matrix.build != 'zig'
-        run: cargo build --locked --release -p wyrmd --target "$TARGET"
+        run: cargo build --locked --release -p wyrmd --no-default-features --features release --target "$TARGET"
       # the binary starts on its target and names it; a Linux one has no program interpreter
       - run: |
           set -euo pipefail
@@ -113,7 +131,13 @@ jobs:
         run: |
           said="$($RUN "$BIN" release-info | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')"
           test "wyrmd-v$said" = "$TAG" || { echo "tag $TAG, binary $said"; exit 1; }
-      - run: $RUN "$BIN" release pack dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: apps, path: apps }
+      - run: |
+          set -euo pipefail
+          with=()
+          for z in apps/*.zip; do with+=(--with "$z"); done
+          $RUN "$BIN" release pack dist "${with[@]}"
       # the notice of the glibc this runner linked in (ADR 0055 amendment 2026-12-21)
       - if: runner.os == 'Linux' && matrix.build != 'zig'
         run: |
@@ -141,7 +165,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - run: cargo build --locked --release -p wyrmd
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { path: dist, merge-multiple: true }
+        with: { path: dist, pattern: "wyrmd-*", merge-multiple: true }
       - env:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
