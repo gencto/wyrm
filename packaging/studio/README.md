@@ -10,7 +10,7 @@ A tag `studio-v<version>` builds and publishes Studio (`.github/workflows/studio
 |---|---|
 | `build_desktop.sh` | builds for one desktop platform, packs the viewer in (ADR 0057), starts the program, makes the archive |
 | `smoke_desktop.sh` | starts a program and checks that it still runs after 15 s |
-| `smoke_web.mjs` | opens the web build in a headless Chrome and waits for the log-in page |
+| `smoke_web.mjs` | opens the web build in a headless Chrome and waits for the log-in page; a line in the page's console fails it |
 | `Caddyfile` | a sample server for the web build |
 | `RELEASE.md` | the notes of every release |
 

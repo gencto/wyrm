@@ -10,6 +10,7 @@ import 'package:wyrm_client/wyrm_client.dart';
 
 import 'access_token.dart';
 import 'discovery.dart';
+import 'ip_literal.dart';
 
 /// One logged-in gateway session: the live client and the identity.
 ///
@@ -978,7 +979,7 @@ Uri? _urlOf(String part) {
 bool _isLoopback(String host) =>
     host == 'localhost' ||
     host.endsWith('.localhost') ||
-    (InternetAddress.tryParse(host)?.isLoopback ?? false);
+    (IpLiteral.tryParse(host)?.isLoopback ?? false);
 
 /// The parts of the gateway field, trimmed, none empty.
 Iterable<String> _partsOf(String text) =>

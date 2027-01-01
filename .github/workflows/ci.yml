@@ -336,3 +336,26 @@ jobs:
           for p in app ui business models storage localization device_key; do
             if [ -d "$p/test" ]; then (cd "$p" && flutter test); fi
           done
+  studio-web:
+    # Studio as a page of a gateway starts (packaging/studio/README.md). The
+    # page is compiled to WebAssembly, where `dart:io` compiles and throws
+    # when called: no test on the VM sees a `File`, `Platform` or
+    # `InternetAddress` on the way to the log-in page, only a browser does.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version-file: studio/pubspec.yaml
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+        working-directory: studio
+      - name: The page, up to its log-in page in a headless Chrome
+        run: |
+          studio/tool/build_web.sh
+          node packaging/studio/smoke_web.mjs studio/app/build/web

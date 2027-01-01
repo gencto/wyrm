@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:fast_immutable_collections/fast_immutable_collections.dart';
 import 'package:models/known_broker.dart';
 
+import 'ip_literal.dart';
 import 'session.dart';
 
 // One broker, several addresses (docs/design/specs/login.md §3.1): the main
@@ -64,7 +64,7 @@ GatewayAddress? answeredOf(
 /// that are never on the internet.
 bool isLocalAddress(Uri uri) {
   final host = uri.host.toLowerCase();
-  final ip = InternetAddress.tryParse(host);
+  final ip = IpLiteral.tryParse(host);
   if (ip == null) {
     return !host.contains('.') ||
         const [
@@ -75,14 +75,7 @@ bool isLocalAddress(Uri uri) {
           '.home.arpa',
         ].any(host.endsWith);
   }
-  final b = ip.rawAddress;
-  return ip.isLoopback ||
-      ip.isLinkLocal ||
-      (b.length == 4
-          ? b[0] == 10 ||
-                (b[0] == 172 && b[1] >= 16 && b[1] < 32) ||
-                (b[0] == 192 && b[1] == 168)
-          : b[0] & 0xfe == 0xfc);
+  return ip.isLoopback || ip.isLinkLocal || ip.isPrivate;
 }
 
 /// The addresses of a broker asked side by side. [first] ends once the best
