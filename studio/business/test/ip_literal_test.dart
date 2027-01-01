@@ -21,7 +21,6 @@ void main() {
       '::1',
       '::',
       'fe80::1',
-      'fe80::1%lo0',
       'fd00::1',
       '2001:db8::1',
       '::ffff:10.0.0.1',
@@ -62,6 +61,13 @@ void main() {
     // `febf::` out and takes `fec0::` in
     expect(IpLiteral.tryParse('febf::1')?.isLinkLocal, isTrue);
     expect(IpLiteral.tryParse('fec0::1')?.isLinkLocal, isFalse);
+  });
+
+  test('the zone of a link-local address is left out', () {
+    // `dart:io` takes a zone only when this computer has that interface
+    final ip = IpLiteral.tryParse('fe80::1%en0');
+    expect(ip?.isLinkLocal, isTrue);
+    expect(ip?.bytes, IpLiteral.tryParse('fe80::1')?.bytes);
   });
 
   test('the brackets of a URL are left out', () {
