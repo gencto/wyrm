@@ -33,6 +33,8 @@ rustls-pki-types = { workspace = true, features = ["std"] }
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
 # Serial lines (RS-232/485); no libudev (port listing reads sysfs on Linux).
 tokio-serial = { version = "5.4", default-features = false }
+# the list of the serial ports: the library's own panics where it may not read it (#353)
+wyrm-link-io = { workspace = true, features = ["serial"] }
 # Secure Authentication v5 (src/sav5.rs): HMAC-SHA-256 (wyrm_core::mac) and
 # HMAC-SHA-1, AES key wrap (RFC 3394) on the block cipher.
 aes.workspace = true

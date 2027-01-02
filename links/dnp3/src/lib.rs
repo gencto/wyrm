@@ -2073,13 +2073,7 @@ impl Driver for Dnp3Driver {
         if param != "serial_port" {
             return Vec::new();
         }
-        match tokio_serial::available_ports() {
-            Ok(ports) => ports.into_iter().map(|p| p.port_name).collect(),
-            Err(e) => {
-                debug!("serial ports: {e}");
-                Vec::new()
-            }
-        }
+        wyrm_link_io::serial_ports()
     }
 
     const RESCAN: Option<&'static str> = Some("Rescan for serial ports");

@@ -31,6 +31,8 @@ wyrm-link-mbus.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "net", "io-util"] }
 # Serial sticks; no libudev (as links/modbus).
 tokio-serial = { version = "5.4", default-features = false }
+# the list of the serial ports: the library's own panics where it may not read it (#353)
+wyrm-link-io = { workspace = true, features = ["serial"] }
 # Keepalive probes on TCP receivers.
 socket2.workspace = true
 aes.workspace = true

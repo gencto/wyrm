@@ -1804,9 +1804,7 @@ impl Driver for ModbusDriver {
         }
         // the host of a component lists its ports itself, for a param with `reach = "serial"`
         #[cfg(feature = "native")]
-        let found = tokio_serial::available_ports()
-            .map(|ports| ports.into_iter().map(|p| p.port_name).collect())
-            .unwrap_or_default();
+        let found = wyrm_link_io::serial_ports();
         #[cfg(not(feature = "native"))]
         let found = Vec::new();
         found

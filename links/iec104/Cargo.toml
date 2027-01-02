@@ -35,6 +35,8 @@ tracing.workspace = true
 thiserror.workspace = true
 # IEC 101 on a serial line, as links/dnp3 (no libudev).
 tokio-serial = { version = "5.4", default-features = false }
+# the list of the serial ports: the library's own panics where it may not read it (#353)
+wyrm-link-io = { workspace = true, features = ["serial"] }
 clap = { workspace = true, optional = true }
 
 [dev-dependencies]

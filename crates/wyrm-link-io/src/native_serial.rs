@@ -8,6 +8,32 @@ use tokio_serial::{SerialPort as _, SerialStream};
 use wyrm_link_api::io::{Flow, Parity, SerialSettings};
 use wyrm_link_api::serial::device_of;
 
+/// Where Linux lists its serial ports for a build without libudev.
+#[cfg(target_os = "linux")]
+const PORTS_OF_LINUX: &str = "/sys/class/tty";
+
+/// The serial ports of this machine by their device paths, for the choices of a param. None
+/// when the system does not tell: a link that is held to its own files without the grant of
+/// the serial ports (ADR 0085) may not read the list, and that is no fault of its start.
+///
+/// The one caller of the library's list: without libudev it panics when it cannot read the
+/// directory of the ports (`serialport` 4.10, `expect` in `posix/enumerate.rs`; #353).
+pub fn serial_ports() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    if !listable(std::path::Path::new(PORTS_OF_LINUX)) {
+        return Vec::new();
+    }
+    // the directory it would panic on was just read
+    let found = tokio_serial::available_ports().unwrap_or_default();
+    found.into_iter().map(|p| p.port_name).collect()
+}
+
+/// Whether the directory of the ports can be read.
+#[cfg(any(target_os = "linux", test))]
+fn listable(ports: &std::path::Path) -> bool {
+    ports.read_dir().is_ok()
+}
+
 /// A serial port, as a stream of bytes.
 #[derive(Debug)]
 pub struct SerialPort(SerialStream);
@@ -129,5 +155,17 @@ mod tests {
             assert_eq!(kind(p), ErrorKind::PermissionDenied, "{p}");
         }
         assert_eq!(kind("/dev/ttyUSB987"), ErrorKind::NotFound);
+    }
+
+    /// A link without the grant of the serial ports cannot read their directory (#353).
+    #[test]
+    fn no_ports_are_listed_where_their_directory_is_closed() {
+        let dir = std::env::temp_dir().join(format!("wyrm-ports-{}", std::process::id()));
+        assert!(!listable(&dir));
+        std::fs::create_dir(&dir).unwrap();
+        assert!(listable(&dir));
+        std::fs::remove_dir(&dir).unwrap();
+        // whatever this machine has, the list comes back
+        let _ = serial_ports();
     }
 }

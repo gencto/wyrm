@@ -36,7 +36,7 @@ mod native_serial;
 #[cfg(all(feature = "stand-in", not(target_family = "wasm")))]
 pub use native_serial::stand_in;
 #[cfg(all(feature = "serial", not(target_family = "wasm")))]
-pub use native_serial::SerialPort;
+pub use native_serial::{serial_ports, SerialPort};
 /// The settings of a [`SerialPort`].
 #[cfg(feature = "serial")]
 pub use wyrm_link_api::io::{Flow, Parity, Rs485, SerialSettings};

@@ -22,6 +22,8 @@ serialport = { version = "4.10", default-features = false }
 # a write that does not block (a port of a driver component), and waits for its TCP sockets
 rustix = { workspace = true, features = ["event"] }
 tokio-serial = { version = "5.4", default-features = false }
+# the list of the serial ports (the library's own panics where it may not read it, #353)
+wyrm-link-io = { workspace = true, features = ["serial"] }
 tracing.workspace = true
 hex.workspace = true
 zeroize.workspace = true

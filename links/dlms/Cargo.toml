@@ -32,6 +32,8 @@ thiserror.workspace = true
 aes-gcm.workspace = true
 # HDLC on RS-485 and the optical probe; no libudev (port listing reads sysfs on Linux).
 tokio-serial = { version = "5.4", default-features = false }
+# the list of the serial ports: the library's own panics where it may not read it (#353)
+wyrm-link-io = { workspace = true, features = ["serial"] }
 clap = { workspace = true, optional = true }
 
 [dev-dependencies]

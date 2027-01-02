@@ -465,11 +465,8 @@ impl Drop for Port {
 
 /// The serial devices of this host that a link may be given.
 pub fn serial_devices() -> Vec<String> {
-    let all = serialport::available_ports().unwrap_or_default();
-    all.into_iter()
-        .map(|p| p.port_name)
-        .filter(|p| serial_path_ok(p))
-        .collect()
+    let all = wyrm_link_io::serial_ports();
+    all.into_iter().filter(|p| serial_path_ok(p)).collect()
 }
 
 fn device_error(path: &str, e: &std::io::Error) -> AppError {

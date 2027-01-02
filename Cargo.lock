@@ -7299,6 +7299,7 @@ dependencies = [
  "tracing",
  "wyrm-core",
  "wyrm-link-dlms",
+ "wyrm-link-io",
  "wyrm-link-sdk",
 ]
 
@@ -7321,6 +7322,7 @@ dependencies = [
  "tracing",
  "wyrm-core",
  "wyrm-link-dnp3",
+ "wyrm-link-io",
  "wyrm-link-sdk",
  "zenoh",
  "zeroize",
@@ -7472,6 +7474,7 @@ dependencies = [
  "tracing",
  "wyrm-core",
  "wyrm-link-iec104",
+ "wyrm-link-io",
  "wyrm-link-sdk",
 ]
 
@@ -7756,6 +7759,7 @@ dependencies = [
  "wyrm-core",
  "wyrm-example-portable",
  "wyrm-link-api",
+ "wyrm-link-io",
  "wyrm-link-sdk",
  "wyrm-net",
  "wyrm-wasm-host",
@@ -8132,6 +8136,7 @@ dependencies = [
  "tokio-serial",
  "tracing",
  "wyrm-core",
+ "wyrm-link-io",
  "wyrm-link-mbus",
  "wyrm-link-sdk",
  "wyrm-link-wmbus",
