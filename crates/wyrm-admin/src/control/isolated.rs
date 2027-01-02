@@ -4,7 +4,7 @@
 use super::claims::{LinkClaim, PackageClaim};
 use super::*;
 use crate::isolation::{self, FileId, Isolation, Level, Policy, State};
-use crate::supervisor::{Hold, NotReady};
+use crate::supervisor::{Ending, Hold, NotReady};
 use std::sync::atomic::{AtomicU64, Ordering};
 use wyrm_core::named::Named;
 
@@ -277,6 +277,14 @@ impl Control {
         last.fault.clone().or_else(refused)
     }
 
+    /// Why the process link `def` does not serve although it is started: it ends soon after
+    /// each start. The cause is in its own output; what its package asks of the host and the
+    /// link does not have is named, as the first thing to look at.
+    pub(super) fn keeps_ending(&self, def: &LinkDef) -> Option<String> {
+        let ending = self.supervisor.ending(&def.id)?;
+        Some(ending_words(ending, &self.waiting_words(def)))
+    }
+
     /// How the process link `def` is held: at its last start, or as this host would hold it.
     fn isolation_of(&self, id: &str) -> State {
         self.held.state(id).unwrap_or_else(|| State {
@@ -288,6 +296,49 @@ impl Control {
             },
             left_out: Vec::new(),
         })
+    }
+}
+
+/// What `sys/not_running` says of a process link that keeps ending; `waiting` are the host
+/// grants its package asks for and it does not have, in words.
+fn ending_words(ending: Ending, waiting: &[String]) -> String {
+    let what = match ending {
+        Ending::Again => "its process ends soon after each start and is started again",
+        Ending::GivenUp => {
+            "its process ended soon after each start and is not started again (`start` tries \
+             anew)"
+        }
+    };
+    let grants = match waiting.is_empty() {
+        true => String::new(),
+        false => format!(
+            "; it runs without host grants that its package asks for ({}): give them with \
+             `accept_grants`",
+            waiting.join(", ")
+        ),
+    };
+    format!("{what}; its log says why (`get_log`){grants}")
+}
+
+#[cfg(test)]
+mod ending_tests {
+    use super::*;
+
+    /// The text of `sys/not_running` for a link that keeps ending: a person reads it.
+    #[test]
+    fn a_link_that_keeps_ending_says_where_to_look() {
+        assert_eq!(
+            ending_words(Ending::Again, &[]),
+            "its process ends soon after each start and is started again; its log says why \
+             (`get_log`)"
+        );
+        let waiting = ["serial ports of this host".to_owned()];
+        assert_eq!(
+            ending_words(Ending::GivenUp, &waiting),
+            "its process ended soon after each start and is not started again (`start` tries \
+             anew); its log says why (`get_log`); it runs without host grants that its package \
+             asks for (serial ports of this host): give them with `accept_grants`"
+        );
     }
 }
 

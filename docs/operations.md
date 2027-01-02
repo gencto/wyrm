@@ -1790,7 +1790,12 @@ package (seen on a Raspberry Pi 4, 0.4.3 to 0.5.0, 2027-01-02).
 A file that a person put there is not taken for the project's by its name. A
 link that needs serial ports, a TCP listener or directories starts without
 them (`grants_waiting` of `sys/links/<id>/isolation` names them). Give them
-with `sys/links/<id> ▸ Accept host grants`, once for each such link.
+with `sys/links/<id> ▸ Accept host grants`, once for each such link. Until then
+a serial connection of the link answers `permission denied`, and the link lists
+no serial ports. A link whose process ends soon after each start is named in
+`sys/not_running`, with the grants it waits for (the `modbus`, `dnp3`, `dlms`,
+`iec104` and `wmbus` packages of 0.5.0 end so without the grant of the serial
+ports, #353: give the grants, or install a newer package).
 
 A standby pair needs the files on **both** hosts: `package-files` is not
 replicated, and each host checks its own update. Put them on the standby first,
@@ -2010,7 +2015,8 @@ it does for the official one.
   `quarantined`, `acl_denied`, `cpu`, `memory`, `disk_free`, `data_size`
   (`wyr list wy/<site>/sys`), `sys/links/<id>/state` per link,
   `sys/not_running` (links and apps that should run and have no package or
-  driver, one a line with what to do; empty: none),
+  driver, and process links that end soon after each start, one a line with
+  what to do; empty: none),
   `sys/history/disk_space_remaining`; per flow `dataflows/<id>` (`~val`:
   `state` and the counters `stats.samples_in`, `dropped`, `commands.error`,
   ADR 0045, [flow-blocks.md](flow-blocks.md)). The liveliness token

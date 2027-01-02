@@ -35,6 +35,7 @@ Undeclaring is dear: `Resource::clean` goes through the matches of every wildcar
 ## ADR 0085, a process link reaches only its own files
 
 - `isolation` makes the `Policy` (rules only allow, a rule holds the inode, so rules name directories where the broker replaces files); `wyrmd link-exec` puts it on itself. `supervisor::Hold::prepare` runs before **every** start, also after a crash: it empties `links/<id>/tmp`, copies `ca.pem`, makes the policy. Exit 78 of the launcher is `Failed` at once, any other end is a crash.
+- `Supervisor::ending` says that a process ends soon after each start (two short runs in a row, or given up): `Control::not_running` names such a link with the host grants it waits for (#353). Its state stays `Starting` while it is started again.
 - `host_grants::enforced` is the one answer to what a link has of the host, for the policy and for each text a person accepts. A new way to change a link's params or package goes through `check_roots` and `new_reach`.
 - Who decides a grant is in `HostAsk` and `PackageSource { trust }`; `LinkDef.host: None` means not decided and is only seen before `decide_host_grants` of the first start.
 - A link's paths are resolved before they reach it (`proc_spec`): a relative or symlinked path would miss its rule.

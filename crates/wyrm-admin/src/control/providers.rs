@@ -783,7 +783,8 @@ impl Control {
     }
 
     /// What should run here and cannot, by id, and what to do: the broker's own apps and the
-    /// links that nobody stopped, for want of a package, or a process that is not started.
+    /// links that nobody stopped, for want of a package, or a process that is not started or
+    /// ends soon after each start (#353).
     pub(super) fn not_running(&self) -> BTreeMap<String, String> {
         let dir = self.cfg.data_dir.join(PACKAGE_FILES);
         let mut out = BTreeMap::new();
@@ -800,7 +801,9 @@ impl Control {
             }
             let why = match self.require_package(&d.driver) {
                 Err(e) => Some(e.message),
-                Ok(()) if d.mode == Mode::Process => self.process_fault(&d.id),
+                Ok(()) if d.mode == Mode::Process => {
+                    self.process_fault(&d.id).or_else(|| self.keeps_ending(d))
+                }
                 Ok(()) => None,
             };
             out.extend(why.map(|w| (d.id.clone(), w)));
@@ -1696,6 +1699,47 @@ mod tests {
         );
         ctl.require_package("quick").unwrap();
         ctl.require_package("pkg:any").unwrap();
+    }
+
+    /// A link whose process ends at each start is named by `sys/not_running` while the supervisor
+    /// still starts it again, and no more once somebody stops it (#353).
+    #[tokio::test(flavor = "multi_thread")]
+    #[cfg(unix)]
+    async fn a_link_that_keeps_ending_is_not_running() {
+        let ctl = super::super::tests::control_on(
+            "provide-ending",
+            false,
+            |_| {},
+            Vec::new(),
+            Vec::new(),
+            |c| c.link_endpoint = Some("tls/127.0.0.1:1".into()),
+            Arc::new(Has(&["quick"])),
+        );
+        let process = ConfigLink {
+            mode: Mode::Process,
+            ..config("l", "quick")
+        };
+        let links = ctl.provide_packages(vec![process]);
+        ctl.bootstrap(&links).unwrap();
+        assert_eq!(ctl.not_running().get("l"), None);
+        ctl.supervisor.start(crate::supervisor::ProcSpec {
+            id: "l".into(),
+            exe: "/bin/sh".into(),
+            args: vec!["-c".into(), "exit 1".into()],
+            env: Vec::new(),
+            max_restarts: 9,
+            cwd: None,
+            hold: None,
+        });
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while !ctl.not_running().contains_key("l") {
+            assert!(std::time::Instant::now() < until, "{:?}", ctl.not_running());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let told = ctl.not_running();
+        assert!(told["l"].contains("ends soon after each start"), "{told:?}");
+        ctl.supervisor.stop("l").await;
+        assert_eq!(ctl.not_running().get("l"), None);
     }
 
     /// A link whose driver is in nothing does not run and says so; the broker starts and its

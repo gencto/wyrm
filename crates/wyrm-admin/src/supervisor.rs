@@ -158,7 +158,29 @@ struct Proc {
     stop: watch::Sender<bool>,
     task: JoinHandle<()>,
     state: Arc<Mutex<ProcState>>,
+    runs: Arc<Mutex<Runs>>,
 }
+
+/// The starts of one process that ended by themselves before [`HEALTHY_RUN`], one after the
+/// other, and the begin of the start that runs.
+#[derive(Default)]
+struct Runs {
+    short: u32,
+    began: Option<Instant>,
+}
+
+/// A process that should run and keeps ending (`sys/not_running`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// It ended soon after each of its last starts, and is started again.
+    Again,
+    /// The same, so many times that it is not started again.
+    GivenUp,
+}
+
+/// Short runs in a row before a process is said to keep ending: one end may be a fault of the
+/// moment (the broker that was not up yet).
+const SHORT_RUNS_TOLD: u32 = 2;
 
 /// Last output lines of each link process (`sys/links/<id>/~act/get_log`).
 type Logs = Arc<Mutex<HashMap<String, Arc<Mutex<Ring>>>>>;
@@ -295,8 +317,15 @@ impl Supervisor {
             .entry(id.clone())
             .or_insert_with(|| Arc::new(Mutex::new(Ring::new(LINK_LINES, LINK_BYTES))))
             .clone();
-        let task = tokio::spawn(monitor(spec, rx, state.clone(), ring));
-        procs.insert(id, Proc { stop, task, state });
+        let runs = Arc::new(Mutex::new(Runs::default()));
+        let task = tokio::spawn(monitor(spec, rx, state.clone(), runs.clone(), ring));
+        let proc = Proc {
+            stop,
+            task,
+            state,
+            runs,
+        };
+        procs.insert(id, proc);
     }
 
     /// The last output of link process `id` (see [`Ring::tail`]).
@@ -347,6 +376,27 @@ impl Supervisor {
         }
     }
 
+    /// Whether the process `id` keeps ending soon after its start, by itself: it polls nothing,
+    /// and its state alone (`Starting`) does not say so. Not one that runs well again, and
+    /// not one whose isolation was refused ([`ProcState::Failed`] without a short run).
+    pub fn ending(&self, id: &str) -> Option<Ending> {
+        let procs = self.procs.lock().unwrap_or_else(|p| p.into_inner());
+        let p = procs.get(id)?;
+        let state = *p.state.lock().unwrap_or_else(|p| p.into_inner());
+        let runs = p.runs.lock().unwrap_or_else(|p| p.into_inner());
+        let runs_well = runs.began.is_some_and(|b| b.elapsed() > HEALTHY_RUN);
+        match state {
+            ProcState::Failed if runs.short > 0 => Some(Ending::GivenUp),
+            ProcState::Running(_) if runs_well => None,
+            ProcState::Starting | ProcState::Running(_) | ProcState::Backoff
+                if runs.short >= SHORT_RUNS_TOLD =>
+            {
+                Some(Ending::Again)
+            }
+            _ => None,
+        }
+    }
+
     pub fn state(&self, id: &str) -> Option<ProcState> {
         self.procs
             .lock()
@@ -373,13 +423,18 @@ async fn monitor(
     spec: ProcSpec,
     mut stop: watch::Receiver<bool>,
     state: Arc<Mutex<ProcState>>,
+    runs: Arc<Mutex<Runs>>,
     ring: Arc<Mutex<Ring>>,
 ) {
+    let told = |short: u32, began: Option<Instant>| {
+        *runs.lock().unwrap_or_else(|p| p.into_inner()) = Runs { short, began };
+    };
     let mut restarts = 0u32;
     let mut backoff = Duration::from_secs(1);
     loop {
         set(&state, ProcState::Starting);
         let started = Instant::now();
+        told(restarts, Some(started));
         match run_once(&spec, &mut stop, &state, &ring).await {
             Ended::Refused => {
                 set(&state, ProcState::Failed);
@@ -396,6 +451,7 @@ async fn monitor(
             backoff = Duration::from_secs(1);
         }
         restarts += 1;
+        told(restarts, None);
         if restarts > spec.max_restarts {
             warn!(link = %spec.id, restarts, "giving up");
             set(&state, ProcState::Failed);
@@ -738,5 +794,26 @@ mod tests {
             assert!(Instant::now() < deadline, "state {:?}", s.state("b"));
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        assert_eq!(s.ending("b"), Some(Ending::GivenUp));
+    }
+
+    /// A process that ends at each start is told while it is still started again: its state
+    /// alone says `Starting` (#353). One end is not told, and a process that runs is not.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_process_that_keeps_ending_is_told() {
+        let s = Supervisor::new();
+        s.start(spec("ok", "sleep 30", 9));
+        s.start(spec("b", "exit 3", 9));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // one short run, in its first backoff
+        assert_eq!(s.ending("b"), None);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while s.ending("b") != Some(Ending::Again) {
+            assert!(Instant::now() < deadline, "state {:?}", s.state("b"));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(s.ending("ok"), None);
+        assert_eq!(s.ending("nobody"), None);
+        s.stop_all().await;
     }
 }
